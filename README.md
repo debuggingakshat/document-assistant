@@ -15,7 +15,7 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
   <a href="#complete-from-scratch-redevelopment-guide"><img src="https://img.shields.io/badge/quickstart-setup%20guide-orange?style=flat-square" alt="Quickstart" /></a>
   <a href="#automated-verification--benchmark-suite"><img src="https://img.shields.io/badge/tests-77%2F77%20passing-brightgreen?style=flat-square&logo=pytest&logoColor=white" alt="Tests" /></a>
   <a href="#tech-stack"><img src="https://img.shields.io/badge/stack-FastAPI%20%2B%20React%20%2B%20Supabase-informational?style=flat-square" alt="Tech Stack" /></a>
-  <a href="specifics.md"><img src="https://img.shields.io/badge/docs-architectural%20blueprint-blue?style=flat-square" alt="Architectural Blueprint" /></a>
+  <a href="#documentation"><img src="https://img.shields.io/badge/docs-project%20guides-blue?style=flat-square" alt="Documentation" /></a>
 </p>
 
 ---
@@ -43,13 +43,12 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
 
 ---
 
-## Master Architectural Documentation Map
+## Documentation
 
-Every architectural component, compliance rule, and data pipeline is documented across dedicated Markdown specifications. Use this index to navigate the entire system:
+Start with the [client brief](docs/client-brief.md) for the research questions and the [architecture guide](docs/architecture.md) for the original design. The service guides cover setup and implementation.
 
 | Reference Document | Section / Focus | Key Concepts Covered |
 | :--- | :--- | :--- |
-| **[`specifics.md`](specifics.md)** | **Master Architectural Blueprint & Technical Decisions Guide** | 15 comprehensive technical sections: ETL table normalization, RRF mathematics, 3-layer context window geometry, 4-gate grounding proofs, latency benchmarks, zero-cost topology, and 27 deep-dive architectural trade-off Q&As. |
 | **[`backend/app/assistant/instructions.md`](backend/app/assistant/instructions.md)** | **Core Agent Compliance & Prompt Directives** | 5-Tier Scope Guardrails (Categories A–E), mandatory in-line citation contracts, dynamic thread onboarding, and anti-repetition conversational dynamics. |
 | **[`backend/app/assistant/README.md`](backend/app/assistant/README.md)** | **PydanticAI Reasoning Engine** | Structured output schemas (`GroundedAnswer`), runtime tool execution (`search_filings`, `read_chunk`), and the 2D waterfall failover cascade. |
 | **[`backend/app/retrieval/README.md`](backend/app/retrieval/README.md)** | **Hybrid Retrieval Engine** | Dense vector search (`gemini-embedding-001` 768-d), Sparse full-text search (`ts_rank_cd`), RRF ($k=60$), query expansion, and neighbor chunk fusion. |
@@ -62,7 +61,6 @@ Every architectural component, compliance rule, and data pipeline is documented 
 | **[`docs/guides/supabase-setup.md`](docs/guides/supabase-setup.md)** | **Supabase & Postgres Setup** | Hosted Postgres configuration, `pgvector` & `pg_trgm` extensions, HNSW indexing, and Row-Level Security (RLS) policies. |
 | **[`docs/guides/backend-setup.md`](docs/guides/backend-setup.md)** | **Backend Environment Setup** | Step-by-step FastAPI virtualenv creation, dependency sync, and Alembic migrations. |
 | **[`docs/guides/frontend-setup.md`](docs/guides/frontend-setup.md)** | **Frontend Environment Setup** | Vite + React scaffold, Tailwind CSS v4 setup, and shadcn/ui components. |
-| **[`docs/todos.md`](docs/todos.md)** | **Engineering Implementation Checklist** | Completed milestones across all 9 implementation phases. |
 
 ---
 
@@ -375,7 +373,6 @@ Document Assistant is engineered to operate 100% within free-tier cloud quotas w
 ```
 document-assistant/
 ├── README.md                           # Master Project Overview, Quickstart & Redevelopment Guide
-├── specifics.md                        # Complete 15-Section Architectural Blueprint & Deep-Dive Technical Q&A Guide
 ├── AGENTS.md                           # Agent Behavior Guidelines & Standards
 │
 ├── backend/                            # FastAPI Backend Service
@@ -410,7 +407,6 @@ document-assistant/
 └── docs/                               # Supporting Architecture Documentation & Setup Guides
     ├── architecture.md                 # System Architecture Blueprint
     ├── client-brief.md                 # Meridian Research Specifications & 10 Test Questions
-    ├── todos.md                        # Implementation Roadmap Checklist
     └── guides/                         # Setup Guides (Supabase, Backend, Frontend)
 ```
 

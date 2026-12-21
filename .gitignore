@@ -22,9 +22,10 @@ build/
 coverage/
 htmlcov/
 
-# Node / Next.js / Vite
+# Node / Vite / Vercel
 node_modules/
 .turbo/
+.vercel/
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
@@ -40,19 +41,19 @@ pnpm-debug.log*
 *.sqlite
 *.sqlite3
 *.db
+*.dump
+*.har
 
 # IDE / OS
 .vscode/*
-!.vscode/settings.json
 .idea/
 .DS_Store
 Thumbs.db
 *.swp
 *.swo
+*.bak
+*.tmp
 
 # Logs
 *.log
 logs/
-
-# Untracked revision notes
-CRUX_Specifics.md
