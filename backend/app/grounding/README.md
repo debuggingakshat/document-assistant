@@ -1,8 +1,6 @@
 # Grounding Safety Engine — Document Assistant
 
-The `app.grounding` package implements Meridian Research's core trust contract: **every claim, financial metric, and comparison must be strictly grounded in retrieved SEC 10-K passages**.
-
-A wrong but confident answer destroys an investment research franchise. The Grounding Engine provides automated, fail-closed validation to prevent LLM hallucinations from ever reaching institutional analysts.
+The validator checks the citations supplied with an answer against the passages retrieved for that turn. A matching quote establishes where the text came from. It does not prove that every claim has supporting evidence or that a calculation is correct.
 
 ---
 
@@ -16,16 +14,16 @@ flowchart TD
     end
 
     subgraph Validator ["GroundingValidator Gates"]
-        REFUSAL{Is Refusal or\nInsufficient Evidence?}
+        REFUSAL{Uncited refusal or\ninsufficient evidence?}
         GATE1{Gate 1: Provenance Check\nAre all chunk_ids in retrieved context?}
-        GATE2{Gate 2: Entity Check\nDoes ticker match actual passage?}
+        GATE2{Gate 2: Entity Check\nDo ticker and filing year match?}
         GATE3{Gate 3: Marker Sync\nDo in-text footnotes match citations?}
         GATE4{Gate 4: Snippet Verifier\nDoes quoted text appear in chunk?}
     end
 
     subgraph Decision ["Validation Decision"]
         VALID[Validation Passed\nVerified Citations linked & stored]
-        FAIL_CLOSED[Validation Failed\nFlag unverified claims with WARNING]
+        FAIL_CLOSED[Validation Failed\nWithhold draft and return insufficient evidence]
     end
 
     CTX --> GATE1
@@ -44,7 +42,7 @@ flowchart TD
     GATE3 -->|Fail: Orphan footnote| FAIL_CLOSED
 
     GATE4 -->|Pass| VALID
-    GATE4 -->|Warning: Fuzzy snippet| VALID
+    GATE4 -->|Fail| FAIL_CLOSED
 ```
 
 ---
@@ -58,7 +56,7 @@ flowchart TD
 
 ### Gate 2: Entity & Ticker Consistency
 - **Problem**: In multi-company comparisons (e.g. comparing AAPL and MSFT), models can accidentally attribute a Microsoft passage to Apple.
-- **Enforcement**: The validator verifies that `citation.ticker` strictly matches `passage.ticker`.
+- **Enforcement**: The ticker must match ignoring case. The fiscal year must identify the source filing, even for a comparison column from another year.
 - **Outcome**: Prevents cross-company attribution errors.
 
 ### Gate 3: In-Text Citation Marker Synchronization
@@ -67,7 +65,9 @@ flowchart TD
 
 ### Gate 4: Lexical Snippet Verification
 - **Problem**: Misquoting numbers or metrics (e.g. turning $201 million into $201 billion).
-- **Enforcement**: Normalizes and checks that the quoted snippet appears verbatim (or with high lexical overlap) inside the underlying chunk text.
+- **Enforcement**: The entire quote must occur in the cited chunk after collapsing whitespace. Neighboring chunks cannot supply the quote. Blank quotes, clipped financial numbers and changed text fail verification.
+
+When strict validation fails, both chat paths withhold the draft, citations and suggested follow-ups. The saved response explains that the evidence could not be verified. A valid quote is preserved even if it contains no digits.
 
 ---
 

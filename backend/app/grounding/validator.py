@@ -23,6 +23,28 @@ class ValidationResult:
     sanitized_answer: str = ""
 
 
+def _contains_quote(text: str, snippet: str) -> bool:
+    """Match a contiguous quote in the cited chunk, preserving financial notation."""
+    quote = " ".join(snippet.split())
+    if not any(char.isalnum() for char in quote):
+        return False
+    source = " ".join(text.split())
+
+    # A substring can drop a negative sign or turn $201,183 into $201.
+    pattern = re.escape(quote)
+    if quote[0].isalnum():
+        pattern = r"(?<!\w)" + pattern
+    if quote[-1].isalnum():
+        pattern += r"(?!\w)"
+    if quote[0].isdigit() or quote[0] in "$€£¥":
+        pattern = r"(?<![+−(\-])(?<![+−(\-] )(?<!\d[.,])" + pattern
+    if quote[0].isdigit():
+        pattern = r"(?<![$€£¥])(?<![$€£¥] )" + pattern
+    if quote[-1].isdigit():
+        pattern += r"(?![.,]\d| ?%)"
+    return re.search(pattern, source) is not None
+
+
 class GroundingValidator:
     """Enforces Meridian Research's trust contract: all claims must cite real retrieved passages."""
 
@@ -52,7 +74,9 @@ class GroundingValidator:
         errors: list[str] = []
 
         # 1. If the assistant explicitly refused or stated insufficient evidence
-        if not answer.has_sufficient_evidence or answer.refusal_reason:
+        if not answer.citations and (
+            not answer.has_sufficient_evidence or answer.refusal_reason
+        ):
             logger.info("Answer flagged as insufficient evidence or refusal")
             return ValidationResult(
                 is_valid=True,
@@ -74,7 +98,7 @@ class GroundingValidator:
             passage = passage_map[cit.chunk_id]
 
             # Validate company/ticker consistency
-            if cit.ticker and cit.ticker.upper() != passage.ticker.upper():
+            if cit.ticker.upper() != passage.ticker.upper():
                 msg = (
                     f"Citation {cit.citation_label} ticker mismatch: "
                     f"claimed {cit.ticker}, actual {passage.ticker}."
@@ -84,16 +108,17 @@ class GroundingValidator:
                 logger.warning("Unverified citation")
                 continue
 
-            # Validate snippet exists in chunk text if snippet is non-empty
-            if cit.snippet:
-                clean_snippet = " ".join(cit.snippet.strip().lower().split())
-                clean_context = " ".join(passage.full_context_text.lower().split())
-                # Allow fuzzy match or first 30 chars prefix match
-                if (
-                    clean_snippet not in clean_context
-                    and clean_snippet[:30] not in clean_context
-                ):
-                    logger.debug("Citation snippet not found verbatim")
+            if cit.fiscal_year != passage.fiscal_year:
+                errors.append(f"Citation {cit.citation_label} filing year mismatch.")
+                invalid.append(cit)
+                continue
+
+            if not _contains_quote(passage.text, cit.snippet):
+                errors.append(
+                    f"Citation {cit.citation_label} snippet does not match the cited chunk."
+                )
+                invalid.append(cit)
+                continue
 
             verified.append(cit)
 
@@ -110,12 +135,14 @@ class GroundingValidator:
                 errors.append(msg)
 
         # 4. Fail-closed decision
-        is_valid = True
-        if self.strict and (len(invalid) > 0 or len(errors) > 0):
-            is_valid = False
+        is_valid = not self.strict or not errors
 
         sanitized_text = answer.answer
-        if not is_valid and self.strict:
+        if not is_valid:
+            sanitized_text = (
+                "I could not verify this answer against the retrieved filings. "
+                "Please try a narrower question or specify the company and fiscal year."
+            )
             logger.error("Grounding validation failed with %d errors.", len(errors))
 
         return ValidationResult(

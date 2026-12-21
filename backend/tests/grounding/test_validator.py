@@ -2,6 +2,8 @@
 
 import uuid
 
+import pytest
+
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.grounding.validator import GroundingValidator
 from app.retrieval.models import RetrievedPassage
@@ -272,3 +274,105 @@ def test_analyst_productivity_utility_validation() -> None:
     res_closure = validator.validate(closure_answer, [])
     assert res_closure.is_valid is True
     assert len(res_closure.errors) == 0
+
+
+# Apple FY2024 10-K, net sales by category, dollars in millions.
+IPHONE = "| iPhone | $201,183 | -% | $200,583 | (2)% | $205,489 |"
+SERVICES = "| Services (1) | 96,169 | 13% | 85,200 | 9% | 78,129 |"
+
+
+def _quote(passage: RetrievedPassage, snippet: str, year: int = 2024) -> GroundedAnswer:
+    return GroundedAnswer(
+        answer="See the filing [^1].",
+        citations=[
+            CitationItem(
+                chunk_id=passage.chunk_id,
+                citation_label="[^1]",
+                ticker="AAPL",
+                fiscal_year=year,
+                snippet=snippet,
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "quote"),
+    [
+        (IPHONE, IPHONE.replace("201,183", "999,999")),
+        (IPHONE, IPHONE.replace("205,489", "205,499")),
+        (IPHONE, IPHONE.replace("(2)%", "2%")),
+        (IPHONE + "\n" + SERVICES, IPHONE.replace("$201,183", "96,169")),
+        ("Sales were $201,183 million.", "Sales were $201,183 billion."),
+        ("Sales declined by −$200 million.", "$200 million"),
+        ("Change was (2)%", "2"),
+        ("Loss was ($100)", "$100"),
+        ("Sales were $201,183 million.", "$201"),
+        ("Sales were $201,183 million.", "183 million"),
+        ("Margin was 12.5%", "12"),
+        ("Margin was 12.5%", "12.5"),
+        (IPHONE, ""),
+        (IPHONE, "  \n "),
+        (IPHONE, "|"),
+    ],
+)
+def test_invalid_quote_never_verified(source, quote):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, quote)
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.invalid_citations == answer.citations
+    assert not result.verified_citations
+    assert any("snippet" in error for error in result.errors)
+
+
+def test_quote_must_belong_to_cited_chunk():
+    passage = _make_passage(text=IPHONE)
+    passage.full_context_text = IPHONE + "\n[... Next Chunk 2 ...]\n" + SERVICES
+    other = _make_passage(text=SERVICES)
+    answer = _quote(passage, SERVICES)
+    assert not GroundingValidator().validate(answer, [passage, other]).is_valid
+    assert (
+        GroundingValidator()
+        .validate(_quote(other, SERVICES), [passage, other])
+        .is_valid
+    )
+
+
+def test_fiscal_year_identifies_the_filing_not_the_comparison_column():
+    passage = _make_passage(text=IPHONE)
+    answer = _quote(passage, IPHONE, year=2023)
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert "year" in result.errors[0]
+    assert not result.verified_citations
+    answer = _quote(passage, IPHONE.replace(" | ", "  |\t"))
+    answer.answer = "In 2023 iPhone sales were $200,583 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_non_strict_mode_still_excludes_mismatched_quotes():
+    passage = _make_passage(text=IPHONE)
+    answer = _quote(passage, SERVICES)
+    result = GroundingValidator(strict=False).validate(answer, [passage])
+    assert result.is_valid
+    assert result.invalid_citations == answer.citations
+    assert not result.verified_citations
+
+
+def test_insufficient_evidence_flag_does_not_bypass_quote_validation():
+    passage = _make_passage(text=IPHONE)
+    answer = _quote(passage, SERVICES)
+    answer.has_sufficient_evidence = False
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.invalid_citations == answer.citations
+
+
+@pytest.mark.parametrize(
+    "quote", ["($100)", "−$200 million", "12.5%", "$201,183", "2%"]
+)
+def test_intact_financial_notation(quote):
+    passage = _make_passage(text=f"Change was {quote}.")
+    result = GroundingValidator().validate(_quote(passage, quote), [passage])
+    assert result.is_valid

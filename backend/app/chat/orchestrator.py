@@ -55,53 +55,36 @@ class TurnResult:
     passages_used: list[RetrievedPassage]
 
 
+def _publishable_answer(answer: GroundedAnswer, result: ValidationResult) -> GroundedAnswer:
+    if result.is_valid:
+        return answer.model_copy(update={"citations": result.verified_citations})
+    return GroundedAnswer(
+        answer=result.sanitized_answer,
+        has_sufficient_evidence=False,
+        refusal_reason="Citation verification failed",
+    )
 
-def extract_best_numeric_snippet(text: str, full_context: str | None = None) -> str:
-    """Extract the most informative financial passage segment containing numbers, currency, or metrics."""
-    source = full_context or text
-    if not source:
-        return ""
 
-    # Split into candidate sentences or table rows
-    segments = re.split(r"(?<=[.;\n])\s+|,\s{2,}|\n+", source)
-    scored_segments: list[tuple[int, str]] = []
+def _citation_rows(
+    answer: GroundedAnswer, passages: dict[uuid.UUID, RetrievedPassage]
+) -> list[dict[str, Any]]:
+    rows = []
+    for index, citation in enumerate(answer.citations, start=1):
+        passage = passages[citation.chunk_id]
+        label = re.search(r"\d+", citation.citation_label)
+        rows.append(
+            {
+                "chunk_id": citation.chunk_id,
+                "citation_index": int(label.group()) if label else index,
+                "ticker": passage.ticker,
+                "filing_type": passage.filing_type,
+                "filing_date": passage.filing_date,
+                "section": citation.section or " > ".join(passage.headings) or None,
+                "snippet": citation.snippet.strip(),
+            }
+        )
+    return rows
 
-    for seg in segments:
-        clean = seg.strip()
-        if len(clean) < 15:
-            continue
-
-        score = 0
-        if "$" in clean:
-            score += 6
-        if "%" in clean:
-            score += 5
-        if re.search(r"\b\d+(?:,\d{3})*(?:\.\d+)?\b", clean):
-            score += 4
-        if re.search(r"\b(million|billion|dividend|share|repurchase|revenue|income|operating|cash)\b", clean, re.I):
-            score += 3
-        # Penalize if it is mostly repeating identical phrases or empty table columns
-        words = clean.split()
-        if len(words) > 6 and len(set(words)) < len(words) * 0.4:
-            score -= 6
-        if clean.startswith("-.") or clean.startswith("= -."):
-            score -= 3
-
-        if score > 0:
-            scored_segments.append((score, clean))
-
-    scored_segments.sort(key=lambda x: x[0], reverse=True)
-    if scored_segments:
-        top_pieces: list[str] = []
-        seen: set[str] = set()
-        for _, s in scored_segments[:2]:
-            s_clean = re.sub(r"\s+", " ", s).strip(" ,=-")
-            if s_clean and s_clean not in seen:
-                seen.add(s_clean)
-                top_pieces.append(s_clean)
-        return " ... ".join(top_pieces)
-
-    return text[:250].strip()
 
 def _extract_ticker_and_fy(query: str) -> tuple[str | None, int | None]:
     """Lightweight heuristic to detect company ticker and fiscal year in user queries.
@@ -509,15 +492,8 @@ async def orchestrate_turn(
         retrieved_passages=deps.all_retrieved_passages,
     )
 
-    # If strict validation failed, append warning notice to the analyst
+    grounded_answer = _publishable_answer(grounded_answer, val_result)
     final_answer_text = grounded_answer.answer
-    if not val_result.is_valid:
-        warning_msg = (
-            "\n\n> [!WARNING]\n"
-            "> **Grounding Verification Alert**: Some citations in this response could not be verified "
-            "against the ingested corpus. Unverified claims have been flagged."
-        )
-        final_answer_text += warning_msg
 
     # 5. Persist assistant message with model & parent linkage
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
@@ -541,33 +517,8 @@ async def orchestrate_turn(
     asst_msg_id = uuid.UUID(str(asst_msg["id"]))
 
     # 6. Persist citations in message_citations
-    citation_payloads: list[dict[str, Any]] = []
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
-
-    for fallback_idx, cit in enumerate(val_result.verified_citations, start=1):
-        p = passage_by_id.get(cit.chunk_id)
-        label_match = re.search(r"\d+", cit.citation_label or "")
-        cit_idx = int(label_match.group(0)) if label_match else fallback_idx
-
-        best_snippet = cit.snippet.strip() if cit.snippet else ""
-        if (not best_snippet or len(best_snippet) < 10 or not any(c.isdigit() for c in best_snippet)) and p:
-            fallback_snippet = extract_best_numeric_snippet(p.text, p.full_context_text)
-            if fallback_snippet:
-                best_snippet = fallback_snippet
-
-        citation_payloads.append(
-            {
-                "chunk_id": cit.chunk_id,
-                "citation_index": cit_idx,
-                "ticker": cit.ticker or (p.ticker if p else None),
-                "filing_type": p.filing_type if p else "10-K",
-                "filing_date": p.filing_date if p else None,
-                "section": cit.section
-                or (" > ".join(p.headings) if p and p.headings else None),
-                "snippet": best_snippet or (p.text[:250] if p else None),
-            }
-        )
-
+    citation_payloads = _citation_rows(grounded_answer, passage_by_id)
     saved_citations = save_citations(client, asst_msg_id, citation_payloads)
 
     return TurnResult(
@@ -921,7 +872,7 @@ async def stream_orchestrated_turn(
     yield format_ai_sdk_status_part(
         stage="validating",
         title="4-Gate Fail-Closed Grounding Verification",
-        message="Executing automated safety checks: UUID provenance, ticker consistency, regex marker synchronization (r'\\[\\^(\\d+)\\]'), and lexical snippet overlap...",
+        message="Checking source IDs, tickers, filing years, citation markers and exact quotes...",
         technical_details={
             "validator": "GroundingValidator",
             "gate_1": "UUID Provenance Check",
@@ -938,14 +889,8 @@ async def stream_orchestrated_turn(
         retrieved_passages=deps.all_retrieved_passages,
     )
 
+    grounded_answer = _publishable_answer(grounded_answer, val_result)
     final_answer_text = grounded_answer.answer
-    if not val_result.is_valid:
-        warning_msg = (
-            "\n\n> [!WARNING]\n"
-            "> **Grounding Verification Alert**: Some citations in this response could not be verified "
-            "against the ingested corpus. Unverified claims have been flagged."
-        )
-        final_answer_text += warning_msg
 
     # 5. Persist assistant message with model & parent linkage
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
@@ -969,44 +914,26 @@ async def stream_orchestrated_turn(
     asst_msg_id = uuid.UUID(str(asst_msg["id"]))
 
     # 6. Persist citations in message_citations
-    citation_payloads: list[dict[str, Any]] = []
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
-
-    for fallback_idx, cit in enumerate(val_result.verified_citations, start=1):
-        p = passage_by_id.get(cit.chunk_id)
-        label_match = re.search(r"\d+", cit.citation_label or "")
-        cit_idx = int(label_match.group(0)) if label_match else fallback_idx
-
-        best_snippet = cit.snippet.strip() if cit.snippet else ""
-        if (not best_snippet or len(best_snippet) < 10 or not any(c.isdigit() for c in best_snippet)) and p:
-            fallback_snippet = extract_best_numeric_snippet(p.text, p.full_context_text)
-            if fallback_snippet:
-                best_snippet = fallback_snippet
-
-        citation_payloads.append(
-            {
-                "chunk_id": cit.chunk_id,
-                "citation_index": cit_idx,
-                "ticker": cit.ticker or (p.ticker if p else None),
-                "filing_type": p.filing_type if p else "10-K",
-                "filing_date": p.filing_date if p else None,
-                "section": cit.section
-                or (" > ".join(p.headings) if p and p.headings else None),
-                "snippet": best_snippet or (p.text[:250] if p else None),
-            }
-        )
-
+    citation_payloads = _citation_rows(grounded_answer, passage_by_id)
     saved_citations = save_citations(client, asst_msg_id, citation_payloads)
 
     # Step 5: Complete status
-    if is_filing_query:
+    if not val_result.is_valid:
+        yield format_ai_sdk_status_part(
+            stage="complete",
+            title="Citation verification failed",
+            message="The retrieved evidence could not verify this answer.",
+            technical_details={"status": "flagged", "verified_citations": 0},
+        )
+    elif is_filing_query:
         yield format_ai_sdk_status_part(
             stage="complete",
             title="Pipeline Verified & Streaming",
             message=f"Grounding verified ({len(val_result.verified_citations)} citations confirmed). Streaming tokens...",
             technical_details={
                 "verified_citations": len(val_result.verified_citations),
-                "status": "passed" if val_result.is_valid else "flagged",
+                "status": "passed",
                 "protocol": "Vercel AI SDK SSE Data Stream",
             },
         )
@@ -1016,7 +943,7 @@ async def stream_orchestrated_turn(
             title="Response Verified & Streaming",
             message="Compliance and grounding verified. Streaming response tokens...",
             technical_details={
-                "status": "passed" if val_result.is_valid else "flagged",
+                "status": "passed",
                 "citations": len(val_result.verified_citations),
                 "protocol": "Vercel AI SDK SSE Data Stream",
             },
@@ -1052,10 +979,6 @@ async def stream_orchestrated_turn(
             p = passage_by_id.get(cid) if cid else None
 
             raw_snippet = cit.get("snippet") or cit.get("excerpt") or ""
-            if (not raw_snippet or len(raw_snippet) < 10 or not any(c.isdigit() for c in raw_snippet)) and p:
-                extracted = extract_best_numeric_snippet(p.text, p.full_context_text)
-                if extracted:
-                    raw_snippet = extracted
 
             enriched_citations.append(
                 {
@@ -1068,7 +991,7 @@ async def stream_orchestrated_turn(
                     "filing_type": cit.get("filing_type", "10-K"),
                     "filing_date": str(cit.get("filing_date") or ""),
                     "section": cit.get("section") or "",
-                    "snippet": raw_snippet or (p.text[:250] if p else ""),
+                    "snippet": raw_snippet,
                     "full_context_text": p.full_context_text if p else (p.text if p else ""),
                     "is_table": p.is_table if p else False,
                 }

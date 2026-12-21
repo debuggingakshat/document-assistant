@@ -99,7 +99,7 @@ async def test_orchestrate_turn_flow() -> None:
                 citation_label="[^1]",
                 ticker="AAPL",
                 fiscal_year=2024,
-                snippet="$201,183M",
+                snippet="$201,183 million",
             )
         ],
         has_sufficient_evidence=True,
@@ -148,13 +148,14 @@ async def test_stream_orchestrated_turn() -> None:
 
     mock_agent = MagicMock()
     answer = GroundedAnswer(
-        answer="Apple grew Services [^1].",
+        answer="Apple reported iPhone net sales [^1].",
         citations=[
             CitationItem(
                 chunk_id=chunk_id,
                 citation_label="[^1]",
                 ticker="AAPL",
                 fiscal_year=2024,
+                snippet=passage.text,
             )
         ],
         has_sufficient_evidence=True,
@@ -186,6 +187,7 @@ async def test_multi_turn_ticker_inheritance() -> None:
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
     passage = _mock_passage(chunk_id)
+    passage.text = passage.full_context_text = "Apple reported lower growth in 2023."
 
     mock_client = MagicMock()
     # Mock previous messages in thread: Turn 1 was about Apple (AAPL)
@@ -206,7 +208,15 @@ async def test_multi_turn_ticker_inheritance() -> None:
     mock_agent = MagicMock()
     answer = GroundedAnswer(
         answer="Comparing to 2023, Apple had lower growth [^1].",
-        citations=[CitationItem(chunk_id=chunk_id, citation_label="[^1]", ticker="AAPL", fiscal_year=2023)],
+        citations=[
+            CitationItem(
+                chunk_id=chunk_id,
+                citation_label="[^1]",
+                ticker="AAPL",
+                fiscal_year=2024,
+                snippet=passage.text,
+            )
+        ],
         has_sufficient_evidence=True,
     )
     mock_agent_result = MagicMock()
@@ -649,3 +659,71 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
     assert expected_followups[0] in full_stream
     assert expected_followups[1] in full_stream
     assert expected_followups[2] in full_stream
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("valid", [False, True])
+async def test_quote_survives_or_is_withheld_before_publication(
+    monkeypatch, stream, valid
+):
+    passage = _mock_passage(uuid.uuid4())
+    passage.full_context_text += (
+        "\n[... Next Chunk 2 ...]\nOther revenue was $88 billion."
+    )
+    snippet = "iPhone net sales" if valid else "iPhone net sales were $999,999 million"
+    answer = GroundedAnswer(
+        answer="Reported iPhone sales [^1]."
+        if valid
+        else "iPhone net sales were $999,999 million [^1].",
+        citations=[
+            CitationItem(
+                chunk_id=passage.chunk_id,
+                ticker="AAPL",
+                fiscal_year=2024,
+                citation_label="[^1]",
+                snippet=snippet,
+            )
+        ],
+        suggested_followups=[] if valid else ["Explain $999,999"],
+    )
+    if not valid:
+        # Even a valid second citation must not be published with a rejected draft.
+        answer.answer += " See also [^2]."
+        answer.citations.append(
+            answer.citations[0].model_copy(
+                update={"citation_label": "[^2]", "snippet": passage.text}
+            )
+        )
+    monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: [])
+    save = MagicMock(return_value={"id": str(uuid.uuid4())})
+    monkeypatch.setattr(orchestrator, "save_message", save)
+    citations = MagicMock(side_effect=lambda client, message_id, rows: rows)
+    monkeypatch.setattr(orchestrator, "save_citations", citations)
+    retriever = MagicMock()
+    retriever.retrieve.return_value = [passage]
+    agent = MagicMock(run=AsyncMock(return_value=MagicMock(output=answer)))
+    args = {
+        "client": MagicMock(),
+        "thread_id": uuid.uuid4(),
+        "user_content": "Apple iPhone sales in 2024?",
+        "retriever": retriever,
+        "agent_override": agent,
+    }
+    if stream:
+        output = "".join([part async for part in stream_orchestrated_turn(**args)])
+    else:
+        result = await orchestrate_turn(**args)
+        output = result.answer.model_dump_json()
+        assert result.validation.is_valid == valid
+    saved = save.call_args.kwargs
+    assert "999,999" not in output + str(saved)
+    if valid:
+        assert citations.call_args.args[2][0]["snippet"] == snippet
+        assert snippet in output
+        assert "$88 billion" not in citations.call_args.args[2][0]["snippet"]
+    else:
+        assert not citations.called or not citations.call_args.args[2]
+        assert "could not verify" in saved["content"].lower()
+        assert "Grounding verified" not in output
+        assert '"type": "citations"' not in output
