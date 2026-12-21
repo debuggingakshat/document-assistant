@@ -148,7 +148,7 @@ def test_update_thread_success():
         app.dependency_overrides.clear()
 
 
-def test_update_thread_forbidden_for_other_user():
+def test_update_thread_hidden_from_other_user():
     thread_id = uuid.uuid4()
     mock_thread_b = {
         "id": str(thread_id),
@@ -161,7 +161,8 @@ def test_update_thread_forbidden_for_other_user():
         with patch("app.api.chat.chats.get_thread", return_value=mock_thread_b):
             resp = client.patch(f"/threads/{thread_id}", json={"title": "New Title"})
 
-        assert resp.status_code == 403
+        assert resp.status_code == 404
+        assert resp.json() == {"detail": "Thread not found"}
     finally:
         app.dependency_overrides.clear()
 
@@ -197,7 +198,7 @@ def test_delete_thread_success():
         app.dependency_overrides.clear()
 
 
-def test_delete_thread_forbidden_for_other_user():
+def test_delete_thread_hidden_from_other_user():
     thread_id = uuid.uuid4()
     mock_thread_b = {"id": str(thread_id), "user_id": str(_USER_B_ID)}
 
@@ -206,7 +207,8 @@ def test_delete_thread_forbidden_for_other_user():
         with patch("app.api.chat.chats.get_thread", return_value=mock_thread_b):
             resp = client.delete(f"/threads/{thread_id}")
 
-        assert resp.status_code == 403
+        assert resp.status_code == 404
+        assert resp.json() == {"detail": "Thread not found"}
     finally:
         app.dependency_overrides.clear()
 
@@ -230,7 +232,7 @@ def test_delete_thread_unauthenticated():
 
 
 # ---------------------------------------------------------------------------
-# Access Control: 403 and 404
+# Access control for missing and inaccessible threads
 # ---------------------------------------------------------------------------
 
 
@@ -246,7 +248,7 @@ def test_list_messages_thread_not_found():
         app.dependency_overrides.clear()
 
 
-def test_list_messages_forbidden_for_other_user():
+def test_list_messages_hidden_from_other_user():
     thread_id = uuid.uuid4()
     mock_thread_owned_by_b = {
         "id": str(thread_id),
@@ -264,8 +266,8 @@ def test_list_messages_forbidden_for_other_user():
         ):
             resp = client.get(f"/threads/{thread_id}/messages")
 
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == "You do not have access to this thread"
+        assert resp.status_code == 404
+        assert resp.json() == {"detail": "Thread not found"}
     finally:
         app.dependency_overrides.clear()
 
@@ -327,7 +329,7 @@ def test_chat_stream_thread_not_found():
         app.dependency_overrides.clear()
 
 
-def test_chat_stream_forbidden_for_other_user():
+def test_chat_stream_hidden_from_other_user():
     thread_id = uuid.uuid4()
     mock_thread_owned_by_b = {
         "id": str(thread_id),
@@ -347,7 +349,8 @@ def test_chat_stream_forbidden_for_other_user():
                     "messages": [{"role": "user", "content": "Hello"}],
                 },
             )
-        assert resp.status_code == 403
+        assert resp.status_code == 404
+        assert resp.json() == {"detail": "Thread not found"}
     finally:
         app.dependency_overrides.clear()
 
@@ -576,7 +579,7 @@ def test_share_thread_single_turn():
         app.dependency_overrides.clear()
 
 
-def test_share_thread_forbidden():
+def test_share_thread_hidden_from_other_user():
     thread_id = uuid.uuid4()
     mock_thread = {"id": str(thread_id), "user_id": str(_USER_A_ID), "title": "Secret Research"}
 
@@ -584,7 +587,8 @@ def test_share_thread_forbidden():
     try:
         with patch("app.api.chat.chats.get_thread", return_value=mock_thread):
             resp = client.post(f"/threads/{thread_id}/share", json={"confirmed": True, "share_type": "full_thread"})
-        assert resp.status_code == 403
+        assert resp.status_code == 404
+        assert resp.json() == {"detail": "Thread not found"}
     finally:
         app.dependency_overrides.clear()
 

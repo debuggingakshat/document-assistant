@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from supabase import Client
 
 from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.chat.orchestrator import stream_orchestrated_turn
@@ -147,6 +148,18 @@ def create_thread(
     return chats.create_thread(client=client, user_id=user.id, title=body.title)
 
 
+async def _owned_thread(
+    client: Client, thread_id: uuid.UUID, user_id: uuid.UUID
+) -> dict[str, Any]:
+    thread = await run_in_threadpool(
+        chats.get_thread, client=client, thread_id=thread_id
+    )
+    # A caller outside the thread must not learn whether it exists.
+    if thread is None or str(thread["user_id"]) != str(user_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Thread not found")
+    return thread
+
+
 @router.patch("/threads/{thread_id}", response_model=ThreadResponse)
 async def update_thread(
     thread_id: uuid.UUID,
@@ -155,18 +168,7 @@ async def update_thread(
 ) -> dict[str, Any]:
     """Update a chat thread (rename, pin, archive)."""
     client = get_service_role_client()
-    thread = chats.get_thread(client=client, thread_id=thread_id)
-    if thread is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Thread not found",
-        )
-
-    if str(thread.get("user_id")) != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this thread",
-        )
+    await _owned_thread(client, thread_id, user.id)
 
     kwargs: dict[str, Any] = {}
     if body.title is not None:
@@ -190,18 +192,7 @@ async def delete_thread(
 ) -> None:
     """Delete a chat thread and all its messages."""
     client = get_service_role_client()
-    thread = chats.get_thread(client=client, thread_id=thread_id)
-    if thread is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Thread not found",
-        )
-
-    if str(thread.get("user_id")) != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this thread",
-        )
+    await _owned_thread(client, thread_id, user.id)
 
     chats.delete_thread(client=client, thread_id=thread_id)
 
@@ -213,18 +204,7 @@ async def list_thread_messages(
 ) -> list[dict[str, Any]]:
     """Load message history for a specific thread."""
     client = get_service_role_client()
-    thread = chats.get_thread(client=client, thread_id=thread_id)
-    if thread is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Thread not found",
-        )
-
-    if str(thread.get("user_id")) != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this thread",
-        )
+    await _owned_thread(client, thread_id, user.id)
 
     return chats.list_messages(client=client, thread_id=thread_id)
 
@@ -254,19 +234,7 @@ async def chat_stream(
     """Stream an assistant reply in AI SDK-compatible format."""
     client = get_service_role_client()
 
-    # 1. Verify thread existence and ownership
-    thread = chats.get_thread(client=client, thread_id=body.thread_id)
-    if thread is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Thread not found",
-        )
-
-    if str(thread.get("user_id")) != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this thread",
-        )
+    await _owned_thread(client, body.thread_id, user.id)
 
     # 2. Extract latest user message
     user_message: dict[str, Any] | None = None
@@ -328,7 +296,6 @@ async def chat_stream(
         # If editing the very first prompt in thread, reset title so auto-titling regenerates
         if target_idx == 0:
             chats.update_thread(client, body.thread_id, title="Untitled Analysis")
-            thread["title"] = "Untitled Analysis"
 
         # Truncate all downstream messages after target
         downstream_msgs = all_msgs[target_idx + 1 :]
@@ -424,20 +391,7 @@ async def share_thread(
 ) -> dict[str, Any]:
     """Create an immutable public snapshot for a single turn or an entire research thread."""
     client = get_service_role_client()
-    thread = await run_in_threadpool(
-        chats.get_thread, client=client, thread_id=thread_id
-    )
-    if thread is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Thread not found",
-        )
-
-    if str(thread.get("user_id")) != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to share this thread",
-        )
+    thread = await _owned_thread(client, thread_id, user.id)
 
     all_messages = await run_in_threadpool(
         chats.list_messages, client=client, thread_id=thread_id, include_citations=True

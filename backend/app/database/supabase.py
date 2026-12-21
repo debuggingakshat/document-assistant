@@ -9,8 +9,8 @@ from app.config import settings
 def get_service_role_client() -> Client:
     """Return a cached Supabase client initialized with the service-role key.
 
-    Bypasses Row-Level Security (RLS). Used only for privileged server-side
-    operations such as ingestion and background indexing.
+    Bypasses Row-Level Security (RLS). Private API operations must
+    enforce ownership before returning or modifying rows.
     """
     return create_client(
         supabase_url=settings.supabase_url,

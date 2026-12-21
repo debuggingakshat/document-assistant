@@ -21,6 +21,7 @@ def _mock_user_response(user_id: uuid.UUID = _FAKE_USER_ID, email: str = _FAKE_E
     user = MagicMock()
     user.id = str(user_id)
     user.email = email
+    user.is_anonymous = False
     response = MagicMock()
     response.user = user
     return response
@@ -106,3 +107,29 @@ def test_supabase_exception_returns_401():
         resp = client.get("/me", headers={"Authorization": "Bearer some.token"})
 
     assert resp.status_code == 401
+
+
+def test_demo_accepts_other_email_domains():
+    with patch("app.auth.dependencies.get_service_role_client") as factory:
+        factory.return_value.auth.get_user.return_value = _mock_user_response(
+            email="analyst@example.org"
+        )
+        response = client.get("/me", headers={"Authorization": "Bearer fixture"})
+    assert response.status_code == 200
+    assert response.json()["email"] == "analyst@example.org"
+
+
+def test_session_without_email_cannot_access_private_routes():
+    with patch("app.auth.dependencies.get_service_role_client") as factory:
+        factory.return_value.auth.get_user.return_value = _mock_user_response(email="")
+        response = client.get("/me", headers={"Authorization": "Bearer fixture"})
+    assert response.status_code == 401
+
+
+def test_anonymous_supabase_session_is_not_an_email_login():
+    with patch("app.auth.dependencies.get_service_role_client") as factory:
+        session = _mock_user_response()
+        session.user.is_anonymous = True
+        factory.return_value.auth.get_user.return_value = session
+        response = client.get("/me", headers={"Authorization": "Bearer fixture"})
+    assert response.status_code == 401

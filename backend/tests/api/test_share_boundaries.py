@@ -150,13 +150,13 @@ def test_full_thread_shares_one_selected_answer_per_prompt(database, answer):
 
 
 @pytest.mark.parametrize(
-    "thread,status", [(None, 404), ({"user_id": str(uuid.uuid4())}, 403)]
+    "thread", [None, {"user_id": str(uuid.uuid4())}]
 )
-def test_unavailable_thread_never_reads_messages_or_writes(database, thread, status):
+def test_unavailable_thread_never_reads_messages_or_writes(database, thread):
     messages, create = database
     with patch("app.api.chat.chats.get_thread", return_value=thread):
         response = client.post(url, json={**single(original), "confirmed": True})
-    assert response.status_code == status
+    assert response.status_code == 404
     messages.assert_not_called()
     create.assert_not_called()
 

@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.database.supabase import get_service_role_client
@@ -50,7 +51,7 @@ async def get_current_user(
     client = get_service_role_client()
 
     try:
-        response = client.auth.get_user(token)
+        response = await run_in_threadpool(client.auth.get_user, token)
     except Exception:  # noqa: BLE001
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -58,7 +59,12 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if response is None or response.user is None:
+    if (
+        response is None
+        or response.user is None
+        or response.user.is_anonymous
+        or not response.user.email
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
@@ -66,7 +72,7 @@ async def get_current_user(
         )
 
     user = response.user
-    return AuthenticatedUser(id=uuid.UUID(str(user.id)), email=user.email or "")
+    return AuthenticatedUser(id=uuid.UUID(str(user.id)), email=user.email)
 
 
 # Convenient type alias — use as a route parameter type annotation.

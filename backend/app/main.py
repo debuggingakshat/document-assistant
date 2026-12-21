@@ -29,6 +29,8 @@ async def logging_middleware(request: Request, call_next):
     """Log incoming HTTP requests with latency tracking for observability."""
     start = time.perf_counter()
     response = await call_next(request)
+    if "authorization" in request.headers:
+        response.headers["Cache-Control"] = "no-store"
     duration_ms = round((time.perf_counter() - start) * 1000, 2)
 
     if request.url.path not in ("/health",):
