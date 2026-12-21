@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -222,7 +223,14 @@ async def list_message_citations(
 ) -> list[dict[str, Any]]:
     """Fetch stored citations for a specific assistant message."""
     client = get_service_role_client()
-    return chats.list_citations(client=client, message_id=message_id)
+    citations = await run_in_threadpool(
+        chats.list_citations, client=client, message_id=message_id, user_id=user.id
+    )
+    if citations is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
+        )
+    return citations
 
 
 @router.post("/chat/stream")
