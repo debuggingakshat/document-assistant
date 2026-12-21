@@ -2,6 +2,7 @@
 
 import json
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -54,14 +55,13 @@ def load_source_documents() -> list[dict[str, Any]]:
 
         ticker = filing.get("ticker", "UNKNOWN")
         company_name = COMPANY_NAMES.get(ticker, ticker)
-        filing_type = filing.get("form", "10-K")
+        filing_type = filing["form"]
         filing_date = filing.get("filing_date", "")
-        report_date = filing.get("report_date", filing_date)
+        report_date = filing["report_date"]
         accession_number = filing.get("accession_number", "")
         source_url = filing.get("source_url", "")
 
-        # Derive fiscal year from report date or filing date
-        fiscal_year = int(report_date[:4]) if report_date and len(report_date) >= 4 else 2024
+        fiscal_year = date.fromisoformat(report_date).year
 
         metadata = {
             "cik": filing.get("cik"),

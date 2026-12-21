@@ -79,6 +79,7 @@ def search_semantic(
             sd.fiscal_year,
             sd.filing_type,
             sd.filing_date,
+            sd.source_url,
             (dc.embedding <=> CAST(:query_vec AS vector)) AS distance
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id
@@ -106,6 +107,7 @@ def search_semantic(
                 fiscal_year=row["fiscal_year"],
                 filing_type=row["filing_type"],
                 filing_date=row["filing_date"],
+                source_url=row["source_url"],
                 score=sim_score,
                 search_type="semantic",
             )
@@ -161,6 +163,7 @@ def search_keyword(
             sd.fiscal_year,
             sd.filing_type,
             sd.filing_date,
+            sd.source_url,
             ts_rank_cd(dc.search_vector, websearch_to_tsquery('english', :query_text)) AS rank
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id
@@ -188,6 +191,7 @@ def search_keyword(
                 fiscal_year=row["fiscal_year"],
                 filing_type=row["filing_type"],
                 filing_date=row["filing_date"],
+                source_url=row["source_url"],
                 score=float(row["rank"]),
                 search_type="keyword",
             )
@@ -224,6 +228,7 @@ def search_keyword(
                 sd.fiscal_year,
                 sd.filing_type,
                 sd.filing_date,
+                sd.source_url,
                 ts_rank_cd(dc.search_vector, to_tsquery('english', :or_expr)) AS rank
             FROM document_chunks dc
             JOIN source_documents sd ON dc.document_id = sd.id
@@ -249,6 +254,7 @@ def search_keyword(
                             fiscal_year=row["fiscal_year"],
                             filing_type=row["filing_type"],
                             filing_date=row["filing_date"],
+                            source_url=row["source_url"],
                             score=float(row["rank"]),
                             search_type="keyword",
                         )

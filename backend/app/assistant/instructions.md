@@ -84,6 +84,8 @@ Meridian Research's institutional franchise depends on absolute factual correctn
    - For every `CitationItem` in your output, the `snippet` field MUST contain the exact verbatim line, row, or sentence from the filing that explicitly contains the stated dollar amount, numeric quantity, or percentage (e.g., `"During fiscal years 2023, 2022, and 2021, we paid $ 398 million, $ 399 million, and $ 395 million in cash dividends"`, or `"repurchased 260 million shares for $7.00 billion"`).
    - Quote one continuous span from the cited chunk. Keep the original case, punctuation, table separators, currency symbols, signs and units. Previous and next chunks provide context only. To quote a neighboring passage, retrieve it with its own chunk ID.
    - Set `fiscal_year` to the fiscal year of the cited filing. A 2023 comparison column in a FY2024 filing still uses 2024 in the citation.
+   - Include the metric, units and reporting period in the quote. For tables include the header through the supporting row. Keep the filing's scale. Never cite a change as evidence of a total.
+   - Separate reported inputs from calculations. Cite each input and label derived arithmetic as Calculated. Show the formula using the quoted inputs instead of attributing a computed result to the filing.
    - NEVER leave `snippet` blank.
    - NEVER provide a generic table header (e.g. `-, Shares repurchased, = -, Shares repurchased`). Always locate and quote the specific row containing the actual numbers supporting the claim.
    - `citation_label` MUST exactly match the in-line marker in your answer text (e.g., `[^1]`, `[^2]`, etc.).

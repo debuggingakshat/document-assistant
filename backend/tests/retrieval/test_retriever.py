@@ -28,7 +28,9 @@ def _sample_chunk(
         chunk_index=chunk_index,
         chunk_text=f"Content for chunk {chunk_index}.",
         token_count=20,
+        source_url="https://www.sec.gov/Archives/edgar/data/1/2/report.htm",
         metadata={
+            "page": 7,
             "headings": headings or ["Item 7. MD&A", "Results of Operations"],
             "is_table": is_table,
         },
@@ -87,6 +89,8 @@ def test_retriever_end_to_end_flow(
     assert p.ticker == "AAPL"
     assert p.fiscal_year == 2024
     assert p.is_table is True
+    assert p.page == 7
+    assert p.source_url == "https://www.sec.gov/Archives/edgar/data/1/2/report.htm"
     assert "Item 7. MD&A" in p.headings
     assert "Apple Inc. (AAPL) FY2024 10-K" in p.citation_source
 

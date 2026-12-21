@@ -163,7 +163,7 @@ class Retriever:
                     " > ".join(headings) if headings else f"Chunk {chunk.chunk_index}"
                 )
                 citation = (
-                    f"{chunk.company_name} ({chunk.ticker}) FY{chunk.fiscal_year} 10-K "
+                    f"{chunk.company_name} ({chunk.ticker}) FY{chunk.fiscal_year} {chunk.filing_type} "
                     f"[{section_label}]"
                 )
 
@@ -195,6 +195,8 @@ class Retriever:
                         fiscal_year=chunk.fiscal_year,
                         filing_type=chunk.filing_type,
                         filing_date=chunk.filing_date,
+                        source_url=chunk.source_url,
+                        page=meta.get("page"),
                         chunk_index=chunk.chunk_index,
                         text=chunk.chunk_text,
                         full_context_text=full_text,

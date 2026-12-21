@@ -300,3 +300,30 @@ def test_withhold_flagged_draft_in_new_and_saved_shares(database, scope, legacy)
         }
         with patch("app.api.chat.chats.get_snapshot", return_value=snapshot):
             assert client.get(f"/shared/{uuid.uuid4()}").json()["snapshot_payload"] == saved
+
+
+def test_historical_excerpt_warning_preserves_public_source_only():
+    answer = {
+        **original,
+        "content": "Microsoft reported FY2024 revenue of $245,122 million [^1].",
+        "citations": [{
+            "citation_index": 1,
+            "excerpt": "Revenue increased $33.2 billion.",
+            "source_url": "https://www.sec.gov/Archives/edgar/data/1/2/report.htm",
+            "full_context_text": "Private neighboring passage",
+            "page": 7,
+        }],
+    }
+    snapshot = {
+        "share_type": "full_thread",
+        "snapshot_payload": {"turns": [{"user_message": prompt, "assistant_message": answer}]},
+    }
+    with patch("app.api.chat.chats.get_snapshot", return_value=snapshot):
+        payload = client.get(f"/shared/{uuid.uuid4()}").json()["snapshot_payload"]
+    assert payload["turns"][0]["assistant_message"]["citations"] == [{
+        "citation_index": 1,
+        "excerpt": "Revenue increased $33.2 billion.",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/1/2/report.htm",
+        "page": 7,
+        "incomplete_excerpt": True,
+    }]

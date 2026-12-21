@@ -6,6 +6,7 @@ from typing import Any
 
 from supabase import Client
 
+from app.grounding.evidence import unsupported_markers
 from app.grounding.validator import WITHHELD_ANSWER
 
 # Earlier releases appended this exact footer to a rejected assistant draft.
@@ -22,6 +23,15 @@ def visible_message(message: dict[str, Any]) -> dict[str, Any]:
         metadata.get("grounding_failed")
         or message["content"].rstrip().endswith(_LEGACY_WARNING)
     ):
+        if message.get("role") == "assistant" and message.get("citations"):
+            snippets = {
+                f"[^{c.get('citation_index')}]": c.get("snippet") or c.get("excerpt") or ""
+                for c in message["citations"]
+            }
+            missing = unsupported_markers(message["content"], snippets)
+            for citation in message["citations"]:
+                if f"[^{citation.get('citation_index')}]" in missing:
+                    citation["incomplete_excerpt"] = True
         return message
 
     safe_keys = ("parent_user_message_id", "model", "requested_model", "was_switched")
@@ -131,13 +141,37 @@ def delete_thread(client: Client, thread_id: uuid.UUID) -> None:
     client.table("chat_threads").delete().eq("id", str(thread_id)).execute()
 
 
+_CITATIONS = (
+    "message_citations(*,document_chunks(chunk_text,metadata,"
+    "source_documents(company_name,ticker,fiscal_year,filing_date,filing_type,source_url)))"
+)
+
+
+def _citation_details(row: dict[str, Any]) -> dict[str, Any]:
+    chunk = row.pop("document_chunks", None) or {}
+    document = chunk.get("source_documents") or {}
+    metadata = chunk.get("metadata") or {}
+    row.update(document)
+    if row.get("excerpt"):
+        row["snippet"] = row["excerpt"]
+    if chunk.get("chunk_text"):
+        row["full_context_text"] = chunk["chunk_text"]
+    if metadata.get("headings"):
+        row["section"] = " > ".join(metadata["headings"])
+    if metadata.get("page") and not row.get("page"):
+        row["page"] = metadata["page"]
+    if "is_table" in metadata:
+        row["is_table"] = metadata["is_table"]
+    return row
+
+
 def list_messages(
     client: Client,
     thread_id: uuid.UUID,
     include_citations: bool = True,
 ) -> list[dict[str, Any]]:
     """List all messages in a thread in chronological order, with relational embedded citations."""
-    select_query = "*, message_citations(*)" if include_citations else "*"
+    select_query = f"*,{_CITATIONS}" if include_citations else "*"
     response = (
         client.table("chat_messages")
         .select(select_query)
@@ -149,11 +183,8 @@ def list_messages(
     if include_citations:
         for m in data:
             raw_cits = m.pop("message_citations", []) or []
-            for c in raw_cits:
-                if not c.get("snippet") and c.get("excerpt"):
-                    c["snippet"] = c["excerpt"]
             raw_cits.sort(key=lambda x: x.get("citation_index", 0))
-            m["citations"] = raw_cits
+            m["citations"] = [_citation_details(c) for c in raw_cits]
     return [visible_message(row) for row in data]
 
 
@@ -222,7 +253,7 @@ def list_citations(
     """Return None for missing or inaccessible messages, including across accounts."""
     response = (
         client.table("chat_messages")
-        .select("role,content,ai_sdk_metadata,chat_threads!inner(user_id),message_citations(*)")
+        .select(f"role,content,ai_sdk_metadata,chat_threads!inner(user_id),{_CITATIONS}")
         .eq("id", str(message_id))
         .eq("chat_threads.user_id", str(user_id))
         .execute()
@@ -230,7 +261,7 @@ def list_citations(
     if not response.data:
         return None
     row = response.data[0]
-    row["citations"] = row.pop("message_citations")
+    row["citations"] = [_citation_details(c) for c in row.pop("message_citations")]
     return sorted(visible_message(row)["citations"], key=lambda c: c["citation_index"])
 
 

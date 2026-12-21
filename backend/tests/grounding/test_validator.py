@@ -543,3 +543,28 @@ def test_an_unused_definition_does_not_become_a_saved_citation():
 def test_coverage_invitation_needs_no_filing_marker():
     answer = GroundedAnswer(answer="Would you like to see how Apple's revenue grew?")
     assert GroundingValidator().validate(answer, []).is_valid
+
+
+@pytest.mark.parametrize(("quote", "valid"), [
+    ("Revenue increased $33.2 billion.", False),
+    ("| In millions | 2024 | 2023 |\n| Revenue | $211,915 | $245,122 |", False),
+    ("Revenue in 2024 was $245,122 billion.", False),
+    ("Revenue in 2023 was $245,122 million.", False),
+    ("Cost of sales in 2024 was $245,122 million.", False),
+    ("| In millions | 2024 | 2023 |\n| Revenue | $245,122 | $211,915 |", True),
+])
+def test_reported_revenue_requires_supporting_excerpt(quote, valid):
+    passage = _make_passage(ticker="MSFT", text=quote)
+    answer = _quote(passage, quote)
+    answer.citations[0].ticker = "MSFT"
+    answer.answer = "Microsoft reported FY2024 revenue of $245,122 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid == valid
+
+
+def test_calculation_must_not_pass_as_a_reported_total():
+    passage = _make_passage(text="Services were $30 million and products were $70 million.")
+    answer = _quote(passage, passage.text)
+    answer.answer = "Calculated total: $30 million + $70 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+    answer.answer = "Apple reported $100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

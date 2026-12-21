@@ -76,6 +76,79 @@ def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) 
     return figure and ("|" in text or refusal)
 
 
+_AMOUNT = re.compile(
+    r"(?<![\d.,])(?P<currency>[$€£¥])?\s*(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+    r"(?:\s*(?P<unit>%|(?:million|billion|trillion|bps|[mbt])\b))?",
+    re.IGNORECASE,
+)
+_SCALE = {"m": "million", "b": "billion", "t": "trillion"}
+
+
+def _amounts(text: str, *, claim: bool) -> set[tuple[str, str]]:
+    values = set()
+    table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
+    for match in _AMOUNT.finditer(text):
+        number = match["number"]
+        unit = (match["unit"] or "").lower()
+        if claim and not (match["currency"] or unit or "," in number):
+            continue
+        if not unit and table_unit:
+            unit = table_unit[1][:-1]
+        values.add((number.replace(",", ""), _SCALE.get(unit, unit)))
+    return values
+
+
+def _matches_column(quote: str, year: str, number: str) -> bool:
+    """For Markdown tables with a year header, check the corresponding column."""
+    column = None
+    for line in quote.splitlines():
+        if "|" not in line:
+            continue
+        cells = [cell.strip(" *") for cell in line.strip("|").split("|")]
+        if year in cells:
+            column = cells.index(year)
+        elif (
+            column is not None
+            and column < len(cells)
+            and any(n == number for n, _ in _amounts(cells[column], claim=False))
+        ):
+            return True
+    return column is None
+
+
+def supports_figures(statement: str, quotes: list[str]) -> bool:
+    """Check reported amounts against their own inline excerpts, never neighbors."""
+    for number, unit in _amounts(statement, claim=True):
+        for quote in quotes:
+            amounts = _amounts(quote, claim=False)
+            if (number, unit) not in amounts and not (
+                unit not in {"%", "bps"} and "|" in quote and (number, "") in amounts
+            ):
+                continue
+            if re.search(r"\brevenues?\b", statement, re.IGNORECASE):
+                if not re.search(r"(?<!cost of )\b(?:revenues?|sales)\b", quote, re.IGNORECASE):
+                    continue
+                years = re.findall(r"(?:FY|\b)(20\d\d)\b", statement, re.IGNORECASE)
+                if years and not any(year in quote for year in years):
+                    continue
+                if len(years) == 1 and not _matches_column(quote, years[0], number):
+                    continue
+            break
+        else:
+            return False
+    return True
+
+
+def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
+    unsupported = set()
+    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
+        labels = inline_markers(part)
+        quotes = [snippets[label] for label in labels if label in snippets]
+        if quotes and not supports_figures(_MARKER.sub("", part), quotes):
+            unsupported.update(labels)
+    return unsupported
+
+
 def evidence_errors(
     answer: GroundedAnswer, verified: list[CitationItem], requires_evidence: bool
 ) -> list[str]:
@@ -91,6 +164,11 @@ def evidence_errors(
     refusal = not answer.has_sufficient_evidence or bool(answer.refusal_reason)
     if requires_evidence and not refusal and not sources:
         errors.append("A filing answer requires at least one verified citation.")
+
+    if unsupported_markers(
+        answer.answer, {c.citation_label: c.snippet for c in verified}
+    ):
+        errors.append("A reported figure lacks support in its cited excerpt.")
 
     # Keep conceptual sentences independent of issuer statements in mixed answers.
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):

@@ -100,7 +100,7 @@ async def test_orchestrate_turn_flow() -> None:
                 citation_label="[^1]",
                 ticker="AAPL",
                 fiscal_year=2024,
-                snippet="$201,183 million",
+                snippet=passage.text,
             )
         ],
         has_sufficient_evidence=True,
@@ -138,6 +138,8 @@ async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> 
     chunk_id = uuid.uuid4()
     passage = _mock_passage(chunk_id)
 
+    passage.source_url = "https://www.sec.gov/Archives/edgar/data/1/2/report.htm"
+    passage.page = 8
     row = {"chunk_id": str(chunk_id if same_chunk else uuid.uuid4()), "excerpt": passage.text}
     if index is not None:
         row["citation_index"] = index
@@ -188,6 +190,9 @@ async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> 
         event = next(part for part in chunks if part.startswith('2:[{"type": "citations"'))
         citation = json.loads(event[2:])[0]["citations"][0]
         assert citation["citation_index"] == 7
+        assert citation["source_url"] == passage.source_url
+        assert citation["page"] == 8
+        assert citation["full_context_text"] == passage.full_context_text
         assert citation["snippet"] == passage.text
         assert not citation.get("id")
     else:

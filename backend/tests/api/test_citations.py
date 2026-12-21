@@ -46,7 +46,7 @@ def test_citation_access(
         query = request.url.params
         assert request.url.path.endswith("/chat_messages")
         assert "chat_threads!inner(" in query["select"]
-        assert "message_citations(*)" in query["select"]
+        assert "message_citations(*," in query["select"]
         assert query["id"] == f"eq.{message_id}"
         assert query["chat_threads.user_id"] == f"eq.{user_id}"
         result = []
@@ -103,3 +103,49 @@ def test_flagged_history_and_citations() -> None:
             assert answer["ai_sdk_metadata"]["grounding_failed"]
             assert not answer.get("citations")
         assert list_citations(db, MESSAGE, OWNER) == []
+
+
+def test_historical_filing_details() -> None:
+    from app.database.chats import list_citations, list_messages
+
+    document = {
+        "fiscal_year": 2024,
+        "filing_date": "2025-02-07",
+        "ticker": "AMZN",
+        "company_name": "Amazon",
+        "filing_type": "10-K",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/1/2/report.htm",
+    }
+    chunk = {
+        "source_documents": document,
+        "chunk_text": "Full passage",
+        "metadata": {"headings": ["Item 7"], "page": 8, "is_table": True},
+    }
+
+    def respond(request: httpx.Request, **kwargs: object) -> httpx.Response:
+        assert "source_documents(" in request.url.params["select"]
+        row = {"citation_index": 7, "excerpt": "passage", "document_chunks": chunk}
+        return httpx.Response(
+            200,
+            json=[
+                {"role": "assistant", "content": "See [^7]", "message_citations": [row]}
+            ],
+            request=request,
+        )
+
+    db = get_service_role_client()
+    with patch.object(db.postgrest.session, "send", respond):
+        rows = list_messages(db, MESSAGE)[0]["citations"]
+        assert list_citations(db, MESSAGE, OWNER) == rows
+    assert rows == [
+        {
+            **document,
+            "citation_index": 7,
+            "excerpt": "passage",
+            "snippet": "passage",
+            "full_context_text": "Full passage",
+            "section": "Item 7",
+            "page": 8,
+            "is_table": True,
+        }
+    ]

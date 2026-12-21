@@ -79,7 +79,8 @@ def _citation_rows(
                 "ticker": passage.ticker,
                 "filing_type": passage.filing_type,
                 "filing_date": passage.filing_date,
-                "section": citation.section or " > ".join(passage.headings) or None,
+                "section": " > ".join(passage.headings) or None,
+                "page": passage.page,
                 "snippet": citation.snippet.strip(),
             }
         )
@@ -968,6 +969,8 @@ async def stream_orchestrated_turn(
                     "filing_type": passage.filing_type,
                     "filing_date": passage.filing_date,
                     "section": row["section"],
+                    "source_url": passage.source_url,
+                    "page": passage.page,
                     "snippet": row["snippet"],
                     "full_context_text": passage.full_context_text,
                     "is_table": passage.is_table,

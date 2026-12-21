@@ -20,6 +20,7 @@ class RetrievedChunk(BaseModel):
     fiscal_year: int
     filing_type: str
     filing_date: str
+    source_url: str | None = None
     score: float = 0.0
     search_type: str = "unknown"  # 'semantic' or 'keyword'
 
@@ -43,10 +44,12 @@ class RetrievedPassage(BaseModel):
     fiscal_year: int
     filing_type: str
     filing_date: str
+    source_url: str | None = None
     chunk_index: int
     text: str
     full_context_text: str
     rrf_score: float
     headings: list[str] = Field(default_factory=list)
     is_table: bool = False
+    page: int | None = None
     citation_source: str = ""

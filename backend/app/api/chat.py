@@ -465,6 +465,8 @@ async def share_thread(
 
 _PUBLIC_CITATION_FIELDS = (
     "citation_index",
+    "source_url",
+    "incomplete_excerpt",
     "ticker",
     "company_name",
     "fiscal_year",
