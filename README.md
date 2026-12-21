@@ -13,7 +13,7 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
 <p align="left">
   <a href="https://document-assistant-black.vercel.app"><img src="https://img.shields.io/badge/demo-live-000000?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
   <a href="#complete-from-scratch-redevelopment-guide"><img src="https://img.shields.io/badge/quickstart-setup%20guide-orange?style=flat-square" alt="Quickstart" /></a>
-  <a href="#automated-verification--benchmark-suite"><img src="https://img.shields.io/badge/tests-77%2F77%20passing-brightgreen?style=flat-square&logo=pytest&logoColor=white" alt="Tests" /></a>
+  <a href="#automated-verification--benchmark-suite"><img src="https://img.shields.io/badge/tests-pytest-blue?style=flat-square&logo=pytest&logoColor=white" alt="Tests" /></a>
   <a href="#tech-stack"><img src="https://img.shields.io/badge/stack-FastAPI%20%2B%20React%20%2B%20Supabase-informational?style=flat-square" alt="Tech Stack" /></a>
   <a href="#documentation"><img src="https://img.shields.io/badge/docs-project%20guides-blue?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -39,7 +39,7 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
 > - **Corpus Scale**: 2,793 chunks indexed across 25 audited SEC 10-K filings (FY2021–FY2025 for AAPL, AMZN, GOOGL, MSFT, and NVDA) with an 8.58 MB `pgvector` RAM footprint.
 > - **Zero-Cost High-Availability**: 2,160+ queries/day operated entirely at **$0.00/month** through a 2D waterfall key/model rotation cascade (2 Gemini API keys $\times$ 6 fallback models).
 > - **Deterministic Grounding**: 100% citation pass rate via a programmatic 4-Gate fail-closed pipeline (UUID provenance, ticker boundary isolation, and verbatim numerical cell verification).
-> - **Automated Test Coverage**: 77/77 passing automated tests across retrieval, parsing, grounding, and streaming APIs.
+> - **Automated Test Coverage**: Offline tests cover retrieval, parsing, grounding, and streaming APIs.
 
 ---
 
@@ -134,7 +134,7 @@ uv venv .venv
 source .venv/bin/activate
 
 # 2. Install all core and development dependencies
-uv pip install -e ".[dev]"
+uv sync --locked --group ingest
 
 # 3. Configure backend environment variables
 cp .env.example .env
@@ -224,15 +224,16 @@ Open your browser to `http://localhost:5173`:
 
 ## Automated Verification & Benchmark Suite
 
-Document Assistant features a fully automated verification pipeline to mathematically guarantee zero regressions and verify 100% grounded accuracy:
+### 1. Offline backend tests
 
-### 1. Complete Pytest Suite (71/71 Passing)
-Executes all unit, integration, grounding, follow-ups, and retrieval tests:
+Run from the repository root. The optional ingestion group installs the filing parsers needed for test collection. The tests use local fixtures and dummy settings.
+
 ```bash
 cd backend
-.venv/bin/pytest tests -v
+uv run --locked --group ingest pytest -m "not integration"
 ```
-*Expected Output: `71 passed in ~8s`.*
+
+See [backend testing](backend/README.md#verification--testing) for the separate live checks. The benchmark and smoke scripts below use external services.
 
 ### 2. Empirical Grounding & Retrieval Benchmark (100% Pass Rate)
 Runs the empirical benchmark across live database queries and 4-gate verification:
@@ -388,7 +389,7 @@ document-assistant/
 │   │   └── main.py                     # ASGI FastAPI Entrypoint & CORS Middleware
 │   ├── ingest/                         # Ingestion Pipeline, Table Cleaner, Chunking & Embedding
 │   ├── scripts/                        # Benchmark & Smoke Test Suite (`run_eval_benchmark.py`)
-│   ├── tests/                          # 65 Pytest Automated Unit & Integration Tests
+│   ├── tests/                          # Offline and opt-in integration tests
 │   └── pyproject.toml                  # Backend Dependencies & Package Definitions
 │
 ├── frontend/                           # React 19 + TypeScript Client (Vite + Tailwind v4)

@@ -1,20 +1,45 @@
-"""Unit tests for document chunking and local embeddings."""
+"""Offline chunking and Google embedding contract tests."""
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import pytest
+import tiktoken
+
 from ingest.chunker import DocumentChunker, OpenAITiktokenTokenizer
-from ingest.embedder import LocalEmbedder
+from ingest.embedder import GoogleEmbedder
 
 
-def test_tokenizer_token_counting() -> None:
-    """Verify tiktoken accurately counts tokens."""
+@pytest.fixture
+def local_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Real tiktoken with a tiny byte vocabulary, independent of downloaded BPE files.
+    encoding = tiktoken.Encoding(
+        "offline-bytes",
+        pat_str=r"(?s).",
+        mergeable_ranks={bytes([i]): i for i in range(256)},
+        special_tokens={},
+    )
+    monkeypatch.setattr(tiktoken, "encoding_for_model", lambda _: encoding)
+
+
+def test_tokenizer_token_counting(local_encoding) -> None:
     tokenizer = OpenAITiktokenTokenizer(max_tokens=800)
     assert tokenizer.count_tokens("") == 0
-    assert tokenizer.count_tokens("Hello world") == 2
+    assert tokenizer.count_tokens("Hello world") == 11
+    assert tokenizer.count_tokens("€") == 3
     assert tokenizer.get_max_tokens() == 800
 
 
-def test_chunker_empty_file(tmp_path: Path) -> None:
+@pytest.mark.integration
+def test_production_vocabulary() -> None:
+    # The first lookup may download the production vocabulary.
+    tokenizer = OpenAITiktokenTokenizer()
+    assert tokenizer.count_tokens("Hello world") == 2
+
+
+def test_chunker_empty_file(tmp_path: Path, local_encoding) -> None:
     """Empty file should produce zero chunks without error."""
     empty_file = tmp_path / "empty.md"
     empty_file.write_text("", encoding="utf-8")
@@ -24,7 +49,7 @@ def test_chunker_empty_file(tmp_path: Path) -> None:
     assert chunks == []
 
 
-def test_chunker_deduplication(tmp_path: Path) -> None:
+def test_chunker_deduplication(tmp_path: Path, local_encoding) -> None:
     """Duplicate text passages should be deduplicated."""
     test_file = tmp_path / "duplicates.md"
     content = """# Item 1. Business
@@ -43,7 +68,7 @@ Apple manufactures smartphones and consumer electronics.
     assert len(chunk_texts) == len(set(chunk_texts))
 
 
-def test_chunker_metadata_and_tables(tmp_path: Path) -> None:
+def test_chunker_metadata_and_tables(tmp_path: Path, local_encoding) -> None:
     """Headings and table detection metadata should be attached to chunks."""
     test_file = tmp_path / "sample.md"
     content = """# Item 1. Business
@@ -75,15 +100,34 @@ General description of operations and supply chain.
     assert len(table_chunks) >= 1
 
 
-def test_local_embedder_dimensions() -> None:
-    """Local BGE model should produce exactly 768-dimensional normalized vectors."""
-    embedder = LocalEmbedder()
-    vec = embedder.embed_text("Apple net sales for fiscal year 2024.")
-    assert len(vec) == 768
-    assert all(isinstance(x, float) for x in vec)
+def test_google_embedding_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = MagicMock()
+    monkeypatch.setattr("ingest.embedder.genai.Client", client)
+    embed = client.return_value.models.embed_content
+    first = SimpleNamespace(values=[0.25] * 768)
+    second = SimpleNamespace(values=[0.5] * 768)
+    embed.side_effect = [
+        SimpleNamespace(embeddings=[first]),
+        SimpleNamespace(embeddings=[first, second]),
+    ]
+    embedder = GoogleEmbedder(api_key="offline", dimensions=768)
+    assert embedder.embed_text("Apple net sales") == first.values
+    assert embedder.embed_batch(["Text   A", "Text B"]) == [first.values, second.values]
+    assert embed.call_args_list[0].kwargs["contents"] == ["Apple net sales"]
+    assert embed.call_args.kwargs["contents"] == ["Text A", "Text B"]
+    assert embed.call_args.kwargs["config"].output_dimensionality == 768
 
-    # Test batch embedding
-    batch = embedder.embed_batch(["Text A", "Text B"])
-    assert len(batch) == 2
-    assert len(batch[0]) == 768
-    assert len(batch[1]) == 768
+
+@pytest.mark.integration
+def test_live_embedding_dimensions() -> None:
+    key = os.environ.get("TEST_GEMINI_API_KEY")
+    if not key:
+        pytest.fail("Set TEST_GEMINI_API_KEY to a dedicated test key")
+    embedder = GoogleEmbedder(api_key=key)
+    vector = embedder.embed_text("Apple net sales for fiscal year 2024.")
+    assert len(vector) == 768
+    assert all(isinstance(value, float) for value in vector)
+    assert [len(row) for row in embedder.embed_batch(["Text A", "Text B"])] == [
+        768,
+        768,
+    ]

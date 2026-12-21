@@ -48,10 +48,24 @@ uv run alembic upgrade head
 
 ## Verification & Testing
 
-```bash
-# Run complete test suite (54 tests)
-uv run pytest tests/ -v
+From `backend/`, install the locked test and ingestion dependencies once. The ingestion group includes the Docling formats used for SEC HTML and Markdown. The API deployment can omit this group.
 
+```bash
+uv sync --locked --group ingest
+uv run --locked --offline --group ingest pytest -m "not integration"
+```
+
+No local `.env` or provider key is needed. The suite uses a small local tokenizer vocabulary, a test title model and simulated Google embedding responses. Unexpected Python socket connections or lookups fail the offline tests, including attempts caught by fallback logic.
+
+Live checks require explicit opt-in. The tokenizer check may download a vocabulary. The embedding check calls Google and consumes quota. Set `TEST_GEMINI_API_KEY` in the shell to a dedicated test key before running both.
+
+```bash
+uv run --locked --group ingest pytest -m integration --run-integration
+```
+
+The following standalone scripts also use live services. Run them only with a configured test environment.
+
+```bash
 # Run client-brief 10-question smoke test runner
 uv run python scripts/smoke_test_client_brief.py --quick
 
