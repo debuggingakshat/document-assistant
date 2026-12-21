@@ -22,9 +22,7 @@ export function PipelineStatusIndicator({
 }: PipelineStatusIndicatorProps) {
   const [showTechnicalTrace, setShowTechnicalTrace] = useState(false)
 
-  if (!status) return null
-
-  const stage = status.stage
+  const stage = status?.stage
 
   // Map stage to index
   let activeIdx = 0
@@ -34,7 +32,7 @@ export function PipelineStatusIndicator({
   else if (stage === "validating") activeIdx = 3
   else if (stage === "complete") activeIdx = 4
 
-  const details = status.technical_details || {}
+  const details = status?.technical_details || {}
   const hasDetails = Object.keys(details).length > 0
 
   const activeModelRaw =
@@ -84,6 +82,16 @@ export function PipelineStatusIndicator({
     ],
     [activeModelLabel]
   )
+
+  if (!status) return null
+  if (stage === "complete" && details.status !== "passed") {
+    return (
+      <div role="status" className="my-3 rounded-xl border border-border p-4 text-sm">
+        <p className="font-medium">{status.title}</p>
+        <p className="text-muted-foreground">{status.message}</p>
+      </div>
+    )
+  }
 
   return (
     <div id="pipeline-telemetry-card" className="my-3 overflow-hidden rounded-2xl border border-primary/25 bg-card/90 p-4 shadow-sm backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-2">

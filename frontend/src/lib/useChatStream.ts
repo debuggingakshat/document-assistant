@@ -352,6 +352,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
                                   model: item.actualModel,
                                   requested_model: item.requestedModel,
                                   was_switched: item.wasSwitched,
+                                  grounding_failed: item.groundingFailed === true,
                                 },
                               }
                             : m

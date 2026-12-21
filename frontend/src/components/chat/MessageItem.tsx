@@ -267,7 +267,7 @@ export const MessageItem = memo(function MessageItem({
     } else if (stage === "validating") {
       label = "Step 4 of 4: Grounding Verification"
     } else if (stage === "complete" || (message.content && percent >= 100)) {
-      label = "Step 4 of 4: Verification Complete"
+      label = pipelineStatus?.title || "Step 4 of 4: Complete"
     } else {
       // Pure fallback if pipelineStatus has not yet arrived
       if (percent < 25) label = "Step 1 of 4: Hybrid Retrieval"
@@ -277,7 +277,7 @@ export const MessageItem = memo(function MessageItem({
     }
 
     return { percent, label, filledBars }
-  }, [smoothPercent, pipelineStatus?.stage, message.content])
+  }, [smoothPercent, pipelineStatus?.stage, pipelineStatus?.title, message.content])
 
   // Map citation_index to Citation object + parse inline source entries from text
   const citationMap = useMemo(() => {
@@ -719,8 +719,6 @@ export const MessageItem = memo(function MessageItem({
 
   // Format content with interactive GFM tables, math blocks, HoverCards, and citation chips
   function renderFormattedContent(text: string) {
-    const hasGroundingWarning = text.includes("Grounding Verification Alert")
-
     // Match Markdown Tables OR Multi-line Display Math ($$...$$ or \[...\])
     const blockRegex = /((?:^|\n)\|[^\n]+\|\r?\n\|[\s:|-]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)|(\$\$[\s\S]+?\${2,}|\\\[[\s\S]+?\\\])/g
     const blocks: Array<{ type: "text" | "table" | "math"; content: string }> = []
@@ -771,20 +769,6 @@ export const MessageItem = memo(function MessageItem({
           }
           return renderTextBlock(block.content, idx)
         })}
-
-        {hasGroundingWarning && (
-          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
-            <AlertTriangle className="size-4 shrink-0 text-destructive mt-0.5" />
-            <div>
-              <p className="font-semibold text-foreground">
-                Grounding Verification Notice
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Some claims in this response could not be verified against the ingested SEC corpus. Unverified claims are flagged for analyst review.
-              </p>
-            </div>
-          </div>
-        )}
       </>
     )
   }
@@ -989,6 +973,14 @@ export const MessageItem = memo(function MessageItem({
                       <span>Regenerate Response</span>
                     </button>
                   )}
+                </div>
+              ) : message.ai_sdk_metadata?.grounding_failed ? (
+                <div role="status" className="rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="mb-1 flex items-center gap-2 text-sm font-medium">
+                    <AlertTriangle className="size-4 text-amber-500" />
+                    Answer withheld
+                  </p>
+                  <p className="text-sm text-muted-foreground">{message.content}</p>
                 </div>
               ) : (
                 renderFormattedContent(message.content)
