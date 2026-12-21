@@ -1,3 +1,4 @@
+import { promptError } from "@/lib/prompt"
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { Check, ChevronDown, CornerDownLeft } from "lucide-react"
 import {
@@ -90,10 +91,13 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
     }
   }, [])
 
+  const error = promptError(input)
+  const canSend = Boolean(input.trim() && !disabled && !error)
+
   function handleSubmit(e?: FormEvent) {
     if (e) e.preventDefault()
     const trimmed = input.trim()
-    if (!trimmed || disabled) return
+    if (!canSend) return
     onSend(trimmed, selectedModel)
     setInput("")
     if (textareaRef.current) {
@@ -206,10 +210,10 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
           {/* Right Side: Submit Arrow Button */}
           <button
             type="submit"
-            disabled={!input.trim() || disabled}
+            disabled={!canSend}
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-full transition-all cursor-pointer outline-none",
-              input.trim() && !disabled
+              canSend
                 ? "bg-foreground text-background hover:opacity-90 active:scale-95 shadow-2xs"
                 : "bg-muted/60 text-muted-foreground/35 cursor-not-allowed dark:bg-[#2c2c2c] dark:text-zinc-600"
             )}
@@ -218,6 +222,7 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
             <CornerDownLeft className="size-4" strokeWidth={1.5} />
           </button>
         </form>
+        {error && <p role="alert" className="mt-2 text-center text-sm text-destructive">{error}</p>}
       </div>
     </div>
   )

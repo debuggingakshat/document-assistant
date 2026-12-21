@@ -1,3 +1,4 @@
+import { promptError } from "@/lib/prompt"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import katex from "katex"
 import {
@@ -84,7 +85,10 @@ export const MessageItem = memo(function MessageItem({
     setEditText(message.content)
   }
 
+  const editError = isEditing ? promptError(editText) : null
+
   const handleSaveEdit = () => {
+    if (editError) return
     const trimmed = editText.trim()
     if (!trimmed || trimmed === message.content.trim() || isStreaming) {
       setIsEditing(false)
@@ -324,6 +328,9 @@ export const MessageItem = memo(function MessageItem({
       const html = katex.renderToString(cleanMath, {
         displayMode,
         throwOnError: false,
+        trust: false,
+        maxSize: 20,
+        maxExpand: 1000,
       })
       return (
         <span
@@ -933,6 +940,7 @@ export const MessageItem = memo(function MessageItem({
                       className="w-full resize-none rounded-xl border border-primary/40 bg-background/90 p-2.5 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-sans shadow-inner"
                       placeholder="Edit your question..."
                     />
+                    {editError && <p role="alert" className="text-sm text-destructive">{editError}</p>}
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="text-[10.5px] text-muted-foreground/80 font-mono">
                         Enter to save · Esc to cancel
@@ -951,7 +959,7 @@ export const MessageItem = memo(function MessageItem({
                           type="button"
                           size="sm"
                           onClick={handleSaveEdit}
-                          disabled={!editText.trim() || editText.trim() === message.content.trim() || isStreaming}
+                          disabled={!!editError || !editText.trim() || editText.trim() === message.content.trim() || isStreaming}
                           className="h-7 gap-1 px-3 text-xs font-medium cursor-pointer shadow-xs"
                         >
                           <span>Save & Submit</span>

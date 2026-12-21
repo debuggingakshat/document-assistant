@@ -274,6 +274,11 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           for (const line of lines) {
             if (!line) continue
 
+            if (line.startsWith("3:")) {
+              const message: unknown = JSON.parse(line.slice(2))
+              throw new Error(typeof message === "string" ? message : "Unable to complete the answer")
+            }
+
             // 0: Text chunks
             if (line.startsWith("0:")) {
               try {
