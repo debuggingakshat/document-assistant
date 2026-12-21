@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
@@ -52,19 +52,28 @@ class MessageResponse(BaseModel):
     citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class CreateShareRequest(BaseModel):
-    share_type: str = Field(
-        default="full_thread",
-        description="'single_turn' or 'full_thread'",
-        validation_alias=AliasChoices("shareType", "share_type"),
+class SingleTurnShare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    share_type: Literal["single_turn"] = Field(
+        validation_alias=AliasChoices("shareType", "share_type")
     )
-    message_id: uuid.UUID | None = Field(
-        default=None,
-        description="Target assistant message ID when share_type is 'single_turn'",
-        validation_alias=AliasChoices("messageId", "message_id"),
+    message_id: uuid.UUID = Field(
+        validation_alias=AliasChoices("messageId", "message_id")
     )
 
-    model_config = ConfigDict(populate_by_name=True)
+
+class FullThreadShare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    share_type: Literal["full_thread"] = Field(
+        validation_alias=AliasChoices("shareType", "share_type")
+    )
+    message_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        min_length=1,
+        validation_alias=AliasChoices("messageIds", "message_ids"),
+    )
 
 
 class CreateShareResponse(BaseModel):
@@ -352,6 +361,53 @@ async def chat_stream(
     )
 
 
+def _share_turns(
+    messages: list[dict[str, Any]], body: SingleTurnShare | FullThreadShare
+) -> list[dict[str, Any]]:
+    prompts: dict[str, dict[str, Any]] = {}
+    answers: dict[str, dict[str, Any]] = {}
+    current_prompt = None
+    if isinstance(body, SingleTurnShare):
+        selected = {str(body.message_id)}
+    else:
+        selected = {str(mid) for mid in body.message_ids} if body.message_ids else None
+
+    for message in messages:
+        if message["role"] == "user":
+            current_prompt = str(message["id"])
+            prompts[current_prompt] = message
+            continue
+        if message["role"] != "assistant":
+            continue
+        if selected is not None and str(message["id"]) not in selected:
+            continue
+
+        # Original answers use chronological order. Regenerations can arrive
+        # after unrelated prompts and must honor their stored parent.
+        metadata = message.get("ai_sdk_metadata") or {}
+        parent = metadata.get("parent_user_message_id", current_prompt)
+        if not isinstance(parent, str) or parent not in prompts:
+            raise HTTPException(400, "Cannot match the answer to its prompt")
+        if isinstance(body, SingleTurnShare):
+            return [{"user_message": prompts[parent], "assistant_message": message}]
+        if parent in answers:
+            raise HTTPException(400, "Select one answer per prompt")
+        answers[parent] = message
+
+    if isinstance(body, SingleTurnShare):
+        raise HTTPException(404, "Assistant message not found")
+    if not answers or prompts.keys() != answers.keys():
+        raise HTTPException(400, "Select one answer per prompt")
+    if body.message_ids is not None:
+        actual = [str(answers[key]["id"]) for key in prompts]
+        if actual != [str(mid) for mid in body.message_ids]:
+            raise HTTPException(400, "Conversation changed. Reload before sharing.")
+    return [
+        {"user_message": prompt, "assistant_message": answers[key]}
+        for key, prompt in prompts.items()
+    ]
+
+
 @router.post(
     "/threads/{thread_id}/share",
     response_model=CreateShareResponse,
@@ -359,12 +415,14 @@ async def chat_stream(
 )
 async def share_thread(
     thread_id: uuid.UUID,
-    body: CreateShareRequest,
+    body: SingleTurnShare | FullThreadShare,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
 ) -> dict[str, Any]:
     """Create an immutable public snapshot for a single turn or an entire research thread."""
     client = get_service_role_client()
-    thread = chats.get_thread(client=client, thread_id=thread_id)
+    thread = await run_in_threadpool(
+        chats.get_thread, client=client, thread_id=thread_id
+    )
     if thread is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -377,70 +435,19 @@ async def share_thread(
             detail="You do not have permission to share this thread",
         )
 
-    all_messages = chats.list_messages(
-        client=client, thread_id=thread_id, include_citations=True
+    all_messages = await run_in_threadpool(
+        chats.list_messages, client=client, thread_id=thread_id, include_citations=True
     )
-    if not all_messages:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot share an empty thread with no messages",
+    turns = _share_turns(all_messages, body)
+    target_id = None
+    if isinstance(body, SingleTurnShare):
+        target_id = body.message_id
+        title = (
+            turns[0]["user_message"]["content"].strip().split("\n")[0][:100]
+            or "SEC Research Analysis"
         )
-
-    turns: list[dict[str, Any]] = []
-    title = thread.get("title") or "SEC Research Analysis"
-
-    if body.share_type == "single_turn":
-        # Find the specific assistant message and its matching user prompt
-        target_msg = None
-        target_idx = -1
-        for idx, m in enumerate(all_messages):
-            if body.message_id and str(m.get("id")) == str(body.message_id):
-                target_msg = m
-                target_idx = idx
-                break
-
-        # Fallback to last assistant message if not found by id
-        if target_msg is None:
-            for idx in range(len(all_messages) - 1, -1, -1):
-                if all_messages[idx].get("role") == "assistant":
-                    target_msg = all_messages[idx]
-                    target_idx = idx
-                    break
-
-        if target_msg is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No assistant response found to share",
-            )
-
-        # Locate the user message preceding this assistant message
-        user_msg = None
-        for idx in range(target_idx - 1, -1, -1):
-            if all_messages[idx].get("role") == "user":
-                user_msg = all_messages[idx]
-                break
-
-        turns.append(
-            {
-                "user_message": user_msg,
-                "assistant_message": target_msg,
-            }
-        )
-        if user_msg and user_msg.get("content"):
-            title = user_msg["content"].strip().split("\n")[0][:100]
     else:
-        # Full thread share: group chronological turns
-        curr_user = None
-        for m in all_messages:
-            if m.get("role") == "user":
-                curr_user = m
-            elif m.get("role") == "assistant":
-                turns.append(
-                    {
-                        "user_message": curr_user,
-                        "assistant_message": m,
-                    }
-                )
+        title = thread.get("title") or "SEC Research Analysis"
 
     payload = {
         "title": title,
@@ -449,14 +456,15 @@ async def share_thread(
         "turns": turns,
     }
 
-    snapshot = chats.create_snapshot(
+    snapshot = await run_in_threadpool(
+        chats.create_snapshot,
         client=client,
         thread_id=thread_id,
         user_id=user.id,
         share_type=body.share_type,
         title=title,
         snapshot_payload=payload,
-        target_message_id=body.message_id if body.share_type == "single_turn" else None,
+        target_message_id=target_id,
     )
 
     return {
