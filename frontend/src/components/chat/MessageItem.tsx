@@ -26,6 +26,7 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { ShareThreadModal } from "@/components/chat/ShareThreadModal"
+import { citationDetails, citationQuote, indexCitations } from "@/lib/citations"
 import { type Citation, type Message, type SharedMessage, type PipelineStatus } from "@/lib/api"
 import { formatFullDateTime, formatMessageTime } from "@/lib/dateUtils"
 import { cn } from "@/lib/utils"
@@ -279,47 +280,10 @@ export const MessageItem = memo(function MessageItem({
     return { percent, label, filledBars }
   }, [smoothPercent, pipelineStatus?.stage, pipelineStatus?.title, message.content])
 
-  // Map citation_index to Citation object + parse inline source entries from text
-  const citationMap = useMemo(() => {
-    const map = new Map<number, Citation>()
-    if (message.citations) {
-      for (const c of message.citations) {
-        const numIdx = Number(c.citation_index)
-        if (!isNaN(numIdx)) {
-          map.set(numIdx, c)
-        }
-      }
-    }
-
-    // Also extract source lines from message text if model hallucinated/listed them:
-    // e.g. "- [^5] Amazon.com, Inc. (AMZN) FY2023 10-K, Item 8 - Note 1 (Accounting Policies)"
-    const sourceLineRegex = /(?:^|\n)\s*-\s*\[\^(\d+)\]\s*([^,\n]+)(?:,\s*([^\n]+))?/g
-    let match: RegExpExecArray | null
-    while ((match = sourceLineRegex.exec(message.content)) !== null) {
-      const idx = parseInt(match[1], 10)
-      if (!map.has(idx)) {
-        const fullDetail = match[0].trim()
-        const compOrSec = match[2]?.trim() || "SEC Source"
-        const rest = match[3]?.trim() || ""
-
-        const tickerMatch = fullDetail.match(/\(([A-Z]{1,5})\)/)
-        const fyMatch = fullDetail.match(/FY(\d{4})/i)
-
-        map.set(idx, {
-          chunk_id: `extracted-${idx}`,
-          citation_index: idx,
-          ticker: tickerMatch ? tickerMatch[1] : (message.citations?.[0]?.ticker || "SEC"),
-          company_name: compOrSec.replace(/\s*\([A-Z]+\)/, "").trim(),
-          filing_type: "10-K",
-          fiscal_year: fyMatch ? parseInt(fyMatch[1], 10) : (message.citations?.[0]?.fiscal_year || 2023),
-          section: rest || compOrSec,
-          snippet: fullDetail.replace(/^-\s*\[\^\d+\]\s*/, ""),
-        })
-      }
-    }
-
-    return map
-  }, [message.citations, message.content])
+  const citationMap = useMemo(
+    () => indexCitations(message.citations ?? []),
+    [message.citations]
+  )
 
   // Helper to safely render KaTeX math expressions
   function renderMath(math: string, displayMode: boolean): React.ReactNode {
@@ -400,25 +364,17 @@ export const MessageItem = memo(function MessageItem({
       // Interactive Citation Chip [^n]
       const citMatch = part.match(/^\[\^(\d+)\]$/)
       if (citMatch) {
-        const index = parseInt(citMatch[1], 10)
-        const cit: Citation =
-          citationMap.get(index) ||
-          message.citations?.find((c) => c.citation_index === index) ||
-          (message.citations && message.citations.length >= index
-            ? message.citations[index - 1]
-            : undefined) ||
-          (message.citations && message.citations.length > 0
-            ? message.citations[message.citations.length - 1]
-            : undefined) || {
-            chunk_id: `cit-${index}`,
-            citation_index: index,
-            ticker: message.citations?.[0]?.ticker || "SEC",
-            company_name: "SEC Ingested Filing",
-            filing_type: "10-K",
-            fiscal_year: 2023,
-            section: "Financial Statements & Notes",
-            snippet: `Referenced SEC 10-K filing passage citation [^${index}].`,
-          }
+        const index = Number(citMatch[1])
+        const cit = String(index) === citMatch[1] ? citationMap.get(index) : undefined
+        if (!cit) {
+          // Citation data arrives after the last text token.
+          if (isStreamingLast) return <span key={i}>{part}</span>
+          return (
+            <span key={i} className="mx-0.5 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+              {part} Source unavailable
+            </span>
+          )
+        }
 
         return (
           <HoverCard key={i} openDelay={150} closeDelay={100}>
@@ -438,14 +394,14 @@ export const MessageItem = memo(function MessageItem({
                     [^{index}]
                   </span>
                   <span className="font-semibold text-foreground truncate text-xs">
-                    {cit.company_name || cit.ticker || "SEC 10-K Reference"}
+                    {cit.company_name || cit.ticker || "Source"}
                   </span>
                 </div>
-                <Badge variant="ticker">{cit.ticker || "10-K"}</Badge>
+                {cit.ticker && <Badge variant="ticker">{cit.ticker}</Badge>}
               </div>
 
               <p className="font-mono text-[10px] text-muted-foreground truncate">
-                {cit.filing_type || "10-K"} · FY{cit.fiscal_year || "Latest"} · {cit.section || "Disclosures"}
+                {citationDetails(cit)}
               </p>
 
               {/* Cited Evidence with Highlighted Financial Figures */}
@@ -454,12 +410,12 @@ export const MessageItem = memo(function MessageItem({
                   Cited Supporting Evidence:
                 </span>
                 <p className="line-clamp-3 italic">
-                  {highlightFinancialFigures(cit.snippet || cit.full_context_text || "Referenced SEC disclosure context.")}
+                  {highlightFinancialFigures(citationQuote(cit))}
                 </p>
               </div>
 
               <div className="pt-0.5 flex items-center justify-between text-[10px] text-primary font-medium">
-                <span>Click to inspect full passage & metrics</span>
+                <span>View source</span>
                 <ExternalLink className="size-2.5" />
               </div>
             </HoverCardContent>
@@ -991,31 +947,31 @@ export const MessageItem = memo(function MessageItem({
             </div>
           )}
 
-          {/* Verified Sources Pill List */}
-          {!isUser && message.citations && message.citations.length > 0 && (
+          {/* Source buttons */}
+          {!isUser && citationMap.size > 0 && (
             <div className="mt-3.5 pt-3 border-t border-border/50">
               <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 font-mono">
                 <ShieldCheck className="size-3.5 text-primary" />
-                <span>Verified Sources ({message.citations.length})</span>
+                <span>Sources ({citationMap.size})</span>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {message.citations.map((c) => (
+                {Array.from(citationMap.values()).map((c) => (
                   <button
                     key={c.citation_index}
                     type="button"
                     onClick={() => onSelectCitation?.(c)}
                     className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 text-left text-[11px] text-muted-foreground transition-all hover:border-primary/40 hover:bg-muted hover:text-foreground cursor-pointer shadow-2xs"
-                    title={c.snippet || "View source excerpt"}
+                    title={citationQuote(c)}
                   >
                     <span className="font-mono text-[10px] font-bold text-primary">
                       [^{c.citation_index}]
                     </span>
                     <span className="font-medium text-foreground">
-                      {c.ticker || "SEC"}
+                      {c.ticker || c.company_name || "Source"}
                     </span>
                     <span className="text-muted-foreground/80">
-                      FY{c.fiscal_year || "10-K"}
+                      {c.fiscal_year ? `FY${c.fiscal_year}` : c.filing_type}
                     </span>
                     {c.is_table && (
                       <FileSpreadsheet className="size-3 text-amber-500" />

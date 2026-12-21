@@ -9,6 +9,7 @@ import {
   Layers,
   X,
 } from "lucide-react"
+import { citationDetails, citationQuote } from "@/lib/citations"
 import type { Citation } from "@/lib/api"
 
 interface SourcePassageDrawerProps {
@@ -33,8 +34,8 @@ export function SourcePassageDrawer({ citation, onClose }: SourcePassageDrawerPr
 
   if (!citation) return null
 
-  const quoteText = citation.snippet || citation.excerpt || ""
-  const fullText = citation.full_context_text || quoteText
+  const quoteText = citationQuote(citation)
+  const fullText = citation?.full_context_text?.trim() || ""
 
   async function handleCopyQuote() {
     try {
@@ -77,7 +78,7 @@ export function SourcePassageDrawer({ citation, onClose }: SourcePassageDrawerPr
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground">
-                {citation.filing_type || "10-K"} · FY{citation.fiscal_year || "Latest"} · {citation.section || "Report Disclosures"}
+                {citationDetails(citation)}
               </p>
             </div>
           </div>
@@ -111,7 +112,7 @@ export function SourcePassageDrawer({ citation, onClose }: SourcePassageDrawerPr
               <div>
                 <span className="block text-[10px] text-muted-foreground">Filing Date</span>
                 <span className="font-medium text-foreground">
-                  {citation.filing_date || "Annual 10-K"}
+                  {citation.filing_date || "Unavailable"}
                 </span>
               </div>
             </div>
@@ -121,7 +122,7 @@ export function SourcePassageDrawer({ citation, onClose }: SourcePassageDrawerPr
               <div className="truncate">
                 <span className="block text-[10px] text-muted-foreground">Section / Heading</span>
                 <span className="font-medium text-foreground truncate">
-                  {citation.section || "Item 7 — Management's Discussion & Analysis"}
+                  {citation.section || "Unavailable"}
                 </span>
               </div>
             </div>
@@ -159,25 +160,26 @@ export function SourcePassageDrawer({ citation, onClose }: SourcePassageDrawerPr
             </div>
           )}
 
-          {/* Context View Toggle */}
-          <div>
-            <div className="flex items-center justify-between pb-2">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Surrounding 10-K Text
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowFullContext(!showFullContext)}
-                className="text-[11px] font-medium text-primary hover:underline"
-              >
-                {showFullContext ? "Show excerpt only" : "Expand full passage context"}
-              </button>
-            </div>
+          {fullText && fullText !== quoteText && (
+            <div>
+              <div className="flex items-center justify-between pb-2">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  Surrounding context
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFullContext(!showFullContext)}
+                  className="text-[11px] font-medium text-primary hover:underline"
+                >
+                  {showFullContext ? "Show excerpt only" : "Expand full passage context"}
+                </button>
+              </div>
 
-            <div className="rounded-xl border border-border/80 bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words max-h-96 overflow-y-auto">
-              {showFullContext ? fullText : quoteText || fullText}
+              <div className="rounded-xl border border-border/80 bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words max-h-96 overflow-y-auto">
+                {showFullContext ? fullText : quoteText}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Provenance Audit Footer */}
           <div className="rounded-lg border border-border/60 bg-card p-3 text-[11px] text-muted-foreground">

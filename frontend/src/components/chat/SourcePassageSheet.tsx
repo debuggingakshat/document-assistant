@@ -19,6 +19,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { citationDetails, citationQuote } from "@/lib/citations"
 import type { Citation } from "@/lib/api"
 
 interface SourcePassageSheetProps {
@@ -55,8 +56,8 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
   const [showFullContext, setShowFullContext] = useState(false)
 
   const isOpen = citation !== null
-  const quoteText = (citation?.snippet || citation?.excerpt || "").trim()
-  const fullText = (citation?.full_context_text || quoteText).trim()
+  const quoteText = citationQuote(citation)
+  const fullText = citation?.full_context_text?.trim() || ""
 
   // Extract all distinct financial metrics from the quote or full text
   const keyFigures = useMemo(() => {
@@ -69,10 +70,9 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
   }, [quoteText, fullText])
 
   async function handleCopyQuote() {
-    const textToCopy = quoteText || fullText
-    if (!textToCopy) return
+    if (!quoteText) return
     try {
-      await navigator.clipboard.writeText(textToCopy)
+      await navigator.clipboard.writeText(quoteText)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -105,7 +105,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
                 )}
               </div>
               <SheetDescription className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                {citation?.filing_type || "10-K"} · FY{citation?.fiscal_year || "Latest"} · {citation?.section || "Filing Disclosures"}
+                {citationDetails(citation)}
               </SheetDescription>
             </div>
           </div>
@@ -130,7 +130,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
               <div>
                 <span className="block text-[10px] text-muted-foreground font-mono">Filing Date</span>
                 <span className="font-medium text-foreground">
-                  {citation?.filing_date || "Annual Report"}
+                  {citation?.filing_date || "Unavailable"}
                 </span>
               </div>
             </div>
@@ -140,7 +140,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
               <div className="truncate">
                 <span className="block text-[10px] text-muted-foreground font-mono">Section Hierarchy</span>
                 <span className="font-medium text-foreground truncate">
-                  {citation?.section || "Item 7 — Management's Discussion & Analysis"}
+                  {citation?.section || "Unavailable"}
                 </span>
               </div>
             </div>
@@ -151,7 +151,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
             <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-bold text-primary uppercase tracking-wider">
                 <Coins className="size-3.5" />
-                <span>Verified Quantitative Figures in Source</span>
+                <span>Figures found in source</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {keyFigures.map((fig, idx) => (
@@ -194,30 +194,31 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
             </div>
 
             <blockquote className="rounded-xl border-l-3 border-primary bg-primary/5 p-4 text-[13px] leading-relaxed text-foreground shadow-2xs break-words">
-              “{highlightFinancialFigures(quoteText || fullText || "Referenced SEC 10-K disclosure context.")}”
+              “{highlightFinancialFigures(quoteText)}”
             </blockquote>
           </div>
 
-          {/* Surrounding Context Box */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-mono">
-                Surrounding 10-K Context
-              </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => setShowFullContext(!showFullContext)}
-                className="h-6 text-[11px] text-primary"
-              >
-                {showFullContext ? "Show concise excerpt" : "Expand full ±1 boundary context"}
-              </Button>
-            </div>
+          {fullText && fullText !== quoteText && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-mono">
+                  Surrounding context
+                </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setShowFullContext(!showFullContext)}
+                  className="h-6 text-[11px] text-primary"
+                >
+                  {showFullContext ? "Show concise excerpt" : "Expand context"}
+                </Button>
+              </div>
 
-            <div className="rounded-xl border border-border/80 bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words max-h-96 overflow-y-auto">
-              {highlightFinancialFigures(showFullContext ? fullText : quoteText || fullText)}
+              <div className="rounded-xl border border-border/80 bg-muted/30 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words max-h-96 overflow-y-auto">
+                {highlightFinancialFigures(showFullContext ? fullText : quoteText)}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Provenance Audit Footer */}
           {citation?.chunk_id && (
