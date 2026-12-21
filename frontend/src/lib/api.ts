@@ -61,10 +61,9 @@ export interface PipelineStatus {
   technical_details?: Record<string, any>
 }
 
-export interface CreateSharePayload {
-  share_type: "single_turn" | "full_thread"
-  message_id?: string
-}
+export type CreateSharePayload =
+  | { share_type: "single_turn"; message_id: string }
+  | { share_type: "full_thread"; message_ids: string[] }
 
 export interface CreateShareResponse {
   share_id: string
