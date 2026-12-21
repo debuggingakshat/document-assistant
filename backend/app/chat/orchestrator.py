@@ -35,6 +35,7 @@ from app.database.chats import (
     save_message,
     update_thread,
 )
+from app.grounding.evidence import covered_tickers
 from app.grounding.validator import GroundingValidator, ValidationResult
 from app.logging import get_logger
 from app.retrieval.models import RetrievedPassage
@@ -69,13 +70,12 @@ def _citation_rows(
     answer: GroundedAnswer, passages: dict[uuid.UUID, RetrievedPassage]
 ) -> list[dict[str, Any]]:
     rows = []
-    for index, citation in enumerate(answer.citations, start=1):
+    for citation in answer.citations:
         passage = passages[citation.chunk_id]
-        label = re.search(r"\d+", citation.citation_label)
         rows.append(
             {
                 "chunk_id": citation.chunk_id,
-                "citation_index": int(label.group()) if label else index,
+                "citation_index": int(citation.citation_label[2:-1]),
                 "ticker": passage.ticker,
                 "filing_type": passage.filing_type,
                 "filing_date": passage.filing_date,
@@ -92,30 +92,11 @@ def _extract_ticker_and_fy(query: str) -> tuple[str | None, int | None]:
     If multiple companies are mentioned (e.g. comparisons across AAPL, MSFT, etc.),
     ticker is set to None so hybrid retrieval searches across the entire multi-company corpus.
     """
-    query_upper = query.upper()
-    detected_tickers: set[str] = set()
-
-    if "AAPL" in query_upper or "APPLE" in query_upper:
-        detected_tickers.add("AAPL")
-    if "NVDA" in query_upper or "NVIDIA" in query_upper:
-        detected_tickers.add("NVDA")
-    if "MSFT" in query_upper or "MICROSOFT" in query_upper:
-        detected_tickers.add("MSFT")
-    if "AMZN" in query_upper or "AMAZON" in query_upper:
-        detected_tickers.add("AMZN")
-    if (
-        "GOOGL" in query_upper
-        or "GOOG" in query_upper
-        or "ALPHABET" in query_upper
-        or "GOOGLE" in query_upper
-    ):
-        detected_tickers.add("GOOGL")
+    detected_tickers = covered_tickers(query)
 
     # Only filter by ticker if EXACTLY ONE company was referenced.
     # For comparisons or multi-company queries, return None to search the full corpus.
     ticker = detected_tickers.pop() if len(detected_tickers) == 1 else None
-
-    import re
 
     # If multiple years or a range (e.g. 2021-2025) are mentioned, do not restrict to a single fiscal year.
     years = re.findall(r"\b(202[0-5])\b", query)
@@ -123,8 +104,6 @@ def _extract_ticker_and_fy(query: str) -> tuple[str | None, int | None]:
 
     return ticker, fiscal_year
 
-
-COVERED_TICKERS = {"AAPL", "AMZN", "GOOGL", "MSFT", "NVDA"}
 
 UNINDEXED_COMPANIES = {
     "tesla", "tsla", "netflix", "nflx", "meta", "facebook", "uber",
@@ -217,27 +196,6 @@ GENERAL_FINANCE_KEYWORDS = [
 ]
 
 
-def _extract_all_tickers(query: str) -> set[str]:
-    query_upper = query.upper()
-    detected = set()
-    if "AAPL" in query_upper or "APPLE" in query_upper:
-        detected.add("AAPL")
-    if "NVDA" in query_upper or "NVIDIA" in query_upper:
-        detected.add("NVDA")
-    if "MSFT" in query_upper or "MICROSOFT" in query_upper:
-        detected.add("MSFT")
-    if "AMZN" in query_upper or "AMAZON" in query_upper:
-        detected.add("AMZN")
-    if (
-        "GOOGL" in query_upper
-        or "GOOG" in query_upper
-        or "ALPHABET" in query_upper
-        or "GOOGLE" in query_upper
-    ):
-        detected.add("GOOGL")
-    return detected
-
-
 def _classify_query_intent(
     user_content: str,
     prior_messages: list[dict[str, Any]],
@@ -255,7 +213,7 @@ def _classify_query_intent(
       - 'out_of_domain_refusal'
     """
     lower_query = user_content.lower().strip()
-    detected_tickers = _extract_all_tickers(user_content)
+    detected_tickers = covered_tickers(user_content)
 
     # 1. Trading advice refusal check
     for pat in TRADING_ADVICE_TRIGGERS:
@@ -283,13 +241,21 @@ def _classify_query_intent(
     # 5. Check if it's a general finance, financial history, crisis, or regulatory query
     is_gen_finance = any(re.search(pat, lower_query) for pat in FINANCIAL_HISTORY_AND_MACRO_TRIGGERS)
 
+    # A standalone definition does not inherit the prior company or its evidence policy.
+    if re.fullmatch(
+        r"(?:define|what is|explain) (?:the )?(?:operating margin|gross margin|net income|"
+        r"revenue|net sales|capex|capital expenditures|operating income)[?.]?",
+        lower_query,
+    ):
+        return "general_finance"
+
     # 6. Check elliptical follow-up to prior filing conversation
     # Crucial: NEVER inherit ticker if query is a general finance or unindexed topic!
     if not is_gen_finance and prior_messages:
         has_follow_up_signal = any(re.search(pat, lower_query) for pat in ELLIPTICAL_FOLLOWUP_INDICATORS)
         if has_follow_up_signal:
             for prev in reversed(prior_messages):
-                if _extract_all_tickers(prev.get("content", "")):
+                if covered_tickers(prev.get("content", "")):
                     return "sec_filing_rag_inherited"
 
     if is_gen_finance:
@@ -454,7 +420,7 @@ async def orchestrate_turn(
         if intent == "sec_filing_rag_inherited":
             _, fiscal_year = _extract_ticker_and_fy(user_content)
             for prev_msg in reversed(prior_messages):
-                prev_tickers = _extract_all_tickers(prev_msg.get("content", ""))
+                prev_tickers = covered_tickers(prev_msg.get("content", ""))
                 if len(prev_tickers) == 1:
                     ticker = list(prev_tickers)[0]
                     break
@@ -490,6 +456,7 @@ async def orchestrate_turn(
     val_result: ValidationResult = validator.validate(
         answer=grounded_answer,
         retrieved_passages=deps.all_retrieved_passages,
+        requires_evidence=is_filing_query,
     )
 
     grounded_answer = _publishable_answer(grounded_answer, val_result)
@@ -680,7 +647,7 @@ async def stream_orchestrated_turn(
         if intent == "sec_filing_rag_inherited":
             _, fiscal_year = _extract_ticker_and_fy(user_content)
             for prev_msg in reversed(prior_messages):
-                prev_tickers = _extract_all_tickers(prev_msg.get("content", ""))
+                prev_tickers = covered_tickers(prev_msg.get("content", ""))
                 if len(prev_tickers) == 1:
                     ticker = list(prev_tickers)[0]
                     inherited_ticker = True
@@ -887,6 +854,7 @@ async def stream_orchestrated_turn(
     val_result: ValidationResult = validator.validate(
         answer=grounded_answer,
         retrieved_passages=deps.all_retrieved_passages,
+        requires_evidence=is_filing_query,
     )
 
     grounded_answer = _publishable_answer(grounded_answer, val_result)

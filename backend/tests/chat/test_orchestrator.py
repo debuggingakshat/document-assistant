@@ -617,13 +617,23 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
     mock_user_msg = {"id": str(uuid.uuid4())}
     mock_asst_msg = {"id": str(uuid.uuid4())}
+    passage = _mock_passage(uuid.uuid4()).model_copy(
+        update={
+            "ticker": "MSFT",
+            "company_name": "Microsoft Corporation",
+            "citation_source": "Microsoft (MSFT) FY2024 10-K",
+            "text": "Microsoft Cloud revenue grew 23% in fiscal year 2024.",
+            "full_context_text": "Microsoft Cloud revenue grew 23% in fiscal year 2024.",
+        }
+    )
     mock_client.table().insert().execute.side_effect = [
         MagicMock(data=[mock_user_msg]),
         MagicMock(data=[mock_asst_msg]),
+        MagicMock(data=[{"chunk_id": str(passage.chunk_id), "citation_index": 1}]),
     ]
 
     mock_retriever = MagicMock()
-    mock_retriever.retrieve.return_value = []
+    mock_retriever.retrieve.return_value = [passage]
 
     expected_followups = [
         "What were Microsoft's Cloud gross margins in FY2024?",
@@ -633,8 +643,16 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
 
     mock_agent = MagicMock()
     test_answer = GroundedAnswer(
-        answer="Microsoft Cloud revenue grew 23% in fiscal year 2024.",
-        citations=[],
+        answer="Microsoft Cloud revenue grew 23% in fiscal year 2024 [^1].",
+        citations=[
+            CitationItem(
+                chunk_id=passage.chunk_id,
+                ticker=passage.ticker,
+                fiscal_year=passage.fiscal_year,
+                citation_label="[^1]",
+                snippet=passage.text,
+            )
+        ],
         has_sufficient_evidence=True,
         suggested_followups=expected_followups,
     )
@@ -654,6 +672,14 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
 
     full_stream = "".join(chunks)
 
+    assistant = next(
+        call.args[0]
+        for call in mock_client.table().insert.call_args_list
+        if call.args
+        and isinstance(call.args[0], dict)
+        and call.args[0].get("role") == "assistant"
+    )
+    assert assistant["ai_sdk_metadata"]["suggested_followups"] == expected_followups
     # Verify suggested_followups SSE event is yielded
     assert '2:[{"type": "suggested_followups"' in full_stream
     assert expected_followups[0] in full_stream
@@ -727,3 +753,60 @@ async def test_quote_survives_or_is_withheld_before_publication(
         assert "could not verify" in saved["content"].lower()
         assert "Grounding verified" not in output
         assert '"type": "citations"' not in output
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("prompt", "reply", "refusal", "allowed"),
+    [
+        ("Microsoft revenue in 2024?", "It grew significantly.", False, False),
+        ("What about 2023?", "It reached $800 million.", False, False),
+        (
+            "What is inflation?",
+            "Inflation measures price growth. Apple reported rising costs.",
+            False,
+            False,
+        ),
+        (
+            "Define operating margin.",
+            "Operating margin is operating income divided by revenue.",
+            False,
+            True,
+        ),
+        (
+            "What was Apple revenue?",
+            "The available filings do not disclose that figure.",
+            True,
+            True,
+        ),
+    ],
+)
+async def test_turn_evidence_policy(
+    monkeypatch, stream, prompt, reply, refusal, allowed
+):
+    history = [{"role": "user", "content": "What were Apple's net sales?"}]
+    monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: history)
+    save = MagicMock(return_value={"id": str(uuid.uuid4())})
+    monkeypatch.setattr(orchestrator, "save_message", save)
+    retriever = MagicMock()
+    retriever.retrieve.return_value = []
+    answer = GroundedAnswer(answer=reply, has_sufficient_evidence=not refusal)
+    args = {
+        "client": MagicMock(),
+        "thread_id": uuid.uuid4(),
+        "user_content": prompt,
+        "retriever": retriever,
+        "agent_override": MagicMock(
+            run=AsyncMock(return_value=MagicMock(output=answer))
+        ),
+    }
+    if stream:
+        parts = [part async for part in stream_orchestrated_turn(**args)]
+        assert any("Citation verification failed" in part for part in parts) == (
+            not allowed
+        )
+    else:
+        result = await orchestrate_turn(**args)
+        assert result.validation.is_valid == allowed
+    assert (save.call_args.kwargs["content"] == reply) == allowed

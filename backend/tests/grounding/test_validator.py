@@ -376,3 +376,170 @@ def test_intact_financial_notation(quote):
     passage = _make_passage(text=f"Change was {quote}.")
     result = GroundingValidator().validate(_quote(passage, quote), [passage])
     assert result.is_valid
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Apple reported $201 billion in sales.",
+        "Microsoft Cloud revenue grew 23% in fiscal year 2024.",
+        "Amazon expanded its logistics network.",
+        "Inflation measures price growth. NVIDIA reported higher earnings.",
+        "Alphabet increased capital spending.",
+    ],
+)
+def test_issuer_claim_needs_evidence_even_without_retrieval(claim):
+    result = GroundingValidator().validate(GroundedAnswer(answer=claim), [])
+    assert not result.is_valid
+    assert claim not in result.sanitized_answer
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["1", "[1]", "[^0]", "[^01]", "[^x]", "[^-1]", "[^2147483648]", "[^1] ", "[^١]"],
+)
+def test_invalid_citation_indices_are_never_publishable(label):
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.citations[0].citation_label = label
+    answer.answer = "Apple sales rose " + label
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.invalid_citations == answer.citations
+    assert not result.verified_citations
+
+
+def test_duplicate_definitions_invalidate_both_even_in_diagnostic_mode():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.citations.append(answer.citations[0].model_copy())
+    for strict in (True, False):
+        result = GroundingValidator(strict=strict).validate(answer, [passage])
+        assert result.is_valid == (not strict)
+        assert not result.verified_citations
+        assert result.invalid_citations == answer.citations
+        assert any("duplicate" in error.lower() for error in result.errors)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Apple sales rose.",
+        "Apple sales rose [^2].",
+        "Apple sales rose.\n[^1]: filing",
+        "Apple sales rose [^1]. Another claim [^bad].",
+        "Apple sales rose [^1]. Another claim [^2",
+        "Apple sales rose. Inflation measures price growth [^1].",
+        "Apple sales rose [^1]. Microsoft reported record earnings.",
+        "Apple sales rose [^1]. Revenue grew 12%.",
+        "Apple sales rose [^1].\n| Services | $96,169 |",
+        "Microsoft reported revenue [^1].",
+    ],
+)
+def test_missing_misplaced_or_wrong_issuer_markers(text):
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = text
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.errors
+    if "[^1]" not in text:
+        assert not result.verified_citations
+
+
+def test_repeated_reference_and_multiple_labels_are_allowed():
+    apple = _make_passage()
+    msft = _make_passage(ticker="MSFT", text="Microsoft reported cloud revenue.")
+    answer = _quote(apple, apple.text)
+    answer.citations.append(
+        CitationItem(
+            chunk_id=msft.chunk_id,
+            citation_label="[^2]",
+            ticker="MSFT",
+            fiscal_year=2024,
+            snippet=msft.text,
+        )
+    )
+    answer.answer = (
+        "Apple reported sales [^1]. Apple and Microsoft both reported revenue [^1][^2]."
+    )
+    result = GroundingValidator().validate(answer, [apple, msft])
+    assert result.is_valid
+    assert result.verified_citations == answer.citations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I cannot give trading advice [^1].",
+        "Apple revenue was $9 billion.",
+        "Microsoft reported growth.",
+    ],
+)
+def test_refusal_flags_do_not_hide_claims_or_markers(text):
+    answer = GroundedAnswer(
+        answer=text, has_sufficient_evidence=False, refusal_reason="Unavailable"
+    )
+    assert not GroundingValidator().validate(answer, []).is_valid
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Apple has not reported this breakdown.",
+        "I cannot verify Microsoft's reported revenue from these filings.",
+        "I cannot provide a buy or sell rating for NVIDIA.",
+    ],
+)
+def test_genuine_filing_refusal_can_name_an_issuer(text):
+    answer = GroundedAnswer(answer=text, has_sufficient_evidence=False)
+    assert GroundingValidator().validate(answer, [], requires_evidence=True).is_valid
+
+
+def test_definition_with_percentage_and_separate_issuer_example():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = "For example, inflation of 2% means prices rose by 2%. Apple reported sales [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Apple makes smartphones.",
+        "AAPL net sales were 201,183.",
+        "Google operates a cloud business.",
+        "The company had revenue of $30 million.",
+        "AAPL net sales: 75.",
+        "MSFT reported record revenue.",
+    ],
+)
+def test_uncited_issuer_assertion_in_general_answer(text):
+    answer = GroundedAnswer(answer="Inflation measures price growth. " + text)
+    assert (
+        not GroundingValidator().validate(answer, [], requires_evidence=False).is_valid
+    )
+
+
+def test_cited_claim_cannot_cover_an_unmarked_followup_sentence():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = "Apple reported sales [^1]. They grew 7%."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_an_unused_definition_does_not_become_a_saved_citation():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.citations.append(
+        answer.citations[0].model_copy(update={"citation_label": "[^2]"})
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.verified_citations == answer.citations[:1]
+    assert result.invalid_citations == answer.citations[1:]
+
+
+def test_coverage_invitation_needs_no_filing_marker():
+    answer = GroundedAnswer(answer="Would you like to see how Apple's revenue grew?")
+    assert GroundingValidator().validate(answer, []).is_valid

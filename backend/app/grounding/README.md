@@ -14,7 +14,6 @@ flowchart TD
     end
 
     subgraph Validator ["GroundingValidator Gates"]
-        REFUSAL{Uncited refusal or\ninsufficient evidence?}
         GATE1{Gate 1: Provenance Check\nAre all chunk_ids in retrieved context?}
         GATE2{Gate 2: Entity Check\nDo ticker and filing year match?}
         GATE3{Gate 3: Marker Sync\nDo in-text footnotes match citations?}
@@ -27,10 +26,7 @@ flowchart TD
     end
 
     CTX --> GATE1
-    ANS --> REFUSAL
-
-    REFUSAL -->|Yes: Out-of-scope or unproven| VALID
-    REFUSAL -->|No: Standard Answer| GATE1
+    ANS --> GATE1
 
     GATE1 -->|Pass| GATE2
     GATE1 -->|Fail: Hallucinated UUID| FAIL_CLOSED
@@ -39,7 +35,7 @@ flowchart TD
     GATE2 -->|Fail: Company Mismatch| FAIL_CLOSED
 
     GATE3 -->|Pass| GATE4
-    GATE3 -->|Fail: Orphan footnote| FAIL_CLOSED
+    GATE3 -->|Fail: Missing or ambiguous evidence| FAIL_CLOSED
 
     GATE4 -->|Pass| VALID
     GATE4 -->|Fail| FAIL_CLOSED
@@ -59,9 +55,13 @@ flowchart TD
 - **Enforcement**: The ticker must match ignoring case. The fiscal year must identify the source filing, even for a comparison column from another year.
 - **Outcome**: Prevents cross-company attribution errors.
 
-### Gate 3: In-Text Citation Marker Synchronization
-- **Problem**: Text containing dangling footnotes like `[^4]` with no corresponding citation object, or citation objects not referenced in the text.
-- **Enforcement**: Uses regex `r"\[\^(\d+)\]"` to cross-check every bracketed marker against the list of `verified_citations`.
+### Gate 3 — Inline evidence
+
+Both chat paths pass the filing intent to the validator, including follow-up requests and searches with no results. A substantive filing answer needs a verified inline citation. Definitions, utilities and genuine refusals may be uncited. A refusal still goes through marker and claim checks.
+
+Each `[^n]` must resolve to one definition and each definition must be used inline. The index is a positive decimal PostgreSQL integer without leading zeros. A source can be referenced repeatedly. Duplicate definitions are ambiguous and both are excluded.
+
+The validator scans sentences and table rows for covered issuer names, financial figures and reporting language. When it detects a claim, it checks for a local marker and compares named issuers with the cited tickers. These checks are heuristics. They can miss unusual wording and cannot determine whether a quotation logically supports an interpretation.
 
 ### Gate 4: Lexical Snippet Verification
 - **Problem**: Misquoting numbers or metrics (e.g. turning $201 million into $201 billion).
@@ -77,8 +77,8 @@ When strict validation fails, both chat paths withhold the draft, citations and 
 | :--- | :--- | :--- |
 | **Direct Metric Extraction** | Full validation across all 4 gates | Citing Apple iPhone net sales of $201,183M with `[^1]` |
 | **Unproven Causation (Client Brief Q10)** | Refuses to extrapolate beyond filing text | Does GenAI improve Amazon margins? Discloses that management notes impacts are *"difficult to isolate and quantify"* |
-| **Insufficient Evidence** | Bypasses citation requirement, passes cleanly | *"Based on the available 10-K filings, this is not disclosed."* |
-| **Out-of-Scope Request** | Formats explicit refusal, bypasses citations | *"As Meridian Research's Document Assistant, I cannot provide trading recommendations or stock picks."* |
+| **Insufficient Evidence** | May omit citations for a statement of missing evidence | *"Based on the available 10-K filings, this is not disclosed."* |
+| **Out-of-Scope Request** | May omit citations when declining advice | *"As Meridian Research's Document Assistant, I cannot provide trading recommendations or stock picks."* |
 
 ---
 

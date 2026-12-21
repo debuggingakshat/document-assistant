@@ -1,0 +1,107 @@
+"""Structural checks for inline filing evidence and covered issuers."""
+
+import re
+
+from app.assistant.schemas import CitationItem, GroundedAnswer
+
+_ISSUERS = {
+    "AAPL": re.compile(r"\b(?:apple|aapl)\b", re.IGNORECASE),
+    "AMZN": re.compile(r"\b(?:amazon|amzn)\b", re.IGNORECASE),
+    "GOOGL": re.compile(r"\b(?:alphabet|google|googl?)\b", re.IGNORECASE),
+    "MSFT": re.compile(r"\b(?:microsoft|msft)\b", re.IGNORECASE),
+    "NVDA": re.compile(r"\b(?:nvidia|nvda)\b", re.IGNORECASE),
+}
+_MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
+_FIGURE = re.compile(
+    r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:million|billion|trillion|bps)\b)",
+    re.IGNORECASE,
+)
+_REPORTED = re.compile(
+    r"\b(?:reported|earned|generated|grew|increased|decreased|declined|rose|fell|"
+    r"expanded|reached|recorded|spent|paid|sold|repurchased|launched|acquired|"
+    r"makes|operates|manufactures|announced|disclosed|sells|owns|produces|develops|derives)\b",
+    re.IGNORECASE,
+)
+_NO_EVIDENCE = re.compile(
+    r"\b(?:cannot (?:verify|confirm|determine|find)|(?:not|never) (?:reported|disclosed|provided)|"
+    r"(?:did|does) not (?:report|disclose|provide))\b",
+    re.IGNORECASE,
+)
+_METRIC = re.compile(
+    r"\b(?:revenue|sales|income|margin|profit|earnings|spending|expenses|costs|cash flow|capex)\b",
+    re.IGNORECASE,
+)
+
+
+def covered_tickers(text: str) -> set[str]:
+    return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
+
+
+def valid_label(label: str) -> bool:
+    # The database stores citation_index as a signed PostgreSQL integer.
+    return bool(_MARKER.fullmatch(label)) and int(label[2:-1]) <= 2_147_483_647
+
+
+def inline_markers(text: str) -> set[str]:
+    # A Markdown footnote definition is not a reference in the answer body.
+    return {
+        m.group() for m in _MARKER.finditer(text) if not text.startswith(":", m.end())
+    }
+
+
+def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) -> bool:
+    """Identify likely issuer assertions without treating every example as a filing."""
+    figure = bool(_FIGURE.search(text))
+    metric = bool(_METRIC.search(text))
+    reported = bool(_REPORTED.search(text))
+
+    if refusal and not figure and _NO_EVIDENCE.search(text):
+        return False
+    if text.endswith("?") and not figure:
+        return False
+    if issuers and (figure or reported):
+        return True
+    if (
+        metric
+        and (issuers or re.search(r"\bthe company\b", text, re.IGNORECASE))
+        and re.search(r"\b(?:was|were|is|are|has|had)\b|\d", text, re.IGNORECASE)
+    ):
+        return True
+    if not filing:
+        return False
+    if metric and (figure or reported):
+        return True
+    if reported and re.match(r"(?:it|its|they|their)\b", text, re.IGNORECASE):
+        return True
+    return figure and ("|" in text or refusal)
+
+
+def evidence_errors(
+    answer: GroundedAnswer, verified: list[CitationItem], requires_evidence: bool
+) -> list[str]:
+    errors = []
+    sources = {c.citation_label: c.ticker.upper() for c in verified}
+    if "[^" in _MARKER.sub("", answer.answer):
+        errors.append("Malformed citation marker.")
+    for label in sorted(set(_MARKER.findall(answer.answer)) - sources.keys()):
+        errors.append(
+            f"In-text citation marker {label} has no valid matching citation item."
+        )
+
+    refusal = not answer.has_sufficient_evidence or bool(answer.refusal_reason)
+    if requires_evidence and not refusal and not sources:
+        errors.append("A filing answer requires at least one verified citation.")
+
+    # Keep conceptual sentences independent of issuer statements in mixed answers.
+    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
+        statement = _MARKER.sub("", part).strip()
+        issuers = covered_tickers(statement)
+        if not _needs_marker(
+            statement, issuers, filing=requires_evidence, refusal=refusal
+        ):
+            continue
+        cited = {sources[label] for label in inline_markers(part) if label in sources}
+        if not cited or not issuers.issubset(cited):
+            errors.append("A filing claim lacks a matching inline issuer citation.")
+            break
+    return errors

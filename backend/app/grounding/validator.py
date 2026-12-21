@@ -3,10 +3,12 @@
 import logging
 import re
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.grounding.evidence import evidence_errors, inline_markers, valid_label
 from app.retrieval.models import RetrievedPassage
 
 logger = logging.getLogger(__name__)
@@ -55,12 +57,16 @@ class GroundingValidator:
         self,
         answer: GroundedAnswer,
         retrieved_passages: Sequence[RetrievedPassage],
+        *,
+        requires_evidence: bool | None = None,
     ) -> ValidationResult:
         """Validate that all citations in the answer map to real retrieved context.
 
         Args:
             answer: The model's structured GroundedAnswer.
             retrieved_passages: All passages that were provided to the model in context.
+            requires_evidence: Filing intent, including when retrieval returned no passages.
+                Standalone callers default to whether any passages were retrieved.
 
         Returns:
             ValidationResult with verified citations, invalid citations, and error details.
@@ -73,21 +79,23 @@ class GroundingValidator:
         invalid: list[CitationItem] = []
         errors: list[str] = []
 
-        # 1. If the assistant explicitly refused or stated insufficient evidence
-        if not answer.citations and (
-            not answer.has_sufficient_evidence or answer.refusal_reason
-        ):
-            logger.info("Answer flagged as insufficient evidence or refusal")
-            return ValidationResult(
-                is_valid=True,
-                verified_citations=[],
-                invalid_citations=[],
-                errors=[],
-                sanitized_answer=answer.answer,
-            )
-
-        # 2. Check each citation against retrieved passage IDs
+        counts = Counter(c.citation_label for c in answer.citations)
+        markers = inline_markers(answer.answer)
         for cit in answer.citations:
+            label = cit.citation_label
+            if not valid_label(label):
+                errors.append("Invalid citation label.")
+                invalid.append(cit)
+                continue
+            if counts[label] > 1:
+                errors.append(f"Duplicate citation definition for {label}.")
+                invalid.append(cit)
+                continue
+            if label not in markers:
+                errors.append(f"Unused citation definition for {label}.")
+                invalid.append(cit)
+                continue
+
             if cit.chunk_id not in passage_map:
                 msg = f"Citation {cit.citation_label} references non-existent chunk ID {cit.chunk_id}."
                 errors.append(msg)
@@ -122,17 +130,9 @@ class GroundingValidator:
 
             verified.append(cit)
 
-        # 3. Check for orphan in-text citation markers (e.g. [^9] with no citation definition)
-        marker_pattern = re.compile(r"\[\^(\d+)\]")
-        found_markers = marker_pattern.findall(answer.answer)
-        verified_labels = {
-            c.citation_label.replace("[^", "").replace("]", "") for c in verified
-        }
-
-        for m in found_markers:
-            if m not in verified_labels:
-                msg = f"In-text citation marker [^{m}] has no valid matching citation item."
-                errors.append(msg)
+        if requires_evidence is None:
+            requires_evidence = bool(retrieved_passages)
+        errors.extend(evidence_errors(answer, verified, requires_evidence))
 
         # 4. Fail-closed decision
         is_valid = not self.strict or not errors
