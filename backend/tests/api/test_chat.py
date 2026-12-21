@@ -485,7 +485,7 @@ def test_list_threads_archived_filter():
 
 
 def test_share_thread_unauthenticated():
-    resp = client.post(f"/threads/{uuid.uuid4()}/share", json={"share_type": "full_thread"})
+    resp = client.post(f"/threads/{uuid.uuid4()}/share", json={"confirmed": True, "share_type": "full_thread"})
     assert resp.status_code == 401
 
 
@@ -519,7 +519,7 @@ def test_share_thread_full_thread():
             patch("app.api.chat.chats.list_messages", return_value=mock_messages),
             patch("app.api.chat.chats.create_snapshot", return_value=mock_snapshot) as mock_create,
         ):
-            resp = client.post(f"/threads/{thread_id}/share", json={"share_type": "full_thread"})
+            resp = client.post(f"/threads/{thread_id}/share", json={"confirmed": True, "share_type": "full_thread"})
 
         assert resp.status_code == 201
         data = resp.json()
@@ -564,7 +564,7 @@ def test_share_thread_single_turn():
         ):
             resp = client.post(
                 f"/threads/{thread_id}/share",
-                json={"share_type": "single_turn", "message_id": str(msg_id)},
+                json={"confirmed": True, "share_type": "single_turn", "message_id": str(msg_id)},
             )
 
         assert resp.status_code == 201
@@ -583,7 +583,7 @@ def test_share_thread_forbidden():
     app.dependency_overrides[get_current_user] = lambda: _USER_B
     try:
         with patch("app.api.chat.chats.get_thread", return_value=mock_thread):
-            resp = client.post(f"/threads/{thread_id}/share", json={"share_type": "full_thread"})
+            resp = client.post(f"/threads/{thread_id}/share", json={"confirmed": True, "share_type": "full_thread"})
         assert resp.status_code == 403
     finally:
         app.dependency_overrides.clear()
@@ -609,8 +609,7 @@ def test_get_shared_snapshot_public():
 
     assert resp.status_code == 200
     data = resp.json()
-    assert data["id"] == str(share_id)
-    assert data["title"] == "Public Research"
+    assert data == {"share_type": "full_thread", "snapshot_payload": {"turns": []}}
 
 
 def test_get_shared_snapshot_not_found():

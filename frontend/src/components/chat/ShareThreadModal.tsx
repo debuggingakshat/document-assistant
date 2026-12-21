@@ -48,8 +48,10 @@ export function ShareThreadModal({
 
   function handleOpenChange(newOpen: boolean) {
     setOpen(newOpen)
-    if (newOpen && !shareUrl) {
-      void fetchShareUrl()
+    if (!newOpen) {
+      setShareUrl("")
+      setCopied(false)
+      setError(null)
     }
   }
 
@@ -65,7 +67,7 @@ export function ShareThreadModal({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!loading) handleOpenChange(next) }}>
       <DialogTrigger asChild>
         {trigger ? (
           trigger
@@ -121,6 +123,8 @@ export function ShareThreadModal({
                 <span>Try Again</span>
               </Button>
             </div>
+          ) : !shareUrl ? (
+            <Button onClick={() => void fetchShareUrl()}>Create public link</Button>
           ) : (
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
@@ -154,7 +158,7 @@ export function ShareThreadModal({
 
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground/70">
             <LinkIcon className="size-3 shrink-0" />
-            <span>Public snapshot • Verified citations & tables included</span>
+            <span>This copy stays unchanged after edits. Use the conversation menu to revoke all links.</span>
           </div>
         </div>
       </DialogContent>

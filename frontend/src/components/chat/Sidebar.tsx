@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   Check,
   FolderArchive,
+  Link2Off,
   LogOut,
   MessageCircle,
   MessageSquare,
@@ -44,6 +45,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   deleteThread,
   listThreads,
+  revokeThreadShares,
   updateThread,
   type Thread,
 } from "@/lib/api"
@@ -1418,6 +1420,22 @@ export function Sidebar({
                 >
                   <Archive className="size-3.5 opacity-80" />
                   <span>Archive</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onSelect={async () => {
+                    if (!window.confirm(`Revoke all public links for "${thread.title || "Untitled Analysis"}"? Your private conversation will remain.`)) return
+                    try {
+                      await revokeThreadShares(thread.id)
+                      window.alert("All public links for this conversation have been revoked.")
+                    } catch {
+                      window.alert("Could not verify revocation. Please try again.")
+                    }
+                  }}
+                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium"
+                >
+                  <Link2Off className="size-3.5 opacity-80" />
+                  <span>Revoke all links</span>
                 </DropdownMenuItem>
 
                 <DropdownMenuItem

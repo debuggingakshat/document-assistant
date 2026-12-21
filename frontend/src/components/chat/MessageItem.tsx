@@ -25,12 +25,12 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { ShareThreadModal } from "@/components/chat/ShareThreadModal"
-import { type Citation, type Message, type PipelineStatus } from "@/lib/api"
+import { type Citation, type Message, type SharedMessage, type PipelineStatus } from "@/lib/api"
 import { formatFullDateTime, formatMessageTime } from "@/lib/dateUtils"
 import { cn } from "@/lib/utils"
 
 interface MessageItemProps {
-  message: Message
+  message: SharedMessage & Partial<Message>
   isStreaming?: boolean
   isStreamingLast?: boolean
   isLatestAssistantTurn?: boolean
@@ -91,7 +91,7 @@ export const MessageItem = memo(function MessageItem({
       return
     }
     setIsEditing(false)
-    onEditPrompt?.(message.id, trimmed)
+    if (message.id) onEditPrompt?.(message.id, trimmed)
   }
 
   const modelBadge = useMemo(() => {
@@ -818,31 +818,33 @@ export const MessageItem = memo(function MessageItem({
               Document Assistant
             </span>
 
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] shadow-2xs transition-colors",
-                message.ai_sdk_metadata?.was_switched
-                  ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                  : "border-border/60 bg-muted/70 text-muted-foreground"
-              )}
-              title={
-                message.ai_sdk_metadata?.was_switched
-                  ? `Auto-routed to ${modelBadge} (Requested: ${requestedModelBadge || "primary"})`
-                  : undefined
-              }
-            >
-              <img
-                src="/gemini-logo.png"
-                alt="Gemini"
-                className="size-3 object-contain shrink-0"
-              />
-              <span>{modelBadge}</span>
-              {message.ai_sdk_metadata?.was_switched && (
-                <span className="text-[8.5px] font-semibold text-amber-600/90 dark:text-amber-400/90">
-                  (Auto-Routed)
-                </span>
-              )}
-            </span>
+            {!readOnly && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] shadow-2xs transition-colors",
+                  message.ai_sdk_metadata?.was_switched
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                    : "border-border/60 bg-muted/70 text-muted-foreground"
+                )}
+                title={
+                  message.ai_sdk_metadata?.was_switched
+                    ? `Auto-routed to ${modelBadge} (Requested: ${requestedModelBadge || "primary"})`
+                    : undefined
+                }
+              >
+                <img
+                  src="/gemini-logo.png"
+                  alt="Gemini"
+                  className="size-3 object-contain shrink-0"
+                />
+                <span>{modelBadge}</span>
+                {message.ai_sdk_metadata?.was_switched && (
+                  <span className="text-[8.5px] font-semibold text-amber-600/90 dark:text-amber-400/90">
+                    (Auto-Routed)
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         )}
 
@@ -1071,7 +1073,7 @@ export const MessageItem = memo(function MessageItem({
             </button>
 
             {/* Share Response Button (Modal Trigger) */}
-            {!readOnly && (message.thread_id || threadId) && (
+            {!readOnly && message.id && (message.thread_id || threadId) && (
               <ShareThreadModal
                 key={message.id}
                 threadId={message.thread_id || threadId!}

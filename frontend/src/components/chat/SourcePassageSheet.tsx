@@ -220,18 +220,15 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
           </div>
 
           {/* Provenance Audit Footer */}
-          <div className="rounded-xl border border-border/70 bg-card p-3.5 text-[11px] text-muted-foreground space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold text-foreground font-mono">
-              <Hash className="size-3.5 text-primary" />
-              <span>Provenance Verification</span>
+          {citation?.chunk_id && (
+            <div className="rounded-xl border border-border/70 bg-card p-3.5 text-[11px] text-muted-foreground space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground font-mono">
+                <Hash className="size-3.5 text-primary" />
+                <span>Source chunk</span>
+              </div>
+              <p className="font-mono break-all">{citation.chunk_id}</p>
             </div>
-            <p className="font-mono text-[10.5px] text-muted-foreground/80 break-all">
-              chunk_id: {citation?.chunk_id}
-            </p>
-            <p className="text-[10px] text-muted-foreground/70">
-              Retrieved from Supabase PostgreSQL via reciprocal rank fusion (k=60) with boundary expansion.
-            </p>
-          </div>
+          )}
         </div>
       </SheetContent>
     </Sheet>

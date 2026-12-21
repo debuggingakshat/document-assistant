@@ -237,10 +237,19 @@ def get_snapshot(client: Client, share_id: uuid.UUID) -> dict[str, Any] | None:
     """Fetch an immutable shared snapshot by primary key ID."""
     response = (
         client.table("shared_snapshots")
-        .select("*")
+        .select("share_type,target_message_id,snapshot_payload")
         .eq("id", str(share_id))
         .maybe_single()
         .execute()
     )
     return response.data if response else None
 
+
+def revoke_snapshots(client: Client, user_id: uuid.UUID, thread_id: uuid.UUID) -> None:
+    (
+        client.table("shared_snapshots")
+        .delete()
+        .eq("user_id", str(user_id))
+        .eq("thread_id", str(thread_id))
+        .execute()
+    )

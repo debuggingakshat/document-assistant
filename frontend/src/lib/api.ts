@@ -28,7 +28,7 @@ export interface UpdateThreadPayload {
 
 export interface Citation {
   id?: string
-  chunk_id: string
+  chunk_id?: string
   citation_index: number
   ticker?: string | null
   company_name?: string | null
@@ -72,23 +72,17 @@ export interface CreateShareResponse {
   title: string
 }
 
-export interface SharedTurn {
-  user_message: Message | null
-  assistant_message: Message
-}
+export type SharedMessage = Pick<Message, "role" | "content" | "citations">
 
 export interface SharedSnapshotResponse {
-  id: string
-  thread_id: string
   share_type: "single_turn" | "full_thread"
-  title: string
-  created_at: string
   snapshot_payload: {
-    title: string
-    share_type: string
-    created_at: string
-    turns: SharedTurn[]
+    turns: Array<{ user_message: SharedMessage; assistant_message: SharedMessage }>
   }
+}
+
+export function revokeThreadShares(threadId: string): Promise<void> {
+  return http.delete<void>(`/threads/${threadId}/shares`)
 }
 
 // ---------------------------------------------------------------------------
@@ -135,7 +129,7 @@ export function createShare(
   threadId: string,
   payload: CreateSharePayload
 ): Promise<CreateShareResponse> {
-  return http.post<CreateShareResponse>(`/threads/${threadId}/share`, payload)
+  return http.post<CreateShareResponse>(`/threads/${threadId}/share`, { ...payload, confirmed: true })
 }
 
 /** Fetch an immutable shared research snapshot (public). */

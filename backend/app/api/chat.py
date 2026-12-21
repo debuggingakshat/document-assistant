@@ -1,13 +1,13 @@
 """Chat API router for thread management and AI streaming."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.chat.orchestrator import stream_orchestrated_turn
@@ -52,9 +52,19 @@ class MessageResponse(BaseModel):
     citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class SingleTurnShare(BaseModel):
+class ConfirmedShare(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    confirmed: Literal[True]
 
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def require_explicit_confirmation(cls, value: object) -> bool:
+        if value is not True:
+            raise ValueError("Explicit sharing confirmation required")
+        return True
+
+
+class SingleTurnShare(ConfirmedShare):
     share_type: Literal["single_turn"] = Field(
         validation_alias=AliasChoices("shareType", "share_type")
     )
@@ -63,9 +73,7 @@ class SingleTurnShare(BaseModel):
     )
 
 
-class FullThreadShare(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class FullThreadShare(ConfirmedShare):
     share_type: Literal["full_thread"] = Field(
         validation_alias=AliasChoices("shareType", "share_type")
     )
@@ -84,12 +92,8 @@ class CreateShareResponse(BaseModel):
 
 
 class SharedSnapshotResponse(BaseModel):
-    id: uuid.UUID
-    thread_id: uuid.UUID
-    share_type: str
-    title: str
+    share_type: Literal["single_turn", "full_thread"]
     snapshot_payload: dict[str, Any]
-    created_at: datetime
 
 
 class ChatStreamRequest(BaseModel):
@@ -449,13 +453,6 @@ async def share_thread(
     else:
         title = thread.get("title") or "SEC Research Analysis"
 
-    payload = {
-        "title": title,
-        "share_type": body.share_type,
-        "created_at": datetime.now(UTC).isoformat(),
-        "turns": turns,
-    }
-
     snapshot = await run_in_threadpool(
         chats.create_snapshot,
         client=client,
@@ -463,7 +460,7 @@ async def share_thread(
         user_id=user.id,
         share_type=body.share_type,
         title=title,
-        snapshot_payload=payload,
+        snapshot_payload=_public_payload(turns),
         target_message_id=target_id,
     )
 
@@ -475,20 +472,100 @@ async def share_thread(
     }
 
 
+_PUBLIC_CITATION_FIELDS = (
+    "citation_index",
+    "ticker",
+    "company_name",
+    "fiscal_year",
+    "filing_type",
+    "filing_date",
+    "section",
+    "page",
+    "snippet",
+    "excerpt",
+    "is_table",
+)
+
+
+def _public_payload(turns: list[dict[str, Any]]) -> dict[str, Any]:
+    # Apply the same projection on read because older snapshots contain raw rows.
+    public = []
+    prompt_ids = set()
+    for turn in turns:
+        prompt = turn.get("user_message")
+        answer = turn.get("assistant_message")
+        if (
+            not prompt
+            or prompt.get("role") != "user"
+            or not answer
+            or answer.get("role") != "assistant"
+        ):
+            raise HTTPException(404, "Shared conversation unavailable")
+        # Legacy full shares could contain multiple versions or mispaired prompts.
+        prompt_id = prompt.get("id")
+        metadata = answer.get("ai_sdk_metadata") or {}
+        if prompt_id and (
+            prompt_id in prompt_ids
+            or metadata.get("parent_user_message_id", prompt_id) != prompt_id
+        ):
+            raise HTTPException(404, "Shared conversation unavailable")
+        prompt_ids.add(prompt_id)
+        citations = [
+            {key: row[key] for key in _PUBLIC_CITATION_FIELDS if key in row}
+            for row in answer.get("citations") or []
+        ]
+        public.append(
+            {
+                "user_message": {"role": "user", "content": prompt["content"]},
+                "assistant_message": {
+                    "role": "assistant",
+                    "content": answer["content"],
+                    "citations": citations,
+                },
+            }
+        )
+    return {"turns": public}
+
+
+@router.delete("/threads/{thread_id}/shares", status_code=204)
+async def revoke_thread_shares(
+    thread_id: uuid.UUID,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> None:
+    """Invalidate all existing links for this owner's conversation."""
+    await run_in_threadpool(
+        chats.revoke_snapshots, get_service_role_client(), user.id, thread_id
+    )
+
+
 @router.get(
     "/shared/{share_id}",
     response_model=SharedSnapshotResponse,
 )
 async def get_shared_snapshot(
     share_id: uuid.UUID,
+    response: Response,
 ) -> dict[str, Any]:
     """Public endpoint to fetch an immutable shared research snapshot (no authentication required)."""
     client = get_service_role_client()
-    snapshot = chats.get_snapshot(client=client, share_id=share_id)
-    if snapshot is None:
+    snapshot = await run_in_threadpool(
+        chats.get_snapshot, client=client, share_id=share_id
+    )
+    if snapshot is None or snapshot["share_type"] not in ("single_turn", "full_thread"):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Shared research thread not found or link has expired",
         )
 
-    return snapshot
+    turns = snapshot["snapshot_payload"]["turns"]
+    if snapshot["share_type"] == "single_turn":
+        if len(turns) != 1:
+            raise HTTPException(404, "Shared conversation unavailable")
+        answer = turns[0].get("assistant_message") or {}
+        if "id" in answer and answer["id"] != snapshot.get("target_message_id"):
+            raise HTTPException(404, "Shared conversation unavailable")
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "share_type": snapshot["share_type"],
+        "snapshot_payload": _public_payload(turns),
+    }
