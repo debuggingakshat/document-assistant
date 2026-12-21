@@ -187,16 +187,22 @@ def save_citations(
     return response.data if response else None or []
 
 
-def list_citations(client: Client, message_id: uuid.UUID) -> list[dict[str, Any]]:
-    """List all citations linked to a specific assistant message."""
+def list_citations(
+    client: Client, message_id: uuid.UUID, user_id: uuid.UUID
+) -> list[dict[str, Any]] | None:
+    """Return None for missing or inaccessible messages, including across accounts."""
     response = (
-        client.table("message_citations")
-        .select("*")
-        .eq("message_id", str(message_id))
-        .order("citation_index", desc=False)
+        client.table("chat_messages")
+        .select("chat_threads!inner(user_id),message_citations(*)")
+        .eq("id", str(message_id))
+        .eq("chat_threads.user_id", str(user_id))
         .execute()
     )
-    return response.data if response else None or []
+    if not response.data:
+        return None
+    return sorted(
+        response.data[0]["message_citations"], key=lambda c: c["citation_index"]
+    )
 
 
 def create_snapshot(
