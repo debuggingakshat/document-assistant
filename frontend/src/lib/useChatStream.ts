@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useOutletContext } from "react-router-dom"
+import type { ChatLayoutContext } from "@/components/chat/ChatLayout"
 import {
   createThread,
   listMessages,
@@ -13,10 +15,12 @@ interface UseChatStreamOptions {
   threadId: string | undefined
 }
 
-// Global in-memory cache for 0ms instantaneous thread switching (Stale-While-Revalidate)
-const threadMessagesCache = new Map<string, Message[]>()
-
 export function useChatStream({ threadId }: UseChatStreamOptions) {
+  const { threadMessagesCache } = useOutletContext<ChatLayoutContext>()
+  const activeRequest = useRef<AbortController | null>(null)
+
+  useEffect(() => () => activeRequest.current?.abort(), [])
+
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
@@ -36,11 +40,12 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     if (activeThreadId && messages.length > 0) {
       threadMessagesCache.set(activeThreadId, messages)
     }
-  }, [activeThreadId, messages])
+  }, [activeThreadId, messages, threadMessagesCache])
 
   // Universal reset listener: when user clicks "New Research Thread", clear all session state
   useEffect(() => {
     function handleResetToDraft() {
+      activeRequest.current?.abort()
       setMessages([])
       setActiveThreadId(undefined)
       setIsLoading(false)
@@ -74,7 +79,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       return
     }
 
-    // 0ms Cache Hit: If previously opened in this session, display immediately without skeleton!
+    // The cache belongs to this signed-in layout only.
     const cached = threadMessagesCache.get(threadId)
     if (cached && cached.length > 0) {
       setMessages(cached)
@@ -104,6 +109,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       })
       .catch((err) => {
         if (isMounted) {
+          threadMessagesCache.delete(threadId)
+          setMessages([])
           setError(err instanceof Error ? err.message : "Failed to load messages")
           setIsLoading(false)
         }
@@ -112,7 +119,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     return () => {
       isMounted = false
     }
-  }, [threadId])
+  }, [threadId, threadMessagesCache])
 
   const sendMessage = useCallback(
     async (
@@ -122,6 +129,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     ) => {
       const trimmed = content.trim()
       if (!trimmed || isStreaming) return
+      const request = new AbortController()
+      activeRequest.current = request
 
       setError(null)
       setPipelineStatus({
@@ -163,9 +172,6 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
             { ...targetMsg, content: trimmed },
             initialAssistantMsg,
           ]
-          if (targetThreadId) {
-            threadMessagesCache.set(targetThreadId, updated)
-          }
           return updated
         })
       } else if (parentUserMessageId) {
@@ -188,6 +194,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       if (!targetThreadId) {
         try {
           const newThread = await createThread("Untitled Analysis")
+          if (request.signal.aborted) return
           targetThreadId = newThread.id
           setActiveThreadId(newThread.id)
           justCreatedThreadIdRef.current = newThread.id
@@ -218,6 +225,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
       try {
         const token = await getAccessToken()
+        if (request.signal.aborted) return
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
         }
@@ -227,6 +235,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
         const response = await fetch(`${env.apiBaseUrl}/chat/stream`, {
           method: "POST",
+          signal: request.signal,
           headers,
           body: JSON.stringify({
             threadId: targetThreadId,
@@ -255,6 +264,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
         while (true) {
           const { done, value } = await reader.read()
+          if (request.signal.aborted) return
           if (done) break
 
           buffer += decoder.decode(value, { stream: true })

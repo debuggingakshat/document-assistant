@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, Navigate } from "react-router-dom"
 import { ThemeToggle } from "@/components/chat/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,11 +24,9 @@ export function SignUpPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const { user } = useAuth()
-  const navigate = useNavigate()
 
   if (user) {
-    navigate("/", { replace: true })
-    return null
+    return <Navigate to="/" replace />
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -59,9 +57,7 @@ export function SignUpPage() {
         return
       }
 
-      if (data.session) {
-        navigate("/", { replace: true })
-      } else {
+      if (!data.session) {
         setSuccessMessage(
           "Account created! Please check your email to confirm your account before signing in."
         )

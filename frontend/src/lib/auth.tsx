@@ -22,15 +22,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setLoading(false)
-    })
-
+    // INITIAL_SESSION and subsequent account changes arrive through one subscription.
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
+      const user = session?.user
+      setSession(user?.email && !user.is_anonymous ? session : null)
       setLoading(false)
     })
 
@@ -40,7 +37,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signOut = async () => {
-    await supabase.auth.signOut()
+    const { error } = await supabase.auth.signOut()
+    if (error) window.alert("Sign-out failed. Please try again before leaving this device.")
   }
 
   return (

@@ -83,6 +83,7 @@ export function Sidebar({
 }: SidebarProps) {
   const navigate = useNavigate()
   const { user, signOut } = useAuth()
+  const deletePreference = `meridian_skip_delete_confirm:${user?.id}`
 
   const [threads, setThreads] = useState<Thread[]>([])
   const [archivedThreads, setArchivedThreads] = useState<Thread[]>([])
@@ -115,7 +116,7 @@ export function Sidebar({
   const [dontAskAgainDelete, setDontAskAgainDelete] = useState<boolean>(false)
   const [skipDeleteConfirm, setSkipDeleteConfirm] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem("meridian_skip_delete_confirm") === "true"
+      return localStorage.getItem(deletePreference) === "true"
     }
     return false
   })
@@ -436,7 +437,7 @@ export function Sidebar({
     e.stopPropagation()
 
     // If user previously selected "Don't ask again", bypass modal and perform 0ms instant delete
-    if (skipDeleteConfirm || localStorage.getItem("meridian_skip_delete_confirm") === "true") {
+    if (skipDeleteConfirm || localStorage.getItem(deletePreference) === "true") {
       void executeOptimisticDelete(thread.id)
       return
     }
@@ -866,12 +867,12 @@ export function Sidebar({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => {
-                  const current = localStorage.getItem("meridian_skip_delete_confirm") === "true"
+                  const current = localStorage.getItem(deletePreference) === "true"
                   if (current) {
-                    localStorage.removeItem("meridian_skip_delete_confirm")
+                    localStorage.removeItem(deletePreference)
                     setSkipDeleteConfirm(false)
                   } else {
-                    localStorage.setItem("meridian_skip_delete_confirm", "true")
+                    localStorage.setItem(deletePreference, "true")
                     setSkipDeleteConfirm(true)
                   }
                 }}
@@ -1271,7 +1272,7 @@ export function Sidebar({
                 const targetId = threadPendingDelete.id
 
                 if (dontAskAgainDelete) {
-                  localStorage.setItem("meridian_skip_delete_confirm", "true")
+                  localStorage.setItem(deletePreference, "true")
                   setSkipDeleteConfirm(true)
                 }
 

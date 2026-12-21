@@ -20,5 +20,6 @@ export function ProtectedRoute() {
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 
-  return <Outlet />
+  // A direct account switch must also discard the previous workspace.
+  return <Outlet key={user.id} />
 }

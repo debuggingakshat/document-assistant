@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Link, useLocation, useNavigate } from "react-router-dom"
+import { Navigate, Link, useLocation } from "react-router-dom"
 import { ThemeToggle } from "@/components/chat/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,13 +22,11 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const { user } = useAuth()
-  const navigate = useNavigate()
   const location = useLocation()
 
   if (user) {
     const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || "/"
-    navigate(from, { replace: true })
-    return null
+    return <Navigate to={from} replace />
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -44,11 +42,7 @@ export function LoginPage() {
 
       if (signInError) {
         setError(signInError.message)
-        return
       }
-
-      const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || "/"
-      navigate(from, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to sign in")
     } finally {
