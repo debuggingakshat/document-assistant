@@ -950,39 +950,37 @@ async def stream_orchestrated_turn(
     # 8. Yield enriched citation metadata part for UI drawer & badges
     if saved_citations:
         enriched_citations = []
+        expected = {row["citation_index"]: row for row in citation_payloads}
         for cit in saved_citations:
-            cid_str = str(cit.get("chunk_id"))
-            try:
-                cid = uuid.UUID(cid_str)
-            except ValueError:
-                cid = None
-            p = passage_by_id.get(cid) if cid else None
-
-            raw_snippet = cit.get("snippet") or cit.get("excerpt") or ""
-
+            # Only attach the passage validated for this exact marker.
+            row = expected.get(cit.get("citation_index"))
+            if not row or str(row["chunk_id"]) != str(cit.get("chunk_id")):
+                continue
+            passage = passage_by_id[row["chunk_id"]]
             enriched_citations.append(
                 {
-                    "id": str(cit.get("id", uuid.uuid4())),
-                    "chunk_id": cid_str,
-                    "citation_index": cit.get("citation_index", 1),
-                    "ticker": cit.get("ticker") or (p.ticker if p else ""),
-                    "company_name": p.company_name if p else "",
-                    "fiscal_year": p.fiscal_year if p else None,
-                    "filing_type": cit.get("filing_type", "10-K"),
-                    "filing_date": str(cit.get("filing_date") or ""),
-                    "section": cit.get("section") or "",
-                    "snippet": raw_snippet,
-                    "full_context_text": p.full_context_text if p else (p.text if p else ""),
-                    "is_table": p.is_table if p else False,
+                    **({"id": str(cit["id"])} if cit.get("id") else {}),
+                    "chunk_id": str(row["chunk_id"]),
+                    "citation_index": row["citation_index"],
+                    "ticker": passage.ticker,
+                    "company_name": passage.company_name,
+                    "fiscal_year": passage.fiscal_year,
+                    "filing_type": passage.filing_type,
+                    "filing_date": passage.filing_date,
+                    "section": row["section"],
+                    "snippet": row["snippet"],
+                    "full_context_text": passage.full_context_text,
+                    "is_table": passage.is_table,
                 }
             )
 
-        citation_data = {
-            "type": "citations",
-            "messageId": str(asst_msg_id),
-            "citations": enriched_citations,
-        }
-        yield f"2:[{json.dumps(citation_data)}]\n"
+        if enriched_citations:
+            citation_data = {
+                "type": "citations",
+                "messageId": str(asst_msg_id),
+                "citations": enriched_citations,
+            }
+            yield f"2:[{json.dumps(citation_data)}]\n"
 
     # 9. Yield auto-generated thread title if ready
     if title_task:

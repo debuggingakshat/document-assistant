@@ -129,19 +129,25 @@ async def test_orchestrate_turn_flow() -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_orchestrated_turn() -> None:
+@pytest.mark.parametrize(
+    ("index", "same_chunk"), [(None, True), (1, True), (7, False), (7, True)]
+)
+async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> None:
     """Verifies stream yields text tokens, citation data part, and finish event."""
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
     passage = _mock_passage(chunk_id)
 
+    row = {"chunk_id": str(chunk_id if same_chunk else uuid.uuid4()), "excerpt": passage.text}
+    if index is not None:
+        row["citation_index"] = index
     mock_client = MagicMock()
     mock_user_msg = {"id": str(uuid.uuid4())}
     mock_asst_msg = {"id": str(uuid.uuid4())}
     mock_client.table().insert().execute.side_effect = [
         MagicMock(data=[mock_user_msg]),
         MagicMock(data=[mock_asst_msg]),
-        MagicMock(data=[{"id": str(uuid.uuid4()), "chunk_id": str(chunk_id)}]),
+        MagicMock(data=[row]),
     ]
 
     mock_retriever = MagicMock()
@@ -149,11 +155,11 @@ async def test_stream_orchestrated_turn() -> None:
 
     mock_agent = MagicMock()
     answer = GroundedAnswer(
-        answer="Apple reported iPhone net sales [^1].",
+        answer="Apple reported iPhone net sales [^7].",
         citations=[
             CitationItem(
                 chunk_id=chunk_id,
-                citation_label="[^1]",
+                citation_label="[^7]",
                 ticker="AAPL",
                 fiscal_year=2024,
                 snippet=passage.text,
@@ -178,7 +184,14 @@ async def test_stream_orchestrated_turn() -> None:
 
     full_stream = "".join(chunks)
     assert '0:"Apple' in full_stream
-    assert '2:[{"type": "citations"' in full_stream
+    if index == 7 and same_chunk:
+        event = next(part for part in chunks if part.startswith('2:[{"type": "citations"'))
+        citation = json.loads(event[2:])[0]["citations"][0]
+        assert citation["citation_index"] == 7
+        assert citation["snippet"] == passage.text
+        assert not citation.get("id")
+    else:
+        assert '"type": "citations"' not in full_stream
     assert 'd:{"finishReason": "stop"' in full_stream
 
 
@@ -557,7 +570,7 @@ async def test_stream_mixed_query_microsoft_and_inflation() -> None:
     mock_client.table().insert().execute.side_effect = [
         MagicMock(data=[{"id": str(uuid.uuid4())}]),
         MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4()), "chunk_id": str(chunk_id)}]),
+        MagicMock(data=[{"id": str(uuid.uuid4()), "chunk_id": str(chunk_id), "citation_index": 1}]),
     ]
 
     mock_retriever = MagicMock()

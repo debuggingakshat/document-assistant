@@ -197,14 +197,14 @@ def save_citations(
         return []
 
     rows: list[dict[str, Any]] = []
-    for idx, c in enumerate(citations, start=1):
+    for c in citations:
         rows.append(
             {
                 "message_id": str(message_id),
                 "chunk_id": str(c["chunk_id"]),
-                "citation_index": c.get("citation_index", idx),
+                "citation_index": c["citation_index"],
                 "ticker": c.get("ticker"),
-                "filing_type": c.get("filing_type", "10-K"),
+                "filing_type": c.get("filing_type"),
                 "filing_date": c.get("filing_date"),
                 "section": c.get("section"),
                 "page": c.get("page"),
