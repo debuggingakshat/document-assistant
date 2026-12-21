@@ -38,7 +38,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     const { error } = await supabase.auth.signOut()
-    if (error) window.alert("Sign-out failed. Please try again before leaving this device.")
+    if (!error) return
+
+    // Supabase can clear this browser even when global sign-out fails.
+    const { data, error: sessionError } = await supabase.auth.getSession()
+    if (sessionError || data.session) {
+      window.alert("Could not confirm sign-out. Please try again before leaving this device.")
+    } else {
+      window.alert("Signed out of this browser. Other devices may still be signed in.")
+    }
   }
 
   return (
