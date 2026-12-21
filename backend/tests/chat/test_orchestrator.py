@@ -4,11 +4,42 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.models.test import TestModel as FakeModel
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.chat import orchestrator
 from app.chat.orchestrator import orchestrate_turn, stream_orchestrated_turn
 from app.grounding.validator import GroundingValidator
 from app.retrieval.models import RetrievedPassage
+
+
+@pytest.fixture(autouse=True)
+def title_model(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    # Streaming starts a separate title agent even with an injected answer agent.
+    factory = MagicMock(return_value=FakeModel(custom_output_text="UNTITLED"))
+    monkeypatch.setattr(orchestrator, "get_llm_model", factory)
+    return factory
+
+
+@pytest.mark.anyio
+async def test_generate_title_with_fallback(title_model, monkeypatch) -> None:
+    client = MagicMock()
+    thread_id = uuid.uuid4()
+    monkeypatch.setattr(orchestrator, "get_thread", lambda *_: {"title": "New Thread"})
+    update = MagicMock()
+    monkeypatch.setattr(orchestrator, "update_thread", update)
+    title_model.side_effect = [
+        RuntimeError("unavailable"),
+        FakeModel(custom_output_text='"Apple Services Revenue."'),
+    ]
+
+    title = await orchestrator.maybe_generate_thread_title(
+        client, thread_id, "How much revenue did Apple Services generate in FY2024?"
+    )
+
+    assert title == "Apple Services Revenue"
+    assert title_model.call_count == 2
+    update.assert_called_once_with(client, thread_id, title=title)
 
 
 def _mock_passage(cid: uuid.UUID) -> RetrievedPassage:
@@ -301,9 +332,12 @@ async def test_stream_non_financial_query_refusal() -> None:
 
 
 @pytest.mark.anyio
-async def test_maybe_generate_thread_title_deferred_for_greetings() -> None:
+async def test_maybe_generate_thread_title_deferred_for_greetings(title_model) -> None:
     """Verifies that greetings defer titling, while real financial inquiries auto-name the thread."""
-    from app.chat.orchestrator import _is_low_information_greeting, maybe_generate_thread_title
+    from app.chat.orchestrator import (
+        _is_low_information_greeting,
+        maybe_generate_thread_title,
+    )
 
     # 1. Unit check for greeting detector
     assert _is_low_information_greeting("hi") is True
@@ -320,8 +354,8 @@ async def test_maybe_generate_thread_title_deferred_for_greetings() -> None:
     mock_client = MagicMock()
 
     # 2. When user sends "hi how are you" in an untitled thread -> deferred (returns None)
-    mock_client.table().select().eq().execute.return_value = MagicMock(
-        data=[{"id": str(thread_id), "title": "Untitled Analysis"}]
+    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
+        data={"id": str(thread_id), "title": "Untitled Analysis"}
     )
     title_res = await maybe_generate_thread_title(
         client=mock_client,
@@ -331,8 +365,8 @@ async def test_maybe_generate_thread_title_deferred_for_greetings() -> None:
     assert title_res is None
 
     # 3. When thread already has a good title ("Apple iPhone Sales") -> returns None (does not overwrite)
-    mock_client.table().select().eq().execute.return_value = MagicMock(
-        data=[{"id": str(thread_id), "title": "Apple FY24 iPhone Sales"}]
+    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
+        data={"id": str(thread_id), "title": "Apple FY24 iPhone Sales"}
     )
     title_res_locked = await maybe_generate_thread_title(
         client=mock_client,
@@ -342,8 +376,8 @@ async def test_maybe_generate_thread_title_deferred_for_greetings() -> None:
     assert title_res_locked is None
 
     # 4. When thread has a legacy truncated title ending in "..." -> it is eligible for upgrade
-    mock_client.table().select().eq().execute.return_value = MagicMock(
-        data=[{"id": str(thread_id), "title": "What were AWS net sales and operating income in 2023 an..."}]
+    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
+        data={"id": str(thread_id), "title": "What were AWS net sales and operating income in 2023 an..."}
     )
     title_res_ellipsis_greeting = await maybe_generate_thread_title(
         client=mock_client,
@@ -351,6 +385,7 @@ async def test_maybe_generate_thread_title_deferred_for_greetings() -> None:
         user_content="hi bud",
     )
     assert title_res_ellipsis_greeting is None
+    title_model.assert_not_called()
 
 
 # ===========================================================================
@@ -361,6 +396,7 @@ def test_all_15_benchmark_queries_select_covered_filing_rag_route() -> None:
     """Regression Gate: All 15 retrieval benchmark queries MUST strictly select the covered-filing RAG path."""
     import sys
     from pathlib import Path
+
     from app.chat.orchestrator import _classify_query_intent
 
     # Import BENCHMARK_QUERIES dynamically

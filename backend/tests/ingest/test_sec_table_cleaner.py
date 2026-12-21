@@ -1,9 +1,9 @@
-import pytest
 from bs4 import BeautifulSoup
+
 from ingest.sec_table_cleaner import (
     _merge_split_cells,
-    clean_sec_table,
     clean_sec_html,
+    clean_sec_table,
 )
 
 
