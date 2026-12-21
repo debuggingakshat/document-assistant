@@ -19,7 +19,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { citationDetails, citationQuote } from "@/lib/citations"
+import { citationDetails, citationQuote, filingLink } from "@/lib/citations"
 import type { Citation } from "@/lib/api"
 
 interface SourcePassageSheetProps {
@@ -56,6 +56,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
   const [showFullContext, setShowFullContext] = useState(false)
 
   const isOpen = citation !== null
+  const url = filingLink(citation)
   const quoteText = citationQuote(citation)
   const fullText = citation?.full_context_text?.trim() || ""
 
@@ -113,6 +114,16 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
 
         {/* Scrollable Passage Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {citation?.incomplete_excerpt && (
+            <p className="rounded-lg border border-amber-500/50 p-3 text-sm">
+              This saved excerpt does not establish all the reported figures. Check the original filing.
+            </p>
+          )}
+          {url && (
+            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-primary underline">
+              Open original SEC filing
+            </a>
+          )}
           {/* Metadata Cards */}
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-card p-3 shadow-2xs">
@@ -171,7 +182,7 @@ export function SourcePassageSheet({ citation, onClose }: SourcePassageSheetProp
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-mono">
-                Supporting Quote & Evidence
+                Filing excerpt
               </span>
               <Button
                 variant="ghost"

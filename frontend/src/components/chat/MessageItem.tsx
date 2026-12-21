@@ -385,6 +385,7 @@ export const MessageItem = memo(function MessageItem({
                 className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 mx-0.5 font-mono text-[11px] font-semibold bg-primary/10 text-primary hover:bg-primary/20 hover:ring-1 hover:ring-primary/40 align-baseline cursor-pointer transition-all"
               >
                 <span>[^{index}]</span>
+                {cit.incomplete_excerpt && <span>Check excerpt</span>}
               </button>
             </HoverCardTrigger>
             <HoverCardContent className="w-88 space-y-2 text-left shadow-lg border border-border/80">
@@ -407,7 +408,7 @@ export const MessageItem = memo(function MessageItem({
               {/* Cited Evidence with Highlighted Financial Figures */}
               <div className="rounded-md border border-primary/25 bg-primary/5 p-2.5 text-[11px] text-foreground/90 leading-relaxed max-h-28 overflow-y-auto">
                 <span className="text-[9.5px] font-mono font-bold text-primary block mb-1 uppercase tracking-wider">
-                  Cited Supporting Evidence:
+                  Filing excerpt
                 </span>
                 <p className="line-clamp-3 italic">
                   {highlightFinancialFigures(citationQuote(cit))}
@@ -973,6 +974,7 @@ export const MessageItem = memo(function MessageItem({
                     <span className="text-muted-foreground/80">
                       {c.fiscal_year ? `FY${c.fiscal_year}` : c.filing_type}
                     </span>
+                    {c.incomplete_excerpt && <span>Check excerpt</span>}
                     {c.is_table && (
                       <FileSpreadsheet className="size-3 text-amber-500" />
                     )}

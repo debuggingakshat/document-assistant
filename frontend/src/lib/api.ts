@@ -30,6 +30,8 @@ export interface Citation {
   id?: string
   chunk_id?: string
   citation_index: number
+  source_url?: string | null
+  incomplete_excerpt?: boolean
   ticker?: string | null
   company_name?: string | null
   fiscal_year?: number | null

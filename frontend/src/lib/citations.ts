@@ -6,6 +6,7 @@ export function citationDetails(citation: Citation | null): string {
     citation?.filing_type,
     year ? `FY${year}` : null,
     citation?.section,
+    citation?.page ? `p. ${citation.page}` : null,
   ].filter(Boolean).join(" · ") || "Filing details unavailable"
 }
 
@@ -28,4 +29,11 @@ export function indexCitations(rows: Citation[] = []) {
     if (citationQuote(row)) sources.set(index, row)
   }
   return sources
+}
+
+export function filingLink(citation: Citation | null): string | undefined {
+  const url = citation?.source_url
+  return url && /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\/\d+\/[\w.-]+$/.test(url)
+    ? url
+    : undefined
 }
