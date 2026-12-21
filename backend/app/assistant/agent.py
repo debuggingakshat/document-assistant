@@ -72,13 +72,13 @@ def create_document_agent(
         else:
             lines = [
                 "--- RETRIEVED SOURCE PASSAGES IN CONTEXT ---",
-                "Use these source passages to construct your answer. Every passage is numbered and has a Chunk ID.",
+                "Use these source passages to construct your answer. Only the text below each Chunk ID can be quoted for that ID.",
             ]
             for i, p in enumerate(ctx.deps.initial_passages, start=1):
                 table_badge = " [FINANCIAL TABLE]" if p.is_table else ""
                 lines.append(
                     f"\n[Passage [^{i}] | Chunk ID: {p.chunk_id} | {p.citation_source}{table_badge}]\n"
-                    f"{p.full_context_text}"
+                    f"{p.text}"
                 )
             lines.append("\n--- END OF PASSAGES ---")
             sections.append("\n".join(lines))
@@ -117,7 +117,7 @@ def create_document_agent(
         results = []
         for i, p in enumerate(passages, start=1):
             results.append(
-                f"[Tool Result {i} | Chunk ID: {p.chunk_id} | {p.citation_source}]\n{p.full_context_text}"
+                f"[Tool Result {i} | Chunk ID: {p.chunk_id} | {p.citation_source}]\n{p.text}"
             )
         return "\n\n---\n\n".join(results)
 
@@ -134,7 +134,7 @@ def create_document_agent(
 
         for p in ctx.deps.all_retrieved_passages:
             if p.chunk_id == target_uuid:
-                return f"[{p.citation_source}]\n{p.full_context_text}"
+                return f"[{p.citation_source}]\n{p.text}"
 
         return f"Chunk ID {chunk_id} not found in retrieved session context."
 

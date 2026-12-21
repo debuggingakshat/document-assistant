@@ -122,3 +122,9 @@ if result.is_valid:
 else:
     print(f"Grounding violations detected: {result.errors}")
 ```
+
+### Imported filing tables
+
+The model receives the cited chunk itself. The source viewer can also show neighboring context. When a model separates complete flattened table cells with ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
+
+Some imported tables lose their unit heading. For matching document candidates the retriever reads the original filing Markdown in one batch. An unambiguous match on row name, year and value can restore a scale in the section label. Quoted text stays separate. This check covers common financial tables with explicit year columns. It does not establish arithmetic accuracy or general semantic entailment.

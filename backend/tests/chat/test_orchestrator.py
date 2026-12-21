@@ -850,3 +850,10 @@ async def test_turn_evidence_policy(
         assert "could not verify" in saved["content"]
         assert saved["ai_sdk_metadata"]["grounding_failed"]
         assert not saved["ai_sdk_metadata"]["suggested_followups"]
+
+
+def test_short_definition_after_filing_question():
+    history = [{"role": "user", "content": "Microsoft revenue?"}]
+    assert orchestrator._classify_query_intent(
+        "Define operating margin in one sentence.", history
+    ) == "general_finance"

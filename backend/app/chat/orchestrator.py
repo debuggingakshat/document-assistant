@@ -79,7 +79,7 @@ def _citation_rows(
                 "ticker": passage.ticker,
                 "filing_type": passage.filing_type,
                 "filing_date": passage.filing_date,
-                "section": " > ".join(passage.headings) or None,
+                "section": citation.section or None,
                 "page": passage.page,
                 "snippet": citation.snippet.strip(),
             }
@@ -245,7 +245,8 @@ def _classify_query_intent(
     # A standalone definition does not inherit the prior company or its evidence policy.
     if re.fullmatch(
         r"(?:define|what is|explain) (?:the )?(?:operating margin|gross margin|net income|"
-        r"revenue|net sales|capex|capital expenditures|operating income)[?.]?",
+        r"revenue|net sales|capex|capital expenditures|operating income)"
+        r"(?: in (?:one sentence|simple terms|plain english))?[?.]?",
         lower_query,
     ):
         return "general_finance"

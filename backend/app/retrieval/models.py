@@ -53,3 +53,4 @@ class RetrievedPassage(BaseModel):
     is_table: bool = False
     page: int | None = None
     citation_source: str = ""
+    table_units: dict[tuple[str, str, str], str] = Field(default_factory=dict, exclude=True)

@@ -20,7 +20,7 @@ class CitationItem(BaseModel):
         default="", description="Section or item heading, e.g. Item 7. MD&A"
     )
     snippet: str = Field(
-        default="", description="Exact quote or phrase supporting the claim"
+        default="", description="One continuous verbatim excerpt from this chunk. Copy a single table cell per citation. No ellipses or splicing."
     )
 
 

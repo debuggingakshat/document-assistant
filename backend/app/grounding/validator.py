@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.grounding.evidence import evidence_errors, inline_markers, valid_label
 from app.retrieval.models import RetrievedPassage
+from app.retrieval.table_units import cell_scale
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,37 @@ def _contains_quote(text: str, snippet: str) -> bool:
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
     return re.search(pattern, source) is not None
+
+
+def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> CitationItem:
+    """Resolve unique, ordered table cells to one contiguous source span."""
+    text = passage.text
+    snippet = citation.snippet.strip()
+    if not passage.is_table or not re.search(r", 20\d\d = ", snippet):
+        return citation
+    cells = re.split(r"\s+(?:\.\.\.|…)\s+", snippet)
+    end = 0
+    for cell in cells:
+        if text.count(cell) != 1 or not _contains_quote(text, cell):
+            return citation
+        offset = text.index(cell)
+        if offset < end:
+            return citation
+        if len(cells) > 1 and (
+            not re.fullmatch(r"[^.\n]+, 20\d\d = \$?[\d,]+(?:\.\d+)?%?\.", cell)
+            or (offset and not text[:offset].rstrip(" ").endswith((".", "\n")))
+        ):
+            return citation
+        end = offset + len(cell)
+
+    start = text.index(cells[0])
+    prefix = text[:start]
+    headers = list(
+        re.finditer(r"\bin (?:millions|billions|trillions)\b", prefix, re.IGNORECASE)
+    )
+    if len(headers) == 1:
+        start = prefix.rfind("\n", 0, headers[0].start()) + 1
+    return citation.model_copy(update={"snippet": text[start:end]})
 
 
 class GroundingValidator:
@@ -126,6 +158,7 @@ class GroundingValidator:
                 invalid.append(cit)
                 continue
 
+            cit = _table_excerpt(passage, cit)
             if not _contains_quote(passage.text, cit.snippet):
                 errors.append(
                     f"Citation {cit.citation_label} snippet does not match the cited chunk."
@@ -133,7 +166,24 @@ class GroundingValidator:
                 invalid.append(cit)
                 continue
 
-            verified.append(cit)
+            scale = (
+                cell_scale(cit.snippet, passage.table_units)
+                if passage.table_units
+                else None
+            )
+            if scale and cit.snippet.startswith("Total, "):
+                before = passage.text.partition(cit.snippet)[0]
+                groups = list(
+                    re.finditer(r"(?:^|\n|\. )([^\n.]+), 20\d\d = \.", before)
+                )
+                if groups:
+                    cit = cit.model_copy(
+                        update={"snippet": before[groups[-1].start(1) :] + cit.snippet}
+                    )
+            section = " > ".join(passage.headings)
+            if scale:
+                section = f"{section} · In {scale}" if section else f"In {scale}"
+            verified.append(cit.model_copy(update={"section": section}))
 
         if requires_evidence is None:
             requires_evidence = bool(retrieved_passages)

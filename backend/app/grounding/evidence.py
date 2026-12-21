@@ -73,7 +73,7 @@ def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) 
         return True
     if reported and re.match(r"(?:it|its|they|their)\b", text, re.IGNORECASE):
         return True
-    return figure and ("|" in text or refusal)
+    return figure and ("|" in text or refusal or text.startswith(("- ", "* ", "• ")))
 
 
 _AMOUNT = re.compile(
@@ -125,10 +125,22 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
                 unit not in {"%", "bps"} and "|" in quote and (number, "") in amounts
             ):
                 continue
+            cells = re.findall(r", (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)", quote)
+            years = re.findall(r"(?:FY|\b)(20\d\d)\b", statement, re.IGNORECASE)
+            if (
+                cells
+                and unit != "%"
+                and not any(
+                    value.replace(",", "") == number and (not years or year in years)
+                    for year, value in cells
+                )
+            ):
+                continue
             if re.search(r"\brevenues?\b", statement, re.IGNORECASE):
-                if not re.search(r"(?<!cost of )\b(?:revenues?|sales)\b", quote, re.IGNORECASE):
+                if not re.search(
+                    r"(?<!cost of )\b(?:revenues?|sales)\b", quote, re.IGNORECASE
+                ):
                     continue
-                years = re.findall(r"(?:FY|\b)(20\d\d)\b", statement, re.IGNORECASE)
                 if years and not any(year in quote for year in years):
                     continue
                 if len(years) == 1 and not _matches_column(quote, years[0], number):
@@ -137,6 +149,11 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
         else:
             return False
     return True
+
+
+def scaled_quote(section: str | None, quote: str) -> str:
+    scale = re.search(r"(?:^| · )(In (?:millions|billions|trillions))$", section or "")
+    return f"{scale[1]}\n{quote}" if scale else quote
 
 
 def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
@@ -166,14 +183,43 @@ def evidence_errors(
         errors.append("A filing answer requires at least one verified citation.")
 
     if unsupported_markers(
-        answer.answer, {c.citation_label: c.snippet for c in verified}
+        answer.answer,
+        {c.citation_label: scaled_quote(c.section, c.snippet) for c in verified},
     ):
         errors.append("A reported figure lacks support in its cited excerpt.")
 
+    # A non-claim lead-in can introduce figures on the following lines.
+    # Keep the issuer requirement on each of those figures.
+    list_issuers: set[str] = set()
+    awaiting_figure = False
     # Keep conceptual sentences independent of issuer statements in mixed answers.
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
         statement = _MARKER.sub("", part).strip()
         issuers = covered_tickers(statement)
+        if (
+            issuers
+            and re.fullmatch(
+                r"(?:In fiscal (?:year )?20\d\d, )?\w+ reported the following "
+                r"(?:net sales|sales|revenue)(?: for (?:its )?[a-z ]+ categories)?:",
+                statement,
+                re.IGNORECASE,
+            )
+            and not _FIGURE.search(statement)
+        ):
+            if awaiting_figure:
+                errors.append("A filing list lacks a cited figure.")
+            list_issuers = issuers
+            awaiting_figure = True
+            continue
+        if (
+            list_issuers
+            and not awaiting_figure
+            and not statement.startswith(("- ", "* ", "• ", "|"))
+        ):
+            list_issuers = set()
+        if list_issuers and _FIGURE.search(statement):
+            issuers |= list_issuers
+            awaiting_figure = False
         if not _needs_marker(
             statement, issuers, filing=requires_evidence, refusal=refusal
         ):
@@ -182,4 +228,6 @@ def evidence_errors(
         if not cited or not issuers.issubset(cited):
             errors.append("A filing claim lacks a matching inline issuer citation.")
             break
+    if awaiting_figure:
+        errors.append("A filing list lacks a cited figure.")
     return errors

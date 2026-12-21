@@ -3,9 +3,8 @@
 import concurrent.futures
 import logging
 import uuid
-from typing import Sequence
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 
 from app.config import settings
 from app.retrieval.expansion import expand_financial_query
@@ -13,6 +12,7 @@ from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
 from app.retrieval.queries import fetch_neighbor_chunks, search_keyword, search_semantic
 from app.retrieval.reranker import FinancialCrossEncoderReranker
+from app.retrieval.table_units import table_units
 from ingest.embedder import LocalEmbedder
 
 logger = logging.getLogger(__name__)
@@ -152,6 +152,19 @@ class Retriever:
                     for c_idx, c_txt in res.items():
                         neighbor_cache[(doc_id, c_idx)] = c_txt
 
+            # Batch only the final table candidates, never the whole search result.
+            document_ids = {
+                item.chunk.document_id for item in reranked_candidates
+                if item.chunk.metadata.get("is_table") and " = " in item.chunk.chunk_text
+            }
+            scales = {}
+            if document_ids:
+                rows = conn.execute(
+                    text("SELECT id, content_md FROM source_documents WHERE id = ANY(:ids)"),
+                    {"ids": list(document_ids)},
+                )
+                scales = {doc_id: table_units(markdown) for doc_id, markdown in rows}
+
             for item in reranked_candidates:
                 chunk = item.chunk
                 meta = chunk.metadata or {}
@@ -204,6 +217,7 @@ class Retriever:
                         headings=headings,
                         is_table=is_table,
                         citation_source=citation,
+                        table_units=scales.get(chunk.document_id, {}),
                     )
                 )
 

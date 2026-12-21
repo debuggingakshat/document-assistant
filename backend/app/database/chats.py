@@ -6,7 +6,7 @@ from typing import Any
 
 from supabase import Client
 
-from app.grounding.evidence import unsupported_markers
+from app.grounding.evidence import scaled_quote, unsupported_markers
 from app.grounding.validator import WITHHELD_ANSWER
 
 # Earlier releases appended this exact footer to a rejected assistant draft.
@@ -25,7 +25,7 @@ def visible_message(message: dict[str, Any]) -> dict[str, Any]:
     ):
         if message.get("role") == "assistant" and message.get("citations"):
             snippets = {
-                f"[^{c.get('citation_index')}]": c.get("snippet") or c.get("excerpt") or ""
+                f"[^{c.get('citation_index')}]": scaled_quote(c.get("section"), c.get("snippet") or c.get("excerpt") or "")
                 for c in message["citations"]
             }
             missing = unsupported_markers(message["content"], snippets)
@@ -156,7 +156,7 @@ def _citation_details(row: dict[str, Any]) -> dict[str, Any]:
         row["snippet"] = row["excerpt"]
     if chunk.get("chunk_text"):
         row["full_context_text"] = chunk["chunk_text"]
-    if metadata.get("headings"):
+    if metadata.get("headings") and not scaled_quote(row.get("section"), ""):
         row["section"] = " > ".join(metadata["headings"])
     if metadata.get("page") and not row.get("page"):
         row["page"] = metadata["page"]

@@ -465,7 +465,9 @@ def test_repeated_reference_and_multiple_labels_are_allowed():
     )
     result = GroundingValidator().validate(answer, [apple, msft])
     assert result.is_valid
-    assert result.verified_citations == answer.citations
+    assert result.verified_citations == [
+        c.model_copy(update={"section": "Item 7. MD&A"}) for c in answer.citations
+    ]
 
 
 @pytest.mark.parametrize(
@@ -536,7 +538,9 @@ def test_an_unused_definition_does_not_become_a_saved_citation():
     )
     result = GroundingValidator().validate(answer, [passage])
     assert not result.is_valid
-    assert result.verified_citations == answer.citations[:1]
+    assert result.verified_citations == [
+        answer.citations[0].model_copy(update={"section": "Item 7. MD&A"})
+    ]
     assert result.invalid_citations == answer.citations[1:]
 
 
@@ -545,14 +549,17 @@ def test_coverage_invitation_needs_no_filing_marker():
     assert GroundingValidator().validate(answer, []).is_valid
 
 
-@pytest.mark.parametrize(("quote", "valid"), [
-    ("Revenue increased $33.2 billion.", False),
-    ("| In millions | 2024 | 2023 |\n| Revenue | $211,915 | $245,122 |", False),
-    ("Revenue in 2024 was $245,122 billion.", False),
-    ("Revenue in 2023 was $245,122 million.", False),
-    ("Cost of sales in 2024 was $245,122 million.", False),
-    ("| In millions | 2024 | 2023 |\n| Revenue | $245,122 | $211,915 |", True),
-])
+@pytest.mark.parametrize(
+    ("quote", "valid"),
+    [
+        ("Revenue increased $33.2 billion.", False),
+        ("| In millions | 2024 | 2023 |\n| Revenue | $211,915 | $245,122 |", False),
+        ("Revenue in 2024 was $245,122 billion.", False),
+        ("Revenue in 2023 was $245,122 million.", False),
+        ("Cost of sales in 2024 was $245,122 million.", False),
+        ("| In millions | 2024 | 2023 |\n| Revenue | $245,122 | $211,915 |", True),
+    ],
+)
 def test_reported_revenue_requires_supporting_excerpt(quote, valid):
     passage = _make_passage(ticker="MSFT", text=quote)
     answer = _quote(passage, quote)
@@ -562,9 +569,107 @@ def test_reported_revenue_requires_supporting_excerpt(quote, valid):
 
 
 def test_calculation_must_not_pass_as_a_reported_total():
-    passage = _make_passage(text="Services were $30 million and products were $70 million.")
+    passage = _make_passage(
+        text="Services were $30 million and products were $70 million."
+    )
     answer = _quote(passage, passage.text)
     answer.answer = "Calculated total: $30 million + $70 million [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
     answer.answer = "Apple reported $100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(
+    ("year", "scale", "valid"),
+    [
+        (2024, "million", True),
+        (2023, "million", False),
+        (2024, "billion", False),
+    ],
+)
+def test_flattened_table_cell(year, scale, valid):
+    passage = _make_passage(text="Net sales (in millions):\niPhone, 2024 = $201,183.")
+    passage.is_table = True
+    answer = _quote(passage, "iPhone, 2024 = $201,183.")
+    answer.answer = f"Apple reported iPhone sales of $201,183 {scale} in {year} [^1]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid == valid
+    if valid:
+        assert result.verified_citations[0].snippet == passage.text
+
+
+@pytest.mark.parametrize(
+    ("tail", "valid"),
+    [
+        ("Services, 2024 = 96,169.", True),
+        ("Services, 2024 = 96,168.", False),
+        ("Services, 2024 = 96", False),
+        ("96,169.", False),
+    ],
+)
+def test_resolve_complete_ordered_cells_only(tail, valid):
+    source = (
+        "Net sales (in millions):\niPhone, 2024 = $201,183. "
+        "Mac, 2024 = $29,984. Services, 2024 = 96,169."
+    )
+    passage = _make_passage(text=source)
+    passage.is_table = True
+    answer = _quote(passage, "iPhone, 2024 = $201,183. ... " + tail)
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid == valid
+    if valid:
+        assert result.verified_citations[0].snippet == source
+
+
+def test_flattened_revenue_total_with_original_filing_scale():
+    cell = "Total, 2024 = $245,122."
+    passage = _make_passage(text="Revenue, 2024 = . Product, 2024 = $64,773. " + cell)
+    passage.is_table = True
+    answer = _quote(passage, cell)
+    answer.answer = "Apple reported FY2024 revenue of $245,122 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+    passage.table_units = {("total", "2024", "245,122"): "millions"}
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid
+    assert result.verified_citations[0].snippet == passage.text
+    assert result.verified_citations[0].section.endswith("In millions")
+
+
+@pytest.mark.parametrize(
+    ("intro", "row", "valid"),
+    [
+        (
+            "Apple reported the following net sales:",
+            "- iPhone: $201 billion [^1]",
+            True,
+        ),
+        ("Apple reported the following net sales:", "- iPhone: $201 billion", False),
+        (
+            "Microsoft reported the following net sales:",
+            "- Phones: $201 billion [^1]",
+            False,
+        ),
+        ("Apple reported record sales:", "- iPhone: $201 billion [^1]", False),
+        ("Apple reported the following sales:", "Unrelated [^1]", False),
+    ],
+)
+def test_list_introduction_requires_cited_issuer_figures(intro, row, valid):
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = intro + "\n\n" + row
+    assert GroundingValidator().validate(answer, [passage]).is_valid == valid
+
+
+def test_apple_list_with_separated_table_cells():
+    passage = _make_passage(
+        text="Net sales (in millions):\niPhone, 2024 = $201,183. Mac, 2024 = 29,984. Services (1), 2024 = 96,169."
+    )
+    passage.is_table = True
+    answer = _quote(passage, "iPhone, 2024 = $201,183. ... Services (1), 2024 = 96,169.")
+    answer.answer = (
+        "In fiscal 2024, Apple reported the following net sales for its iPhone and Services categories:\n"
+        "- iPhone: $201,183 million [^1]\n- Services: $96,169 million [^1]"
+    )
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+    answer.answer = answer.answer.removesuffix(" [^1]")
     assert not GroundingValidator().validate(answer, [passage]).is_valid
