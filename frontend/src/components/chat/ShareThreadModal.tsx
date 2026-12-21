@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Check, Copy, Link as LinkIcon, Loader2, RotateCw, Share } from "lucide-react"
-import { createShare } from "@/lib/api"
+import { createShare, type CreateSharePayload } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,16 +14,14 @@ import {
 interface ShareThreadModalProps {
   threadId: string
   threadTitle?: string
-  shareType?: "single_turn" | "full_thread"
-  messageId?: string
+  payload: CreateSharePayload
   trigger?: React.ReactNode
 }
 
 export function ShareThreadModal({
   threadId,
   threadTitle,
-  shareType = "full_thread",
-  messageId,
+  payload,
   trigger,
 }: ShareThreadModalProps) {
   const [open, setOpen] = useState(false)
@@ -32,16 +30,13 @@ export function ShareThreadModal({
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const isSingleTurn = shareType === "single_turn"
+  const isSingleTurn = payload.share_type === "single_turn"
 
   async function fetchShareUrl() {
     setLoading(true)
     setError(null)
     try {
-      const res = await createShare(threadId, {
-        share_type: shareType,
-        message_id: messageId,
-      })
+      const res = await createShare(threadId, payload)
       const fullUrl = `${window.location.origin}${res.share_url}`
       setShareUrl(fullUrl)
     } catch (err) {
@@ -95,8 +90,8 @@ export function ShareThreadModal({
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
             {isSingleTurn
-              ? "Anyone with this link can view this specific SEC research response and audit its verified sources."
-              : "Anyone with this link can view this research conversation and audit citations without an account."}
+              ? "Anyone with this link can view this question, the selected answer and its citations."
+              : "Anyone with this link can view every question, the currently displayed answer for each and its citations."}
           </DialogDescription>
         </DialogHeader>
 

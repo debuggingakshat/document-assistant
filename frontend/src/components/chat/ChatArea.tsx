@@ -396,8 +396,23 @@ export function ChatArea({ threadId }: ChatAreaProps) {
       }
     }
 
-    return result
-  }, [messages])
+    return result.map((turn) => {
+      const savedIdx = activeVersionMap[turn.id]
+      const activeVersionIdx =
+        savedIdx >= 0 && savedIdx < turn.assistantVersions.length
+          ? savedIdx
+          : Math.max(0, turn.assistantVersions.length - 1)
+      return {
+        ...turn,
+        activeVersionIdx,
+        activeAssistantMsg: turn.assistantVersions[activeVersionIdx],
+      }
+    })
+  }, [messages, activeVersionMap])
+
+  const visibleAnswerIds = turns.flatMap((turn) =>
+    turn.activeAssistantMsg ? [turn.activeAssistantMsg.id] : []
+  )
 
   function handleSelectVersion(turnId: string, index: number) {
     setActiveVersionMap((prev) => ({
@@ -471,9 +486,14 @@ export function ChatArea({ threadId }: ChatAreaProps) {
 
         {/* Right Header Controls */}
         <div className="flex items-center gap-2">
-          {threadId && messages.length > 0 && (
-            <ShareThreadModal threadId={threadId} />
-          )}
+          {threadId && !isLoading && !isStreaming && turns.length > 0 &&
+            visibleAnswerIds.length === turns.length && (
+              <ShareThreadModal
+                key={[threadId, ...visibleAnswerIds].join(":")}
+                threadId={threadId}
+                payload={{ share_type: "full_thread", message_ids: visibleAnswerIds }}
+              />
+            )}
 
           <Badge variant="outline" className="hidden sm:inline-flex text-[11px] font-mono">
             Coverage: 5 Companies (FY21–25)
@@ -576,14 +596,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                   idx === 0 ||
                   isDifferentDay(prevLastMsg?.created_at, firstMsgOfTurn?.created_at)
 
-                const savedIdx = activeVersionMap[turn.id]
-                const activeVersionIdx =
-                  savedIdx !== undefined &&
-                  savedIdx >= 0 &&
-                  savedIdx < turn.assistantVersions.length
-                    ? savedIdx
-                    : Math.max(0, turn.assistantVersions.length - 1)
-                const activeAssistantMsg = turn.assistantVersions[activeVersionIdx]
+                const { activeVersionIdx, activeAssistantMsg } = turn
                 const hasAssistantResponse = turn.assistantVersions.length > 0
 
                 return (

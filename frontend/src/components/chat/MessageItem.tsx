@@ -1073,9 +1073,9 @@ export const MessageItem = memo(function MessageItem({
             {/* Share Response Button (Modal Trigger) */}
             {!readOnly && (message.thread_id || threadId) && (
               <ShareThreadModal
+                key={message.id}
                 threadId={message.thread_id || threadId!}
-                messageId={message.id}
-                shareType="single_turn"
+                payload={{ share_type: "single_turn", message_id: message.id }}
                 threadTitle={message.content.slice(0, 100)}
                 trigger={
                   <button
