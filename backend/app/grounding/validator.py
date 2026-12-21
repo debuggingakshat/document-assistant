@@ -53,10 +53,7 @@ class GroundingValidator:
 
         # 1. If the assistant explicitly refused or stated insufficient evidence
         if not answer.has_sufficient_evidence or answer.refusal_reason:
-            logger.info(
-                "Answer flagged as insufficient evidence or refusal: %s",
-                answer.refusal_reason,
-            )
+            logger.info("Answer flagged as insufficient evidence or refusal")
             return ValidationResult(
                 is_valid=True,
                 verified_citations=[],
@@ -71,7 +68,7 @@ class GroundingValidator:
                 msg = f"Citation {cit.citation_label} references non-existent chunk ID {cit.chunk_id}."
                 errors.append(msg)
                 invalid.append(cit)
-                logger.warning("Grounding violation: %s", msg)
+                logger.warning("Unverified citation")
                 continue
 
             passage = passage_map[cit.chunk_id]
@@ -84,7 +81,7 @@ class GroundingValidator:
                 )
                 errors.append(msg)
                 invalid.append(cit)
-                logger.warning("Grounding violation: %s", msg)
+                logger.warning("Unverified citation")
                 continue
 
             # Validate snippet exists in chunk text if snippet is non-empty
@@ -96,11 +93,7 @@ class GroundingValidator:
                     clean_snippet not in clean_context
                     and clean_snippet[:30] not in clean_context
                 ):
-                    logger.debug(
-                        "Citation %s snippet not found verbatim in chunk %s; keeping citation but noting discrepancy.",
-                        cit.citation_label,
-                        cit.chunk_id,
-                    )
+                    logger.debug("Citation snippet not found verbatim")
 
             verified.append(cit)
 

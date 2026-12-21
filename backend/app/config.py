@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -53,6 +54,23 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(o).strip().rstrip("/") for o in value if str(o).strip()]
         return value
+
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def validate_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            url = urlsplit(origin)
+            if (
+                url.scheme not in ("https", "http")
+                or not url.hostname
+                or url.username is not None
+                or "*" in origin
+                or any(char.isspace() for char in origin)
+                or url.path or url.query or url.fragment
+            ):
+                raise ValueError("CORS requires explicit HTTP or HTTPS origins")
+        return origins
 
 
 settings = Settings()

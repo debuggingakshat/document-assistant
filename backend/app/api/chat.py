@@ -1,6 +1,8 @@
 """Chat API router for thread management and AI streaming."""
 
+import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -8,13 +10,18 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic_ai.exceptions import UsageLimitExceeded
 from supabase import Client
 
+from app.assistant.model import MODEL_ALIASES
 from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.chat.orchestrator import stream_orchestrated_turn
+from app.chat.streaming import format_ai_sdk_finish_part
 from app.database import chats
 from app.database.supabase import get_service_role_client
+from app.logging import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter(tags=["chat"])
 
 
@@ -24,7 +31,7 @@ router = APIRouter(tags=["chat"])
 
 
 class CreateThreadRequest(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=500)
 
 
 class UpdateThreadRequest(BaseModel):
@@ -81,6 +88,7 @@ class FullThreadShare(ConfirmedShare):
     message_ids: list[uuid.UUID] | None = Field(
         default=None,
         min_length=1,
+        max_length=500,
         validation_alias=AliasChoices("messageIds", "message_ids"),
     )
 
@@ -101,7 +109,7 @@ class ChatStreamRequest(BaseModel):
     thread_id: uuid.UUID = Field(
         validation_alias=AliasChoices("threadId", "thread_id"),
     )
-    messages: list[dict[str, Any]] = Field(default_factory=list)
+    messages: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
     model: str | None = None
     parent_user_message_id: str | None = Field(
         default=None,
@@ -113,6 +121,13 @@ class ChatStreamRequest(BaseModel):
     )
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, model: str | None) -> str | None:
+        if model is not None and model not in MODEL_ALIASES:
+            raise ValueError("Unsupported model")
+        return model
 
 
 # -----------------------------------------------------------------------------
@@ -226,6 +241,22 @@ async def list_message_citations(
     return citations
 
 
+async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
+    # Once headers are sent, failures have to travel in the data stream.
+    try:
+        async for part in parts:
+            yield part
+    except Exception as exc:  # noqa: BLE001
+        logger.error("chat_stream_failed", error_type=type(exc).__name__)
+        message = (
+            "This question reached the research limit. Try a narrower question."
+            if isinstance(exc, UsageLimitExceeded)
+            else "Unable to complete the answer. Please try again shortly."
+        )
+        yield f"3:{json.dumps(message)}\n"
+        yield format_ai_sdk_finish_part("error")
+
+
 @router.post("/chat/stream")
 async def chat_stream(
     body: ChatStreamRequest,
@@ -262,7 +293,12 @@ async def chat_stream(
                 for p in parts
                 if isinstance(p, dict) and p.get("type") == "text"
             ]
+            if not all(isinstance(text, str) for text in text_parts):
+                raise HTTPException(400, "Invalid message text")
             content = " ".join(text_parts).strip()
+
+    if len(content) > 16_000:
+        raise HTTPException(413, "Please shorten your message to 16,000 characters or fewer")
 
     if not content:
         raise HTTPException(
@@ -287,7 +323,7 @@ async def chat_stream(
                 target_idx = i
                 break
 
-        if target_idx is None:
+        if target_idx is None or all_msgs[target_idx]["role"] != "user":
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Target message to edit not found in this thread",
@@ -318,15 +354,16 @@ async def chat_stream(
             if db_user_msgs:
                 parsed_parent_id = uuid.UUID(str(db_user_msgs[-1]["id"]))
 
+    parts = stream_orchestrated_turn(
+        client=client,
+        thread_id=body.thread_id,
+        user_content=content,
+        user_metadata=user_message,
+        model_name=body.model,
+        parent_user_message_id=parsed_parent_id,
+    )
     return StreamingResponse(
-        stream_orchestrated_turn(
-            client=client,
-            thread_id=body.thread_id,
-            user_content=content,
-            user_metadata=user_message,
-            model_name=body.model,
-            parent_user_message_id=parsed_parent_id,
-        ),
+        _safe_stream(parts),
         media_type="text/plain; charset=utf-8",
         headers={"x-vercel-ai-data-stream": "v1"},
     )

@@ -6,7 +6,6 @@ from typing import Sequence
 
 from google import genai
 from google.genai import types
-from google.genai.errors import APIError, ClientError
 
 from app.config import settings
 
@@ -50,10 +49,9 @@ class GoogleEmbedder:
         """Permanently drop current key from daily pool and switch to next key."""
         if not self.active_keys:
             return False
-        bad_key = self.active_keys.pop(self.current_idx)
+        self.active_keys.pop(self.current_idx)
         logger.error(
-            "Google API key ending in ...%s has reached daily quota. Dropped from pool. %d key(s) remaining.",
-            bad_key[-6:],
+            "Removed unavailable embedding key. %d key(s) remaining.",
             len(self.active_keys),
         )
         if not self.active_keys:
@@ -72,7 +70,7 @@ class GoogleEmbedder:
         """Generate normalized 768-dim embedding for a single text."""
         result = self.embed_batch([text], batch_size=1, delay_between_batches=0.0)
         if not result:
-            raise RuntimeError(f"Failed to generate embedding for text: {text[:50]}...")
+            raise RuntimeError("Failed to generate embedding")
         return result[0]
 
     def embed_batch(
@@ -110,7 +108,6 @@ class GoogleEmbedder:
         max_retries: int = 8,
     ) -> list[list[float]]:
         """Embed a sub-batch of texts with exponential backoff on TPM limits and daily failover."""
-        last_error = None
         for attempt in range(max_retries):
             if not self.active_keys:
                 raise RuntimeError("All Google API keys in pool have exhausted their daily quota.")
@@ -125,8 +122,7 @@ class GoogleEmbedder:
 
                 return [emb.values for emb in response.embeddings]
 
-            except (ClientError, APIError, Exception) as err:
-                last_error = err
+            except Exception as err:
                 err_str = str(err)
 
                 # Check if it is a daily quota exhaustion or invalid/disabled key
@@ -138,15 +134,14 @@ class GoogleEmbedder:
                         time.sleep(0.5)
                         continue
                     else:
-                        raise RuntimeError(f"All API keys exhausted or invalid: {err_str}")
+                        raise RuntimeError("All API keys exhausted or invalid") from None
 
                 # If it is a TPM / RPM rate limit (temporary), wait for sliding window to drain
                 wait_seconds = 10 + (attempt * 5)
                 logger.warning(
-                    "Google embedding rate-limited (%d/%d): %s. Pausing for %ds...",
+                    "Embedding request failed (%d/%d). Pausing for %ds...",
                     attempt + 1,
                     max_retries,
-                    err_str[:80],
                     wait_seconds,
                 )
                 # Rotate key to spread TPM load
@@ -154,7 +149,7 @@ class GoogleEmbedder:
                 time.sleep(wait_seconds)
 
         raise RuntimeError(
-            f"Failed to embed batch of {len(batch)} texts after {max_retries} attempts: {last_error}"
+            f"Failed to embed batch of {len(batch)} texts after {max_retries} attempts"
         )
 
 

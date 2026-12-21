@@ -2,8 +2,11 @@ import time
 from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.chat import router as chat_router
 from app.auth.dependencies import AuthenticatedUser, get_current_user
@@ -15,12 +18,43 @@ logger = get_logger("app.main")
 
 app = FastAPI(title="Document Assistant")
 
+
+class RequestSizeLimit:
+    """Count actual bytes as FastAPI reads the body, including chunked uploads."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        remaining = 128 * 1024
+
+        async def limited_receive() -> Message:
+            nonlocal remaining
+            message = await receive()
+            remaining -= len(message.get("body", b""))
+            if remaining < 0:
+                raise HTTPException(413, "Request too large")
+            return message
+
+        await self.app(
+            scope, limited_receive if scope["type"] == "http" else receive, send
+        )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    # Validation errors can contain the entire submitted payload.
+    return JSONResponse({"detail": "Invalid request"}, status_code=422)
+
+
+app.add_middleware(RequestSizeLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -37,7 +71,7 @@ async def logging_middleware(request: Request, call_next):
         logger.info(
             "http_request_completed",
             method=request.method,
-            path=request.url.path,
+            path=getattr(request.scope.get("route"), "path", "unmatched"),
             status=response.status_code,
             duration_ms=duration_ms,
         )
@@ -64,7 +98,9 @@ async def health() -> dict[str, str]:
 
 
 @app.get("/me")
-async def me(user: Annotated[AuthenticatedUser, Depends(get_current_user)]) -> dict[str, str]:
+async def me(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict[str, str]:
     """Test endpoint — returns the authenticated user's id and email."""
     return {"id": str(user.id), "email": user.email}
 

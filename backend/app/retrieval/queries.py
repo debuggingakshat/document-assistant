@@ -253,8 +253,8 @@ def search_keyword(
                             search_type="keyword",
                         )
                     )
-        except Exception as e:
-            logger.debug("OR fallback query skipped due to syntax: %s", e)
+        except Exception:
+            logger.debug("OR fallback query skipped")
 
     logger.debug("Keyword search returned %d candidates", len(results))
     return results[:limit]

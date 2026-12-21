@@ -2,13 +2,16 @@
 
 import asyncio
 import json
-import logging
 import re
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic_ai import Agent
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.models.google import GoogleModel
+from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
 from app.assistant.agent import DocumentAgentDeps, create_document_agent
@@ -18,21 +21,25 @@ from app.assistant.model import (
     MODEL_DISPLAY_NAMES,
     get_llm_model,
 )
-from app.config import get_gemini_api_keys
-from pydantic_ai.models.google import GoogleModel
 from app.assistant.schemas import GroundedAnswer
-from pydantic_ai import Agent
 from app.chat.streaming import (
     format_ai_sdk_finish_part,
     format_ai_sdk_status_part,
     format_ai_sdk_text_part,
 )
-from app.database.chats import get_thread, list_messages, save_citations, save_message, update_thread
+from app.config import get_gemini_api_keys
+from app.database.chats import (
+    get_thread,
+    list_messages,
+    save_citations,
+    save_message,
+    update_thread,
+)
 from app.grounding.validator import GroundingValidator, ValidationResult
+from app.logging import get_logger
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
-from app.logging import get_logger
 logger = get_logger(__name__)
 
 
@@ -340,18 +347,25 @@ async def _run_agent_with_failover(
 
     last_exc: Exception | None = None
 
+    # Share a single turn budget across all models and keys.
+    usage = RunUsage()
+    limits = UsageLimits(request_limit=8, tool_calls_limit=6)
+
+    async def run(candidate: Agent[DocumentAgentDeps, GroundedAnswer]):
+        return await asyncio.wait_for(
+            candidate.run(user_content, deps=deps, usage=usage, usage_limits=limits),
+            timeout=75.0,
+        )
+
     # 1. Try provided agent first (handles agent_override in tests)
     try:
-        res = await asyncio.wait_for(agent.run(user_content, deps=deps), timeout=75.0)
+        res = await run(agent)
         return res, target_primary_model
+    except UsageLimitExceeded:
+        raise
     except Exception as primary_exc:
         last_exc = primary_exc
-        logger.warning(
-            "Primary agent run with '%s' failed (%s: %s). Activating waterfall failover...",
-            target_primary_model,
-            type(primary_exc).__name__,
-            primary_exc,
-        )
+        logger.warning("primary_model_failed", error_type=type(primary_exc).__name__)
 
     # 2. Build waterfall candidate list (target model first, then remaining fallbacks)
     candidate_models: list[str] = [target_primary_model]
@@ -364,32 +378,19 @@ async def _run_agent_with_failover(
             if model_candidate == target_primary_model and key_idx == 0:
                 continue
             try:
-                logger.info(
-                    "Waterfall failover: executing model '%s' (Key %d/%d)",
-                    model_candidate,
-                    key_idx + 1,
-                    len(keys),
-                )
+                logger.info("trying_fallback_model", model=model_candidate)
                 model_inst = get_llm_model(model_candidate, api_key=key)
                 fallback_agent = create_document_agent(model=model_inst)
-                res = await asyncio.wait_for(fallback_agent.run(user_content, deps=deps), timeout=75.0)
-                logger.info(
-                    "Waterfall failover SUCCEEDED with model '%s' on Key %d",
-                    model_candidate,
-                    key_idx + 1,
-                )
+                res = await run(fallback_agent)
+                logger.info("fallback_succeeded", model=model_candidate)
                 return res, model_candidate
+            except UsageLimitExceeded:
+                raise
             except Exception as loop_exc:
                 last_exc = loop_exc
-                logger.warning(
-                    "Waterfall failover model '%s' with Key %d encountered error (%s). Trying next...",
-                    model_candidate,
-                    key_idx + 1,
-                    loop_exc,
-                )
+                logger.warning("fallback_failed", error_type=type(loop_exc).__name__)
                 await asyncio.sleep(0.5)
 
-    logger.error("All models and keys exhausted in failover waterfall: %s", last_exc)
     if last_exc:
         raise last_exc
     raise RuntimeError("All models and keys exhausted in failover waterfall")
@@ -479,12 +480,7 @@ async def orchestrate_turn(
         else:
             ticker, fiscal_year = _extract_ticker_and_fy(user_content)
 
-        logger.info(
-            "Executing filing retrieval: query='%s', ticker=%s, fy=%s",
-            retrieval_query,
-            ticker,
-            fiscal_year,
-        )
+        logger.info("retrieving_filings")
         initial_passages = await _execute_retrieval(
             retriever=retriever,
             query=retrieval_query,
@@ -645,7 +641,7 @@ async def maybe_generate_thread_title(
 
         # Fast pre-check: If user prompt is an obvious greeting or casual banter, defer titling immediately
         if _is_low_information_greeting(user_content):
-            logger.info("Deferred title generation for greeting query: '%s'", user_content)
+            logger.info("title_deferred")
             return None
 
         title_candidates = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
@@ -676,23 +672,23 @@ async def maybe_generate_thread_title(
 
                 # LLM Semantic Gate: If the LLM deemed it conversational banter, defer titling
                 if not extracted or extracted.upper() == "UNTITLED" or extracted.upper().startswith("UNTITLED"):
-                    logger.info("LLM semantic gate classified query as non-substantive: '%s'", user_content)
+                    logger.info("title_skipped")
                     return None
 
                 clean_title = extracted
                 break
             except Exception as candidate_err:
-                logger.warning("Title model '%s' failed: %s; trying next...", candidate_name, candidate_err)
+                logger.warning("title_model_failed", error_type=type(candidate_err).__name__)
                 continue
 
         if not clean_title:
             return None
 
         update_thread(client, thread_id, title=clean_title)
-        logger.info("Auto-named thread %s to '%s'", thread_id, clean_title)
+        logger.info("thread_named")
         return clean_title
     except Exception as e:
-        logger.warning("Failed to auto-name thread %s: %s", thread_id, e)
+        logger.warning("thread_naming_failed", error_type=type(e).__name__)
         return None
 
 
@@ -737,11 +733,6 @@ async def stream_orchestrated_turn(
                 if len(prev_tickers) == 1:
                     ticker = list(prev_tickers)[0]
                     inherited_ticker = True
-                    logger.info(
-                        "Inherited active ticker '%s' from conversation history in thread %s",
-                        ticker,
-                        thread_id,
-                    )
                     break
             if ticker and ticker not in user_content.upper():
                 retrieval_query = f"{user_content} ({ticker})"
@@ -808,13 +799,7 @@ async def stream_orchestrated_turn(
             },
         )
 
-        logger.info(
-            "Executing retrieval: query='%s', ticker=%s, fy=%s (history_turns=%d)",
-            retrieval_query,
-            ticker,
-            fiscal_year,
-            len(prior_messages),
-        )
+        logger.info("retrieving_filings")
         initial_passages = await _execute_retrieval(
             retriever=retriever,
             query=retrieval_query,
@@ -904,26 +889,10 @@ async def stream_orchestrated_turn(
         conversation_history=conversation_history_str,
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
-    try:
-        agent_result, actual_model_used = await _run_agent_with_failover(
-            agent, user_content, deps, requested_model_name=model_name
-        )
-        grounded_answer: GroundedAnswer = agent_result.output
-    except Exception as exc:
-        logger.error("All models failed during generation: %s", exc)
-        yield format_ai_sdk_status_part(
-            stage="complete",
-            title="Service Temporarily Busy",
-            message=f"Google AI is currently experiencing high demand ({type(exc).__name__}). Please retry shortly.",
-        )
-        yield format_ai_sdk_text_part(
-            "> [!WARNING]\n"
-            "> **Google AI High Demand Notice**\n>\n"
-            "> The AI model endpoint is temporarily saturated with high demand (HTTP 503). "
-            "Please click the **Retry** button or resend your query in a few moments."
-        )
-        yield format_ai_sdk_finish_part()
-        return
+    agent_result, actual_model_used = await _run_agent_with_failover(
+        agent, user_content, deps, requested_model_name=model_name
+    )
+    grounded_answer: GroundedAnswer = agent_result.output
 
     # If auto-failover or endpoint aliasing switched models, inform the progress stepper
     was_switched = bool(actual_model_used != active_llm_name)
@@ -931,7 +900,7 @@ async def stream_orchestrated_turn(
         failover_label = MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used)
         requested_label = MODEL_DISPLAY_NAMES.get(active_llm_name, active_llm_name)
         if actual_model_used != target_primary_name:
-            reason = f"{requested_label} capacity reached across API keys. Seamlessly switched to {failover_label}..."
+            reason = f"Switched from {requested_label} to {failover_label}."
         else:
             reason = f"{requested_label} endpoint routed to high-capacity {failover_label}..."
 

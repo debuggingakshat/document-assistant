@@ -205,13 +205,7 @@ class Retriever:
                     )
                 )
 
-        logger.info(
-            "Retrieved & reranked %d passages for query='%s' (ticker=%s, fy=%s)",
-            len(passages),
-            clean_query,
-            ticker,
-            fiscal_year,
-        )
+        logger.info("Retrieved and reranked %d passages", len(passages))
         return passages
 
     async def retrieve_async(

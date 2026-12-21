@@ -1,10 +1,11 @@
 """PydanticAI agent definition for Document Assistant."""
 
-import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Annotated
 
+from pydantic import Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
 
@@ -13,8 +14,6 @@ from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -67,7 +66,9 @@ def create_document_agent(
             )
 
         if not ctx.deps.initial_passages:
-            sections.append("No pre-retrieved passages available. Use the `search_filings` tool to search.")
+            sections.append(
+                "No pre-retrieved passages available. Use the `search_filings` tool to search."
+            )
         else:
             lines = [
                 "--- RETRIEVED SOURCE PASSAGES IN CONTEXT ---",
@@ -87,10 +88,10 @@ def create_document_agent(
     @agent.tool
     async def search_filings(
         ctx: RunContext[DocumentAgentDeps],
-        query: str,
-        ticker: str | None = None,
+        query: Annotated[str, Field(min_length=1, max_length=2000)],
+        ticker: Annotated[str, Field(max_length=12)] | None = None,
         fiscal_year: int | None = None,
-        top_n: int = 5,
+        top_n: Annotated[int, Field(ge=1, le=10)] = 5,
     ) -> str:
         """Search SEC 10-K filings for additional passages if context is insufficient.
 
@@ -100,12 +101,6 @@ def create_document_agent(
             fiscal_year: Optional fiscal year (e.g. 2024).
             top_n: Number of passages to retrieve (default 5).
         """
-        logger.info(
-            "Agent searching filings: query='%s', ticker=%s, fy=%s",
-            query,
-            ticker,
-            fiscal_year,
-        )
         passages = ctx.deps.retriever.retrieve(
             query=query,
             ticker=ticker,
@@ -129,7 +124,7 @@ def create_document_agent(
     @agent.tool
     async def read_chunk(
         ctx: RunContext[DocumentAgentDeps],
-        chunk_id: str,
+        chunk_id: Annotated[str, Field(max_length=36)],
     ) -> str:
         """Retrieve full text and details for a specific chunk ID."""
         try:
