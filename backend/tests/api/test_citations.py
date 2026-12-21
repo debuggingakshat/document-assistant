@@ -60,3 +60,46 @@ def test_citation_access(
     assert response.json() == (
         rows if status == 200 else {"detail": "Message not found"}
     )
+
+
+def test_flagged_history_and_citations() -> None:
+    from app.database.chats import list_citations, list_messages
+
+    thread = uuid.uuid4()
+    content = (
+        "Rejected draft\n\n> [!WARNING]\n"
+        "> **Grounding Verification Alert**: Some citations in this response could not be "
+        "verified against the ingested corpus. Unverified claims have been flagged."
+    )
+    parent = str(uuid.uuid4())
+
+    def respond(request: httpx.Request, **kwargs: object) -> httpx.Response:
+        answer = {
+            "role": "assistant",
+            "content": content,
+            "ai_sdk_metadata": {
+                "parent_user_message_id": parent,
+                "suggested_followups": ["Rejected hint"],
+            },
+        }
+        query = request.url.params
+        if "message_citations" in query["select"]:
+            answer["message_citations"] = CITATIONS
+        if "id" in query:
+            assert "content" in query["select"]
+            rows = [answer]
+        else:
+            rows = [{"role": "user", "content": content}, answer]
+        return httpx.Response(200, json=rows, request=request)
+
+    db = get_service_role_client()
+    with patch.object(db.postgrest.session, "send", respond):
+        for include in (True, False):
+            prompt, answer = list_messages(db, thread, include_citations=include)
+            assert prompt["content"] == content
+            assert "Rejected" not in str(answer)
+            assert "could not verify" in answer["content"]
+            assert answer["ai_sdk_metadata"]["parent_user_message_id"] == parent
+            assert answer["ai_sdk_metadata"]["grounding_failed"]
+            assert not answer.get("citations")
+        assert list_citations(db, MESSAGE, OWNER) == []

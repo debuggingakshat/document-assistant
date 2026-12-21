@@ -471,6 +471,8 @@ async def orchestrate_turn(
         "was_switched": bool(actual_model_used != req_model_name),
         "suggested_followups": followup_suggestions,
     }
+    if not val_result.is_valid:
+        asst_metadata["grounding_failed"] = True
     if parent_user_message_id:
         asst_metadata["parent_user_message_id"] = str(parent_user_message_id)
 
@@ -869,6 +871,8 @@ async def stream_orchestrated_turn(
         "was_switched": bool(actual_model_used != req_model_name),
         "suggested_followups": followup_suggestions,
     }
+    if not val_result.is_valid:
+        asst_metadata["grounding_failed"] = True
     if parent_user_message_id:
         asst_metadata["parent_user_message_id"] = str(parent_user_message_id)
 
@@ -893,6 +897,13 @@ async def stream_orchestrated_turn(
             title="Citation verification failed",
             message="The retrieved evidence could not verify this answer.",
             technical_details={"status": "flagged", "verified_citations": 0},
+        )
+    elif not grounded_answer.has_sufficient_evidence or grounded_answer.refusal_reason:
+        yield format_ai_sdk_status_part(
+            stage="complete",
+            title="Insufficient evidence",
+            message="The available evidence does not support an answer.",
+            technical_details={"status": "insufficient_evidence"},
         )
     elif is_filing_query:
         yield format_ai_sdk_status_part(
@@ -919,6 +930,7 @@ async def stream_orchestrated_turn(
     # 6.5 Yield model_resolved event so client message header instantly synchronizes
     model_resolved_payload = {
         "type": "model_resolved",
+        "groundingFailed": not val_result.is_valid,
         "messageId": str(asst_msg_id),
         "actualModel": actual_model_used,
         "actualModelLabel": MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used),

@@ -6,6 +6,35 @@ from typing import Any
 
 from supabase import Client
 
+from app.grounding.validator import WITHHELD_ANSWER
+
+# Earlier releases appended this exact footer to a rejected assistant draft.
+_LEGACY_WARNING = (
+    "\n\n> [!WARNING]\n"
+    "> **Grounding Verification Alert**: Some citations in this response could not be "
+    "verified against the ingested corpus. Unverified claims have been flagged."
+)
+
+
+def visible_message(message: dict[str, Any]) -> dict[str, Any]:
+    metadata = message.get("ai_sdk_metadata") or {}
+    if message.get("role") != "assistant" or not (
+        metadata.get("grounding_failed")
+        or message["content"].rstrip().endswith(_LEGACY_WARNING)
+    ):
+        return message
+
+    safe_keys = ("parent_user_message_id", "model", "requested_model", "was_switched")
+    return {
+        **message,
+        "content": WITHHELD_ANSWER,
+        "citations": [],
+        "ai_sdk_metadata": {
+            **{key: metadata[key] for key in safe_keys if key in metadata},
+            "grounding_failed": True,
+        },
+    }
+
 
 def ensure_profile(client: Client, user_id: uuid.UUID, email: str) -> None:
     """Ensure a row exists in profiles for foreign key constraints."""
@@ -125,7 +154,7 @@ def list_messages(
                     c["snippet"] = c["excerpt"]
             raw_cits.sort(key=lambda x: x.get("citation_index", 0))
             m["citations"] = raw_cits
-    return data
+    return [visible_message(row) for row in data]
 
 
 def save_message(
@@ -193,16 +222,16 @@ def list_citations(
     """Return None for missing or inaccessible messages, including across accounts."""
     response = (
         client.table("chat_messages")
-        .select("chat_threads!inner(user_id),message_citations(*)")
+        .select("role,content,ai_sdk_metadata,chat_threads!inner(user_id),message_citations(*)")
         .eq("id", str(message_id))
         .eq("chat_threads.user_id", str(user_id))
         .execute()
     )
     if not response.data:
         return None
-    return sorted(
-        response.data[0]["message_citations"], key=lambda c: c["citation_index"]
-    )
+    row = response.data[0]
+    row["citations"] = row.pop("message_citations")
+    return sorted(visible_message(row)["citations"], key=lambda c: c["citation_index"])
 
 
 def create_snapshot(

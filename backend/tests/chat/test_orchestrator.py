@@ -1,5 +1,6 @@
 """Unit tests for chat turn orchestrator with mocked dependencies."""
 
+import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -760,6 +761,8 @@ async def test_quote_survives_or_is_withheld_before_publication(
 @pytest.mark.parametrize(
     ("prompt", "reply", "refusal", "allowed"),
     [
+        ("What is inflation?", "Rejected [^9].", False, False),
+        ("What is inflation?", "Rejected [^x].", True, False),
         ("Microsoft revenue in 2024?", "It grew significantly.", False, False),
         ("What about 2023?", "It reached $800 million.", False, False),
         (
@@ -791,7 +794,11 @@ async def test_turn_evidence_policy(
     monkeypatch.setattr(orchestrator, "save_message", save)
     retriever = MagicMock()
     retriever.retrieve.return_value = []
-    answer = GroundedAnswer(answer=reply, has_sufficient_evidence=not refusal)
+    answer = GroundedAnswer(
+        answer=reply,
+        has_sufficient_evidence=not refusal,
+        suggested_followups=[] if allowed else ["Rejected suggestion"],
+    )
     args = {
         "client": MagicMock(),
         "thread_id": uuid.uuid4(),
@@ -803,6 +810,16 @@ async def test_turn_evidence_policy(
     }
     if stream:
         parts = [part async for part in stream_orchestrated_turn(**args)]
+        output = "".join(parts)
+        if not allowed:
+            assert "Rejected" not in output
+            assert '"groundingFailed": true' in output
+            assert '"type": "citations"' not in output
+        if refusal and allowed:
+            assert "Insufficient evidence" in output
+            assert "Verified & Streaming" not in output
+        streamed = "".join(json.loads(p[2:]) for p in parts if p.startswith("0:"))
+        assert streamed == save.call_args.kwargs["content"]
         assert any("Citation verification failed" in part for part in parts) == (
             not allowed
         )
@@ -810,3 +827,8 @@ async def test_turn_evidence_policy(
         result = await orchestrate_turn(**args)
         assert result.validation.is_valid == allowed
     assert (save.call_args.kwargs["content"] == reply) == allowed
+    if not allowed:
+        saved = save.call_args.kwargs
+        assert "could not verify" in saved["content"]
+        assert saved["ai_sdk_metadata"]["grounding_failed"]
+        assert not saved["ai_sdk_metadata"]["suggested_followups"]

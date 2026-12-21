@@ -266,3 +266,37 @@ def test_ambiguous_legacy_link_is_unavailable(scope, turns):
     with patch("app.api.chat.chats.get_snapshot", return_value=snapshot):
         response = client.get(f"/shared/{uuid.uuid4()}")
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize("scope", [single(original), full])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_withhold_flagged_draft_in_new_and_saved_shares(database, scope, legacy):
+    messages, create = database
+    answer = {
+        **original,
+        "content": (
+            "Rejected draft\n\n> [!WARNING]\n"
+            "> **Grounding Verification Alert**: Some citations in this response could not be "
+            "verified against the ingested corpus. Unverified claims have been flagged."
+        ),
+        "citations": [{"citation_index": 1, "snippet": "Rejected excerpt"}],
+    }
+    if not legacy:
+        answer["content"] = "Rejected draft"
+        answer["ai_sdk_metadata"] = {"grounding_failed": True}
+    messages.return_value = [prompt, answer]
+    assert client.post(url, json={**scope, "confirmed": True}).status_code == 201
+    saved = create.call_args.kwargs["snapshot_payload"]
+    public = saved["turns"][0]["assistant_message"]
+    assert "could not verify" in public["content"]
+    assert "Rejected" not in str(saved)
+    assert public["citations"] == []
+    raw = {"turns": [{"user_message": prompt, "assistant_message": answer}]}
+    for payload in (raw, saved):
+        snapshot = {
+            "share_type": scope["share_type"],
+            "target_message_id": original["id"],
+            "snapshot_payload": payload,
+        }
+        with patch("app.api.chat.chats.get_snapshot", return_value=snapshot):
+            assert client.get(f"/shared/{uuid.uuid4()}").json()["snapshot_payload"] == saved

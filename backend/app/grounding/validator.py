@@ -13,6 +13,11 @@ from app.retrieval.models import RetrievedPassage
 
 logger = logging.getLogger(__name__)
 
+WITHHELD_ANSWER = (
+    "I could not verify this answer against the retrieved filings. "
+    "Please try a narrower question or specify the company and fiscal year."
+)
+
 
 @dataclass
 class ValidationResult:
@@ -139,10 +144,7 @@ class GroundingValidator:
 
         sanitized_text = answer.answer
         if not is_valid:
-            sanitized_text = (
-                "I could not verify this answer against the retrieved filings. "
-                "Please try a narrower question or specify the company and fiscal year."
-            )
+            sanitized_text = WITHHELD_ANSWER
             logger.error("Grounding validation failed with %d errors.", len(errors))
 
         return ValidationResult(

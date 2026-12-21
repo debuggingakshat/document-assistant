@@ -501,6 +501,7 @@ def _public_payload(turns: list[dict[str, Any]]) -> dict[str, Any]:
         ):
             raise HTTPException(404, "Shared conversation unavailable")
         prompt_ids.add(prompt_id)
+        answer = chats.visible_message(answer)
         citations = [
             {key: row[key] for key in _PUBLIC_CITATION_FIELDS if key in row}
             for row in answer.get("citations") or []
