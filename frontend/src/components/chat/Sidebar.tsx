@@ -76,6 +76,12 @@ function formatRelativeTime(dateStr?: string): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
+function byActivity(a: Thread, b: Thread) {
+  return Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned))
+    || Date.parse(b.updated_at) - Date.parse(a.updated_at)
+    || a.id.localeCompare(b.id)
+}
+
 export function Sidebar({
   activeThreadId,
   isCollapsed = false,
@@ -85,7 +91,8 @@ export function Sidebar({
   const { user, signOut } = useAuth()
   const deletePreference = `meridian_skip_delete_confirm:${user?.id}`
 
-  const [threads, setThreads] = useState<Thread[]>([])
+  const [activeRows, setThreads] = useState<Thread[]>([])
+  const threads = useMemo(() => [...activeRows].sort(byActivity), [activeRows])
   const [archivedThreads, setArchivedThreads] = useState<Thread[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
@@ -307,7 +314,7 @@ export function Sidebar({
         continue
       }
 
-      const d = new Date(t.created_at || t.updated_at)
+      const d = new Date(t.updated_at || t.created_at)
       const diffMs = now.getTime() - d.getTime()
       const diffDays = diffMs / (1000 * 60 * 60 * 24)
 
@@ -417,18 +424,18 @@ export function Sidebar({
     }
 
     try {
-      await updateThread(thread.id, { is_archived: nextArchived })
+      const updated = await updateThread(thread.id, { is_archived: nextArchived })
+      const setDestination = nextArchived ? setArchivedThreads : setThreads
+      setDestination((prev) => prev.map((t) => (t.id === thread.id ? updated : t)))
       if (nextArchived && effectiveActiveThreadId === thread.id) {
         navigate("/")
       }
     } catch {
-      // Re-fetch to ensure sync on error
-      const [activeList, archivedList] = await Promise.all([
-        listThreads(false),
-        listThreads(true),
-      ])
-      setThreads(activeList)
-      setArchivedThreads(archivedList)
+      const remove = nextArchived ? setArchivedThreads : setThreads
+      const restore = nextArchived ? setThreads : setArchivedThreads
+      remove((prev) => prev.filter((t) => t.id !== thread.id))
+      restore((prev) => [thread, ...prev.filter((t) => t.id !== thread.id)])
+      window.alert("Could not update the archive. Please try again.")
     }
   }
 
@@ -483,6 +490,8 @@ export function Sidebar({
     try {
       const list = await listThreads(true)
       setArchivedThreads(list)
+    } catch {
+      window.alert("Could not refresh archived chats.")
     } finally {
       setLoadingArchived(false)
     }
@@ -493,8 +502,9 @@ export function Sidebar({
   // ---------------------------------------------------------------------------
   // Collapsed Rail View (w-14 / 56px)
   // ---------------------------------------------------------------------------
-  if (isCollapsed) {
-    return (
+  return (
+    <>
+      {isCollapsed ? (
       <aside className="relative flex h-screen w-14 shrink-0 flex-col justify-between border-r border-border/80 bg-sidebar py-3 transition-all select-none">
         {/* Edge hover/drag sensor: when user hovers mouse near the border to drag open */}
         <div
@@ -659,7 +669,7 @@ export function Sidebar({
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <span className="text-[10px] text-muted-foreground font-mono">
-                                {formatRelativeTime(t.created_at || t.updated_at)}
+                                {formatRelativeTime(t.updated_at || t.created_at)}
                               </span>
                             </div>
                           </button>
@@ -739,7 +749,7 @@ export function Sidebar({
                               <span className="truncate">{t.title || "Untitled Analysis"}</span>
                             </div>
                             <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                              {formatRelativeTime(t.created_at || t.updated_at)}
+                              {formatRelativeTime(t.updated_at || t.created_at)}
                             </span>
                           </button>
                         )
@@ -809,7 +819,7 @@ export function Sidebar({
                             <span className="truncate min-w-0 flex-1">{t.title || "Untitled Analysis"}</span>
                             <div className="flex items-center gap-1 shrink-0 ml-1">
                               <span className="text-[10px] text-muted-foreground font-mono">
-                                {formatRelativeTime(t.created_at || t.updated_at)}
+                                {formatRelativeTime(t.updated_at || t.created_at)}
                               </span>
                             </div>
                           </button>
@@ -831,7 +841,11 @@ export function Sidebar({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => setShowArchivedDialog(true)}
+                  aria-label="Archived chats"
+                  onClick={() => {
+                    void handleRefreshArchived()
+                    setShowArchivedDialog(true)
+                  }}
                   className="text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   <Archive className="size-4" />
@@ -898,14 +912,7 @@ export function Sidebar({
           </DropdownMenu>
         </div>
       </aside>
-    )
-  }
-
-  // ---------------------------------------------------------------------------
-  // Full Expanded Sidebar View (Resizable width)
-  // ---------------------------------------------------------------------------
-  return (
-    <>
+      ) : (
       <aside
         style={{ width: `${sidebarWidth}px` }}
         className={cn(
@@ -1135,6 +1142,7 @@ export function Sidebar({
           </DropdownMenu>
         </div>
       </aside>
+      )}
 
       {/* Archived Conversations Modal */}
       <Dialog open={showArchivedDialog} onOpenChange={setShowArchivedDialog}>
@@ -1172,7 +1180,7 @@ export function Sidebar({
                       {thread.title || "Untitled Analysis"}
                     </p>
                     <p className="text-[10px] text-muted-foreground">
-                      {new Date(thread.created_at || thread.updated_at).toLocaleDateString()}
+                      {new Date(thread.updated_at || thread.created_at).toLocaleDateString()}
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
