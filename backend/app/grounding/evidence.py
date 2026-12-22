@@ -166,6 +166,69 @@ def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
     return unsupported
 
 
+# Only an explicitly labelled subtraction of two cited consecutive-year totals
+# can stand without its own filing marker. All other claims use the normal checks.
+_MONEY = r"\$(\d{1,3}(?:,\d{3})*|\d{1,15}) (million|billion|trillion)"
+_TOTAL = re.compile(
+    r"Total Revenue \((20\d\d)\): " + _MONEY + r" ((?:\[\^\d+\])+)", re.IGNORECASE
+)
+_DIFFERENCE = re.compile(
+    r"Increase: "
+    + _MONEY
+    + r" [-−] "
+    + _MONEY
+    + r" = "
+    + _MONEY
+    + r" \(Calculated\)\.?",
+    re.IGNORECASE,
+)
+_CALC_INTRO = re.compile(
+    r"(?:According to|Based on) the (\w+) FY(20\d\d) annual report, the calculation for the increase "
+    r"in total revenue from (20\d\d) to (20\d\d) is as follows:",
+    re.IGNORECASE,
+)
+
+
+def _checked_calculation(text: str, sources: dict[str, str]) -> str:
+    """Remove only verified arithmetic and its heading from marker checks."""
+    lines = text.splitlines()
+    clean = [
+        line.strip().removeprefix("- ").removeprefix("* ").replace("**", "").strip()
+        for line in lines
+    ]
+    for i, line in enumerate(clean):
+        equation = _DIFFERENCE.fullmatch(line)
+        if not equation or i < 2:
+            continue
+        latest = _TOTAL.fullmatch(clean[i - 2])
+        prior = _TOTAL.fullmatch(clean[i - 1])
+        if not latest or not prior or int(latest[1]) != int(prior[1]) + 1:
+            continue
+        issuers = {sources.get(label) for label in inline_markers(latest[4] + prior[4])}
+        if len(issuers) != 1 or None in issuers:
+            continue
+        a, unit, b, other_unit, result, result_unit = equation.groups()
+        if not (latest[3] == prior[3] == unit == other_unit == result_unit):
+            continue
+        if (a, b) != (latest[2], prior[2]) or max(map(len, (a, b, result))) > 20:
+            continue
+        x, y, difference = (int(s.replace(",", "")) for s in (a, b, result))
+        if x <= y or x - y != difference:
+            continue
+        lines[i] = ""
+        j = i - 3
+        while j >= 0 and not clean[j]:
+            j -= 1
+        intro = _CALC_INTRO.fullmatch(clean[j]) if j >= 0 else None
+        if (
+            intro
+            and covered_tickers(intro[1]) == issuers
+            and (intro[2] == intro[4] == latest[1] and intro[3] == prior[1])
+        ):
+            lines[j] = ""
+    return "\n".join(lines)
+
+
 def evidence_errors(
     answer: GroundedAnswer, verified: list[CitationItem], requires_evidence: bool
 ) -> list[str]:
@@ -192,8 +255,8 @@ def evidence_errors(
     # Keep the issuer requirement on each of those figures.
     list_issuers: set[str] = set()
     awaiting_figure = False
-    # Keep conceptual sentences independent of issuer statements in mixed answers.
-    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
+    claims = _checked_calculation(answer.answer, sources)
+    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", claims):
         statement = _MARKER.sub("", part).strip()
         issuers = covered_tickers(statement)
         if (
@@ -220,6 +283,14 @@ def evidence_errors(
         if list_issuers and _FIGURE.search(statement):
             issuers |= list_issuers
             awaiting_figure = False
+        if (
+            requires_evidence
+            and "=" in statement
+            and _FIGURE.search(statement)
+            and ("calculated" in statement.lower() or "increase:" in statement.lower())
+        ):
+            errors.append("Unverified revenue calculation.")
+            break
         if not _needs_marker(
             statement, issuers, filing=requires_evidence, refusal=refusal
         ):

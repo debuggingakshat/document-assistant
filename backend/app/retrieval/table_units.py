@@ -9,18 +9,30 @@ def table_units(markdown: str) -> dict[Cell, str]:
     found: dict[Cell, set[str]] = {}
     years: dict[int, str] = {}
     scale = ""
+    caption = ""
     for line in markdown.splitlines():
         if not line.startswith("|"):
             years = {}
             scale = ""
+            if line.strip():
+                match = re.search(
+                    r"\((?:dollars )?in (millions|billions|trillions)\):\s*$",
+                    line.lower(),
+                )
+                caption = match[1] if match else ""
             continue
         cells = [field.strip(" *$").lower() for field in line.strip("|").split("|")]
         if not cells:
             continue
         header = re.search(r"\bin (millions|billions|trillions)\b", cells[0])
-        if header:
-            scale = header[1]
-            years = {i: c for i, c in enumerate(cells) if re.fullmatch(r"20\d\d", c)}
+        if header or caption:
+            columns = {i: c for i, c in enumerate(cells) if re.fullmatch(r"20\d\d", c)}
+            if columns or header:
+                scale = header[1] if header else caption
+                years = columns
+                caption = ""
+            elif any(c.strip("-:") for c in cells):
+                caption = ""
         elif scale and cells[0]:
             for i, year in years.items():
                 if i < len(cells) and re.fullmatch(r"\d{1,3}(?:,\d{3})+", cells[i]):

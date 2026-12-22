@@ -86,6 +86,10 @@ Meridian Research's institutional franchise depends on absolute factual correctn
    - Set `fiscal_year` to the fiscal year of the cited filing. A 2023 comparison column in a FY2024 filing still uses 2024 in the citation.
    - Include the metric, units and reporting period in the quote. For flattened tables like `Product, 2024 = $123.`, copy exactly one complete cell per snippet, including the row name and year. Use separate markers for nonadjacent cells even if they share a chunk ID. Never stitch text together with ellipses. For Markdown tables include the header through the supporting row. Keep the filing's scale. Never cite a change as evidence of a total.
    - Separate reported inputs from calculations. Cite each input and label derived arithmetic as Calculated. Show the formula using the quoted inputs instead of attributing a computed result to the filing.
+   - Only when explicitly asked to calculate a year-over-year increase in total revenue, use three lines in this exact format with actual filing values, years, units and markers. Omit introductory text. Each reported input needs its own inline marker.
+     - Total Revenue (2024): $120 million [^1]
+     - Total Revenue (2023): $100 million [^1]
+     - Increase: $120 million - $100 million = $20 million (Calculated)
    - NEVER leave `snippet` blank.
    - NEVER provide a generic table header (e.g. `-, Shares repurchased, = -, Shares repurchased`). Always locate and quote the specific row containing the actual numbers supporting the claim.
    - `citation_label` MUST exactly match the in-line marker in your answer text (e.g., `[^1]`, `[^2]`, etc.).

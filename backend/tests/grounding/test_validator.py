@@ -665,11 +665,89 @@ def test_apple_list_with_separated_table_cells():
         text="Net sales (in millions):\niPhone, 2024 = $201,183. Mac, 2024 = 29,984. Services (1), 2024 = 96,169."
     )
     passage.is_table = True
-    answer = _quote(passage, "iPhone, 2024 = $201,183. ... Services (1), 2024 = 96,169.")
+    answer = _quote(
+        passage, "iPhone, 2024 = $201,183. ... Services (1), 2024 = 96,169."
+    )
     answer.answer = (
         "In fiscal 2024, Apple reported the following net sales for its iPhone and Services categories:\n"
         "- iPhone: $201,183 million [^1]\n- Services: $96,169 million [^1]"
     )
     assert GroundingValidator().validate(answer, [passage]).is_valid
     answer.answer = answer.answer.removesuffix(" [^1]")
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(
+    "tail,valid",
+    [
+        ("Services (1), 2024 = 96,169.", True),
+        ("Services (1), 2024 = 96,168.", False),
+        ("Services (1), 2024 = 96.", False),
+        ("iPhone, 2024 = $201,183.", False),
+    ],
+)
+def test_adjacent_model_cells_must_resolve_to_ordered_source_text(tail, valid):
+    passage = _make_passage(
+        text=(
+            "Net sales (in millions):\niPhone, 2024 = $201,183. "
+            "Mac, 2024 = 29,984. Services (1), 2024 = 96,169."
+        )
+    )
+    passage.is_table = True
+    answer = _quote(passage, "iPhone, 2024 = $201,183. " + tail)
+    answer.answer = (
+        "Apple's iPhone net sales were $201,183 million in fiscal 2024 [^1]. "
+        "Services net sales for the same period were $96,169 million [^1]."
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid == valid
+    if valid:
+        assert result.verified_citations[0].snippet == passage.text
+
+
+@pytest.mark.parametrize(
+    "equation,valid",
+    [
+        (
+            "$245,122 million - $211,915 million = **$33,207 million** (Calculated)",
+            True,
+        ),
+        ("$245,122 million - $211,915 million = $33,208 million (Calculated)", False),
+        ("$245,122 million - $211,915 million = $33,207 billion (Calculated)", False),
+        ("$245,123 million - $211,915 million = $33,208 million (Calculated)", False),
+        ("$245,122 million - $211,915 million = $33,207 million", False),
+    ],
+)
+def test_calculated_difference_requires_both_cited_inputs(equation, valid):
+    passage = _make_passage(
+        ticker="MSFT",
+        text=(
+            "Revenue (in millions):\nTotal, 2024 = $245,122. Total, 2023 = $211,915."
+        ),
+    )
+    passage.is_table = True
+    answer = _quote(passage, passage.text)
+    answer.citations[0].ticker = "MSFT"
+    answer.answer = (
+        "According to the Microsoft FY2024 annual report, the calculation for the increase "
+        "in total revenue from 2023 to 2024 is as follows:\n\n"
+        "*   **Total Revenue (2024):** $245,122 million [^1]\n"
+        "*   **Total Revenue (2023):** $211,915 million [^1]\n"
+        "*   **Increase:** " + equation
+    )
+    assert GroundingValidator().validate(answer, [passage]).is_valid == valid
+    answer.answer = answer.answer.replace("According to", "Based on")
+    assert GroundingValidator().validate(answer, [passage]).is_valid == valid
+
+
+def test_incorrect_plain_calculation_cannot_skip_checks():
+    passage = _make_passage(
+        text="Revenue in 2024 was $120 million. Revenue in 2023 was $100 million."
+    )
+    answer = _quote(passage, passage.text)
+    answer.answer = (
+        "Total Revenue (2024): $120 million [^1]\n"
+        "Total Revenue (2023): $100 million [^1]\n"
+        "Increase: $120 million - $100 million = $40 million (Calculated)"
+    )
     assert not GroundingValidator().validate(answer, [passage]).is_valid

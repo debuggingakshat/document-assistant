@@ -60,6 +60,9 @@ def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> Citatio
     if not passage.is_table or not re.search(r", 20\d\d = ", snippet):
         return citation
     cells = re.split(r"\s+(?:\.\.\.|…)\s+", snippet)
+    if len(cells) == 1 and snippet not in text:
+        # Models sometimes omit the separator between distant cells.
+        cells = re.split(r"(?<=\.)\s+(?=[^.\n]+, 20\d\d = )", snippet)
     end = 0
     for cell in cells:
         if text.count(cell) != 1 or not _contains_quote(text, cell):
