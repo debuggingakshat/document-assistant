@@ -30,7 +30,7 @@ class DocumentAgentDeps:
     initial_passages: list[RetrievedPassage] = field(default_factory=list)
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
-    correction_requested: bool = False
+    correction_prompt: str = ""
     followup_searches: int = 0
 
     def __post_init__(self) -> None:
@@ -66,7 +66,7 @@ def create_document_agent(
         # The orchestrator still checks the final attempt before saving or streaming.
         deps = ctx.deps
         if (
-            deps.correction_requested
+            deps.correction_prompt
             or ctx.retry
             or ctx.usage.requests >= TURN_REQUEST_LIMIT
             or not deps.all_retrieved_passages
@@ -80,10 +80,26 @@ def create_document_agent(
         )
         if result.is_valid:
             return draft
-        deps.correction_requested = True
-        raise ModelRetry(
+        # Only include fixed validation messages, never model-supplied ticker or label text.
+        reasons = dict.fromkeys(
+            error
+            for error in result.errors
+            if error.startswith(
+                (
+                    "A filing ",
+                    "A reported ",
+                    "Limit missing ",
+                    "Unverified revenue",
+                    "Malformed citation",
+                )
+            )
+        )
+        feedback = " ".join(reasons) or "Match each marker to a verified citation item."
+        deps.correction_prompt = (
             "Revise this draft once using only the supplied evidence. "
-            f"Invalid or unused citation labels: {[c.citation_label for c in result.invalid_citations]}. "
+            f"Validation feedback: {feedback} "
+            "Copy a short, continuous verbatim excerpt from the cited chunk. "
+            "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
             "Return just the requested facts, with one marker per sentence. "
             "Use one exact cell per citation, with its own chunk ID. "
@@ -92,10 +108,15 @@ def create_document_agent(
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
 
+        raise ModelRetry(deps.correction_prompt)
+
     @agent.system_prompt
     def format_retrieved_context(ctx: RunContext[DocumentAgentDeps]) -> str:
         """Inject conversation history and retrieved source passages into the prompt context."""
         sections = []
+        if ctx.deps.correction_prompt:
+            # A replacement model starts without the previous retry message.
+            sections.append(ctx.deps.correction_prompt)
 
         if ctx.deps.conversation_history:
             sections.append(
@@ -131,7 +152,7 @@ def create_document_agent(
     ) -> ToolDefinition | None:
         # Reserve synthesis and one correction request even across provider failover.
         if (
-            ctx.deps.correction_requested
+            ctx.deps.correction_prompt
             or ctx.usage.requests >= TURN_REQUEST_LIMIT - 2
             or ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES
             or ctx.usage.tool_calls >= TURN_TOOL_LIMIT

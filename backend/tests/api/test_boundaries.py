@@ -277,6 +277,10 @@ async def test_agent_finishes_within_budget(scenario):
     calls = []
 
     def answer(messages, info):
+        if scenario == "missing citations" and calls:
+            assert "A filing answer requires at least one verified citation." in str(
+                messages
+            )
         calls.append(len(info.function_tools))
         if scenario == "repeated searches" and info.function_tools:
             return ModelResponse(
@@ -351,7 +355,11 @@ async def test_fallback_keeps_evidence_from_prior_tool_calls():
         rrf_score=0.1,
     )
     deps = DocumentAgentDeps(
-        retriever=Mock(), all_retrieved_passages=[passage], followup_searches=2
+        retriever=Mock(),
+        all_retrieved_passages=[passage],
+        followup_searches=2,
+        correction_prompt="Verify the exact excerpt.",
     )
     await agent.run("Apple revenue?", deps=deps)
     assert "prior search result" in prompts[0]
+    assert "Verify the exact excerpt." in prompts[0]
