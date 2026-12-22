@@ -63,8 +63,8 @@ export function PipelineStatusIndicator({
       },
       {
         id: "fusion",
-        label: "RRF Fusion",
-        sublabel: "RRF k=60 + ±1 Chunks",
+        label: "Rank Fusion",
+        sublabel: "RRF + Reranking",
         icon: Layers,
       },
       {
@@ -242,7 +242,7 @@ export function PipelineStatusIndicator({
               • <strong className="text-foreground">FTS Query Engine</strong>: PostgreSQL <span className="text-primary">websearch_to_tsquery</span> with salient keyword extractor & <span className="text-primary">ts_rank_cd</span>
             </li>
             <li>
-              • <strong className="text-foreground">Fusion Algorithm</strong>: Reciprocal Rank Fusion (<span className="text-primary">RRF k=60</span>) with boundary context expansion
+              • <strong className="text-foreground">Fusion Algorithm</strong>: <span className="text-primary">{typeof details.algorithm === "string" ? details.algorithm : "Reciprocal Rank Fusion"}</span> with reranking and neighboring context
             </li>
             <li>
               • <strong className="text-foreground">Reasoning Engine</strong>: <span className="text-primary">PydanticAI Agent</span> via Google AI Studio ({activeModelLabel})
