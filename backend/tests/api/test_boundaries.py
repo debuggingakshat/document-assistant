@@ -223,7 +223,7 @@ def test_edit_cannot_target_an_answer(owner):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("count", [1, 7])
+@pytest.mark.parametrize("count", [1, 4, 7])
 async def test_agent_checks_parallel_search_budget_before_retrieval(count):
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
@@ -262,4 +262,96 @@ async def test_agent_checks_parallel_search_budget_before_retrieval(count):
         else:
             result, _ = await _run_agent_with_failover(agent, secret, deps)
             assert not result.output.has_sufficient_evidence
-            retriever.retrieve.assert_called_once()
+            assert retriever.retrieve.call_count == min(count, 2)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("scenario", ["missing citations", "repeated searches"])
+async def test_agent_finishes_within_budget(scenario):
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from app.assistant.agent import DocumentAgentDeps, create_document_agent
+    from app.retrieval.models import RetrievedPassage
+
+    calls = []
+
+    def answer(messages, info):
+        calls.append(len(info.function_tools))
+        if scenario == "repeated searches" and info.function_tools:
+            return ModelResponse(
+                parts=[ToolCallPart("search_filings", {"query": "revenue"})]
+            )
+        draft = {
+            "answer": "I cannot confirm this from the retrieved passages.",
+            "has_sufficient_evidence": False,
+        }
+        if scenario == "missing citations" and len(calls) == 1:
+            draft = {"answer": "Apple reported a record increase."}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, draft)])
+
+    agent = create_document_agent(model=FunctionModel(answer))
+    passage = RetrievedPassage(
+        chunk_id=uuid4(),
+        document_id=uuid4(),
+        ticker="AAPL",
+        company_name="Apple",
+        fiscal_year=2024,
+        filing_type="10-K",
+        filing_date="2024-11-01",
+        chunk_index=1,
+        text="Sales",
+        full_context_text="Sales",
+        rrf_score=0.1,
+    )
+    retriever = Mock()
+    retriever.retrieve.return_value = []
+    deps = DocumentAgentDeps(retriever=retriever, initial_passages=[passage])
+    with patch("app.chat.orchestrator.FALLBACK_MODELS", []):
+        result, _ = await _run_agent_with_failover(agent, "Apple revenue?", deps)
+    assert not result.output.has_sufficient_evidence
+    assert calls[-1] == 0
+    assert 2 <= len(calls) <= 3
+    assert retriever.retrieve.call_count <= 2
+
+
+@pytest.mark.anyio
+async def test_fallback_keeps_evidence_from_prior_tool_calls():
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from app.assistant.agent import DocumentAgentDeps, create_document_agent
+    from app.retrieval.models import RetrievedPassage
+
+    prompts = []
+
+    def respond(messages, info):
+        prompts.append(str(messages))
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    {"answer": "Cannot verify", "has_sufficient_evidence": False},
+                )
+            ]
+        )
+
+    agent = create_document_agent(model=FunctionModel(respond))
+    passage = RetrievedPassage(
+        chunk_id=uuid4(),
+        document_id=uuid4(),
+        ticker="AAPL",
+        company_name="Apple",
+        fiscal_year=2024,
+        filing_type="10-K",
+        filing_date="2024-11-01",
+        chunk_index=1,
+        text="prior search result",
+        full_context_text="prior search result",
+        rrf_score=0.1,
+    )
+    deps = DocumentAgentDeps(
+        retriever=Mock(), all_retrieved_passages=[passage], followup_searches=2
+    )
+    await agent.run("Apple revenue?", deps=deps)
+    assert "prior search result" in prompts[0]

@@ -9,12 +9,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
 from app.assistant.agent import (
     TURN_REQUEST_LIMIT,
+    TURN_TOOL_LIMIT,
     DocumentAgentDeps,
     create_document_agent,
 )
@@ -318,7 +319,7 @@ async def _run_agent_with_failover(
 
     # Share a single turn budget across all models and keys.
     usage = RunUsage()
-    limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=6)
+    limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=TURN_TOOL_LIMIT)
 
     async def run(candidate: Agent[DocumentAgentDeps, GroundedAnswer]):
         return await asyncio.wait_for(
@@ -334,7 +335,11 @@ async def _run_agent_with_failover(
         raise
     except Exception as primary_exc:
         last_exc = primary_exc
-        logger.warning("primary_model_failed", error_type=type(primary_exc).__name__)
+        logger.warning(
+            "primary_model_failed",
+            error_type=type(primary_exc).__name__,
+            status_code=primary_exc.status_code if isinstance(primary_exc, ModelHTTPError) else None,
+        )
 
     # 2. Build waterfall candidate list (target model first, then remaining fallbacks)
     candidate_models: list[str] = [target_primary_model]
@@ -357,7 +362,11 @@ async def _run_agent_with_failover(
                 raise
             except Exception as loop_exc:
                 last_exc = loop_exc
-                logger.warning("fallback_failed", error_type=type(loop_exc).__name__)
+                logger.warning(
+                    "fallback_failed",
+                    error_type=type(loop_exc).__name__,
+                    status_code=loop_exc.status_code if isinstance(loop_exc, ModelHTTPError) else None,
+                )
                 await asyncio.sleep(0.5)
 
     if last_exc:

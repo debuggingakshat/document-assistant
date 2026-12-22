@@ -1,5 +1,6 @@
 """PydanticAI agent definition for Document Assistant."""
 
+import asyncio
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
 
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
@@ -16,6 +18,8 @@ from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
 TURN_REQUEST_LIMIT = 8
+TURN_TOOL_LIMIT = 6
+MAX_FOLLOWUP_SEARCHES = 2
 
 
 @dataclass
@@ -27,6 +31,7 @@ class DocumentAgentDeps:
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
     correction_requested: bool = False
+    followup_searches: int = 0
 
     def __post_init__(self) -> None:
         if self.initial_passages and not self.all_retrieved_passages:
@@ -65,18 +70,21 @@ def create_document_agent(
             or ctx.retry
             or ctx.usage.requests >= TURN_REQUEST_LIMIT
             or not deps.all_retrieved_passages
-            or not draft.citations
         ):
             return draft
         # The validator imports assistant schemas during package initialization.
         from app.grounding.validator import GroundingValidator
 
-        result = GroundingValidator().validate(draft, deps.all_retrieved_passages)
+        result = GroundingValidator().validate(
+            draft, deps.all_retrieved_passages, requires_evidence=True
+        )
         if result.is_valid:
             return draft
         deps.correction_requested = True
         raise ModelRetry(
             "Revise this draft once using only the supplied evidence. "
+            f"Invalid or unused citation labels: {[c.citation_label for c in result.invalid_citations]}. "
+            "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
             "Return just the requested facts, with one marker per sentence. "
             "Use one exact cell per citation, with its own chunk ID. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
@@ -98,16 +106,16 @@ def create_document_agent(
                 "Always cite new source passages from below for newly introduced facts."
             )
 
-        if not ctx.deps.initial_passages:
+        if not ctx.deps.all_retrieved_passages:
             sections.append(
-                "No pre-retrieved passages available. Use the `search_filings` tool to search."
+                "No initial passages. Only search for in-scope filing questions. For ambiguous requests ask for clarification."
             )
         else:
             lines = [
                 "--- RETRIEVED SOURCE PASSAGES IN CONTEXT ---",
                 "Use these source passages to construct your answer. Only the text below each Chunk ID can be quoted for that ID.",
             ]
-            for i, p in enumerate(ctx.deps.initial_passages, start=1):
+            for i, p in enumerate(ctx.deps.all_retrieved_passages, start=1):
                 table_badge = " [FINANCIAL TABLE]" if p.is_table else ""
                 lines.append(
                     f"\n[Passage [^{i}] | Chunk ID: {p.chunk_id} | {p.citation_source}{table_badge}]\n"
@@ -118,7 +126,20 @@ def create_document_agent(
 
         return "\n\n".join(sections)
 
-    @agent.tool
+    def prepare_research(
+        ctx: RunContext[DocumentAgentDeps], tool: ToolDefinition
+    ) -> ToolDefinition | None:
+        # Reserve synthesis and one correction request even across provider failover.
+        if (
+            ctx.deps.correction_requested
+            or ctx.usage.requests >= TURN_REQUEST_LIMIT - 2
+            or ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES
+            or ctx.usage.tool_calls >= TURN_TOOL_LIMIT
+        ):
+            return None
+        return tool
+
+    @agent.tool(prepare=prepare_research, sequential=True)
     async def search_filings(
         ctx: RunContext[DocumentAgentDeps],
         query: Annotated[str, Field(min_length=1, max_length=2000)],
@@ -134,7 +155,12 @@ def create_document_agent(
             fiscal_year: Optional fiscal year (e.g. 2024).
             top_n: Number of passages to retrieve (default 5).
         """
-        passages = ctx.deps.retriever.retrieve(
+        # A model can submit several calls in one response, before prepare runs again.
+        if ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES:
+            return "Search budget reached. Answer from the available excerpts and state any gaps."
+        ctx.deps.followup_searches += 1
+        passages = await asyncio.to_thread(
+            ctx.deps.retriever.retrieve,
             query=query,
             ticker=ticker,
             fiscal_year=fiscal_year,
@@ -154,7 +180,7 @@ def create_document_agent(
             )
         return "\n\n---\n\n".join(results)
 
-    @agent.tool
+    @agent.tool(prepare=prepare_research)
     async def read_chunk(
         ctx: RunContext[DocumentAgentDeps],
         chunk_id: Annotated[str, Field(max_length=36)],
