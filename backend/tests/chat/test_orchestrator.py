@@ -827,3 +827,13 @@ def test_year_only_followup_preserves_metrics_but_not_comparison_requests():
     assert orchestrator._year_followup("What about 2023?", prior, "MSFT") is None
     prior[0]["content"] = "Compare Apple sales in 2022 and 2024."
     assert orchestrator._year_followup("What about 2023?", prior, "AAPL") is None
+
+
+@pytest.mark.anyio
+async def test_definition_title_after_first_edit(title_model):
+    title = orchestrator.maybe_generate_thread_title
+    assert await title("Untitled Analysis", "Define gross margin in one sentence.") == "Gross Margin Definition"
+    assert await title(None, "Define operating margin in one sentence.") == "Operating Margin Definition"
+    assert await title("Saved title", "Define operating margin.") is None
+    assert await title(None, "hello") is None
+    title_model.assert_not_called()

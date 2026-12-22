@@ -209,6 +209,14 @@ GENERAL_FINANCE_KEYWORDS = [
 ]
 
 
+_DEFINITION = re.compile(
+    r"(?:define|what is|explain) (?:the )?(operating margin|gross margin|net income|"
+    r"revenue|net sales|capex|capital expenditures|operating income)"
+    r"(?: in (?:one sentence|simple terms|plain english))?[?.]?",
+    re.IGNORECASE,
+)
+
+
 def _classify_query_intent(
     user_content: str,
     prior_messages: list[dict[str, Any]],
@@ -255,12 +263,7 @@ def _classify_query_intent(
     is_gen_finance = any(re.search(pat, lower_query) for pat in FINANCIAL_HISTORY_AND_MACRO_TRIGGERS)
 
     # A standalone definition does not inherit the prior company or its evidence policy.
-    if re.fullmatch(
-        r"(?:define|what is|explain) (?:the )?(?:operating margin|gross margin|net income|"
-        r"revenue|net sales|capex|capital expenditures|operating income)"
-        r"(?: in (?:one sentence|simple terms|plain english))?[?.]?",
-        lower_query,
-    ):
+    if _DEFINITION.fullmatch(lower_query):
         return "general_finance"
 
     # 6. Check elliptical follow-up to prior filing conversation
@@ -567,6 +570,11 @@ async def maybe_generate_thread_title(
         if _is_low_information_greeting(user_content):
             logger.info("title_deferred")
             return None
+
+        definition = _DEFINITION.fullmatch(user_content.strip())
+        if definition:
+            topic = definition[1].title().replace("Capex", "CapEx")
+            return f"{topic} Definition"
 
         title_candidates = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
         clean_title = None
