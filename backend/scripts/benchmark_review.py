@@ -20,10 +20,13 @@ def prompts() -> list[tuple[str, str, str]]:
     return facts + [(key, prompt, key) for key, prompt in RESPONSE_CASES.items()]
 
 
-async def capture_answers(retriever: Retriever) -> list[dict]:
+async def capture_answers(
+    retriever: Retriever, *, reviews: list[dict] | None = None
+) -> list[dict]:
     agent = create_document_agent()
     validator = GroundingValidator(strict=True)
-    reviews = []
+    if reviews is None:
+        reviews = []
     for case_id, query, expected in prompts():
         route = plan_retrieval(query, [])
         deps = DocumentAgentDeps(

@@ -128,7 +128,8 @@ def test_no_generation_on_development_set(monkeypatch):
     assert exc.value.code == 2
 
 
-def test_holdout_cli(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failed", [True, False])
+def test_holdout_cli(monkeypatch, tmp_path, failed):
     import sys
 
     from scripts import benchmark_review
@@ -151,9 +152,26 @@ def test_holdout_cli(monkeypatch, tmp_path):
     monkeypatch.setattr(
         benchmark_review, "capture_answers", AsyncMock(return_value=[{}] * 8)
     )
-    bench.main()
+    if failed:
+
+        async def interrupted(_retriever, *, reviews):
+            reviews.append({"id": "16"})
+            raise TimeoutError("private details")
+
+        benchmark_review.capture_answers.side_effect = interrupted
+        with pytest.raises(SystemExit) as error:
+            bench.main()
+        assert error.value.code == 1
+    else:
+        bench.main()
     report = json.loads(next(tmp_path.glob("*.json")).read_text())
-    assert report["sample_size"] == 6 and report["answer_sample_size"] == 8
+    assert report["sample_size"] == 6
+    assert report["answer_sample_size"] == (1 if failed else 8)
+    assert report["checks_passed"] is not failed
+    if failed:
+        assert report["answers"] == [{"id": "16"}]
+        assert report["answer_error"] == "TimeoutError"
+        assert "private details" not in json.dumps(report)
     assert report["label_version"] == HOLDOUT_VERSION
     assert report["validator_fixtures"]["tests_passed"] == 11
     assert all(

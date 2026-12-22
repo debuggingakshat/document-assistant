@@ -7,6 +7,9 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
+from httpx import HTTPError
+from pydantic_ai.exceptions import AgentRunError
+
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.chat.orchestrator import _execute_retrieval, plan_retrieval
 from app.grounding.validator import GroundingValidator
@@ -226,13 +229,22 @@ def main() -> None:
     if args.answers:
         from scripts.benchmark_review import capture_answers
 
-        report["answers"] = asyncio.run(capture_answers(retriever))
+        try:
+            report["answers"] = asyncio.run(
+                capture_answers(retriever, reviews=report["answers"])
+            )
+        except (AgentRunError, HTTPError, TimeoutError) as exc:
+            # Save completed work without leaking provider error bodies or grading a partial run.
+            report["answer_error"] = type(exc).__name__
+            print(f"Answer capture incomplete ({type(exc).__name__}). Review disabled.")
 
     report["answer_sample_size"] = len(report["answers"])
     report["finished_utc"] = datetime.now(UTC).isoformat()
     report["corpus_stable"] = corpus_revision(retriever.engine) == report["corpus"]
     report["checks_passed"] = (
-        report["corpus_stable"] and grounding["tests_passed"] == grounding["total"]
+        "answer_error" not in report
+        and report["corpus_stable"]
+        and grounding["tests_passed"] == grounding["total"]
     )
     if not report["corpus_stable"]:
         print("Indexed corpus changed during this run. Discard the retrieval scores.")
