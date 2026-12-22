@@ -44,6 +44,10 @@ Managed via Alembic against Supabase PostgreSQL:
 uv run alembic upgrade head
 ```
 
+Revision `e73f9b1248ad` adds missing pin and archive flags and enables row-level security on the remaining tables. It preserves saved preferences and stops if existing flags have incompatible definitions. Downgrading keeps the flags and protections because they may predate the migration.
+
+For each new backend-only table, enable row-level security and revoke any default grants to `anon` and `authenticated` in the same migration transaction.
+
 ---
 
 ## Verification & Testing
