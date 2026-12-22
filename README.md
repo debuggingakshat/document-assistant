@@ -20,25 +20,15 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
 
 ---
 
-## Performance & Industry Benchmark Comparison
+## Retrieval benchmark
 
-| Platform / Benchmark | Architecture & Retrieval Engine | Top-1 Precision | Top-5 Recall | MRR@5 | Citation Grounding (Hallucination Rate) | Infrastructure Cost |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Standard Baseline RAG** | Naive 1,000-char chunking, single dense vector search (`text-embedding-ada-002`) | ~35.0% | 45% – 55% | ~0.450 | **18% – 25% Hallucinations** *(splices financial tables)* | Paid API ($$$) |
-| **FinanceBench Average** *(Patronus AI)* | Standard 10-K RAG on GPT-4 across public SEC filings | ~48.0% | 68% – 72% | ~0.580 | **12.0% Hallucinations** | Enterprise SaaS |
-| **Tier-1 Commercial Systems** *(BloombergGPT, AlphaSense)* | Institutional domain fine-tuning + proprietary enterprise vector engines | 75% – 82% | 90% – 95% | ~0.840 | **< 1.0% Hallucinations** | $100k+ / Year |
-| **Meridian Document Assistant** *(This Repo)* | **GFM table cleaner + Hybrid RRF ($k=60$) + $\pm 1$ neighbor expansion + 4-Gate programmatic validator** | **80.0%** | **86.7%** | **0.822** | **100% Verified (0% Hallucinations)** | **$0.00 / Mo** |
-
-> [!IMPORTANT]
-> **Benchmark Methodology & Evaluation Scope Disclosure:**
-> - **Direct Apples-to-Apples Comparison (FinanceBench & Baseline RAG)**: The comparison against **FinanceBench (Patronus AI)** and standard naive RAG is a direct evaluation on identical SEC 10-K filing structures. It proves that domain-specific table flattening, Item boundary chunking, and Hybrid RRF solve the primary failure mode of generic financial RAG: table-splicing hallucinations (reducing error rates from 18%–25% down to 0%).
-> - **Commercial Enterprise Reference (AlphaSense & BloombergGPT)**: Commercial systems serve as an **institutional quality ceiling** (the precision and citation reliability expected by Wall Street research desks). While commercial platforms index millions of open-world global disclosures, Document Assistant is architected as a **specialized institutional coverage pod** (25 filings, 2,793 chunks). In a bounded coverage universe, our programmatic 4-Gate validator achieves commercial-grade precision at a permanent **$0.00/month operating cost**.
+The [15 evaluation cases](backend/scripts/benchmark_labels.py) use six SEC filings. The original results below are historical. Two incorrect segment totals and several keyword-only targets made those scores unreliable. No results have been measured with the corrected labels.
 
 > [!NOTE]
 > **Key Operational Invariants & Scale:**
 > - **Corpus Scale**: 2,793 chunks indexed across 25 audited SEC 10-K filings (FY2021–FY2025 for AAPL, AMZN, GOOGL, MSFT, and NVDA) with an 8.58 MB `pgvector` RAM footprint.
 > - **Zero-Cost High-Availability**: 2,160+ queries/day operated entirely at **$0.00/month** through a 2D waterfall key/model rotation cascade (2 Gemini API keys $\times$ 6 fallback models).
-> - **Deterministic Grounding**: 100% citation pass rate via a programmatic 4-Gate fail-closed pipeline (UUID provenance, ticker boundary isolation, and verbatim numerical cell verification).
+> - **Deterministic Grounding**: The validator checks citation provenance, issuer, inline markers and quoted evidence before displaying a filing answer.
 > - **Automated Test Coverage**: Offline tests cover retrieval, parsing, grounding, and streaming APIs.
 
 ---
@@ -235,17 +225,18 @@ uv run --locked --group ingest pytest -m "not integration"
 
 See [backend testing](backend/README.md#verification--testing) for the separate live checks. The benchmark and smoke scripts below use external services.
 
-### 2. Empirical Grounding & Retrieval Benchmark (100% Pass Rate)
-Runs the empirical benchmark across live database queries and 4-gate verification:
+### 2. Retrieval and grounding benchmark
+
+The `filings-v2` labels require the correct issuer, fiscal year, form, SEC accession and all listed evidence in one chunk. The source lines refer to the local Markdown filings. The labels preserve signs and distinguish USD millions, USD billions and percentages. A hit measures retrieval of the specified evidence. It does not establish answer quality.
+
+The script uses live services and fixed company and year filters. Its hybrid comparison differs from chat retrieval. Run only in a configured test environment.
+
 ```bash
 cd backend
-.venv/bin/python scripts/run_eval_benchmark.py
+uv run python -m scripts.run_eval_benchmark
 ```
-*Empirical Ground-Truth Benchmark Results:*
-- **Production Top-1 Recall**: **80.0%** (vs. Dense 66.7%, Gain: +13.3%)
-- **Production Top-5 Recall**: **86.7%** (vs. Dense 86.7%)
-- **Production MRR@5**: **0.822**
-- **4-Gate Grounding Pass Rate**: **100.0%** (11/11 verified, 0% ungrounded citations permitted)
+
+**Historical results before label corrections** — The original 15-query run reported hybrid top-1 of 80.0%, top-5 of 86.7% and MRR@5 of 0.822. Dense retrieval reported 66.7% and 86.7% at ranks 1 and 5. The separate validator check passed 11 of 11 fixtures. These results cannot establish a production hallucination rate.
 
 ### 3. Client Brief 10-Question Smoke Test
 This uses live retrieval and model calls. Quick mode runs questions 1, 2 and 10. Omit `--quick` for all ten or use `--question 6` for one. The checks cover routing, citation validity, expected tickers and causal limitation wording. They cannot establish answer completeness.

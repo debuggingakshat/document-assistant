@@ -7,9 +7,8 @@ Measures:
 """
 
 import time
-from dataclasses import dataclass
-from typing import Any
 import uuid
+from typing import Any
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.grounding.validator import GroundingValidator
@@ -19,40 +18,20 @@ from app.retrieval.models import RetrievedPassage
 from app.retrieval.queries import search_keyword, search_semantic
 from app.retrieval.retriever import get_default_engine
 from ingest.embedder import LocalEmbedder
+from scripts.benchmark_labels import BENCHMARK_QUERIES, LABEL_VERSION, EvalQuery
 
 
-@dataclass
-class EvalQuery:
-    id: int
-    query: str
-    ticker: str
-    fiscal_year: int
-    target_terms: list[str]
-
-
-BENCHMARK_QUERIES: list[EvalQuery] = [
-    EvalQuery(1, "Apple iPhone net sales revenue fiscal 2024", "AAPL", 2024, ["201,183", "iPhone"]),
-    EvalQuery(2, "Apple Services net sales and App Store growth 2024", "AAPL", 2024, ["96,169", "Services"]),
-    EvalQuery(3, "Apple cash dividends and share repurchases 2024", "AAPL", 2024, ["repurchased", "dividends"]),
-    EvalQuery(4, "Amazon AWS net sales and segment operating income 2024", "AMZN", 2024, ["AWS", "operating income"]),
-    EvalQuery(5, "Amazon North America operating income or losses 2023", "AMZN", 2023, ["North America", "operating"]),
-    EvalQuery(6, "Amazon purchases of property and equipment capital expenditures 2024", "AMZN", 2024, ["property and equipment"]),
-    EvalQuery(7, "Microsoft Azure and Intelligent Cloud revenue growth 2024", "MSFT", 2024, ["Intelligent Cloud", "Azure"]),
-    EvalQuery(8, "Microsoft cash payments for property and equipment capex 2024", "MSFT", 2024, ["property and equipment", "44,477"]),
-    EvalQuery(9, "Microsoft commercial remaining performance obligations RPO 2024", "MSFT", 2024, ["remaining performance obligations"]),
-    EvalQuery(10, "NVIDIA Data Center compute and networking revenue 2025", "NVDA", 2025, ["Data Center", "110,362"]),
-    EvalQuery(11, "NVIDIA customer concentration percentage 2025", "NVDA", 2025, ["Customer A", "concentration"]),
-    EvalQuery(12, "Alphabet Google Cloud revenues and operating profit 2024", "GOOGL", 2024, ["Google Cloud", "operating income"]),
-    EvalQuery(13, "Alphabet YouTube advertising revenues 2024", "GOOGL", 2024, ["YouTube ads", "36,147"]),
-    EvalQuery(14, "Alphabet Google Services revenue breakdown 2024", "GOOGL", 2024, ["Google Services", "305,274"]),
-    EvalQuery(15, "NVIDIA research and development expense expansion 2025", "NVDA", 2025, ["Research and development", "expense"]),
-]
+def eval_hits(case: EvalQuery, chunks: list[Any]) -> tuple[bool, bool, bool, float]:
+    for rank, item in enumerate(chunks[:5], 1):
+        if case.matches(item):
+            return rank == 1, rank <= 3, True, 1.0 / rank
+    return False, False, False, 0.0
 
 
 def run_retrieval_ablation(queries: list[EvalQuery]) -> dict[str, Any]:
     """Compare Dense, Sparse, Baseline RRF, and Production Hybrid Pipeline."""
     print("=" * 84)
-    print("PHASE 1: RETRIEVAL ACCURACY & ABLATION BENCHMARK")
+    print(f"PHASE 1: RETRIEVAL ACCURACY & ABLATION BENCHMARK ({LABEL_VERSION})")
     print("Comparing: (1) Dense, (2) Sparse, (3) Baseline RRF, (4) Production Hybrid RRF")
     print("=" * 84)
 
@@ -110,26 +89,13 @@ def run_retrieval_ablation(queries: list[EvalQuery]) -> dict[str, Any]:
             )
             results["production_hybrid"]["latency_sum"] += (time.perf_counter() - t0) * 1000 + max(sparse_lat, dense_lat)
 
-            def eval_hits(chunks: list[Any]) -> tuple[bool, bool, bool, float]:
-                rank_found = 0
-                for r, item in enumerate(chunks[:5], 1):
-                    txt = getattr(item, "chunk_text", None) or getattr(item.chunk, "chunk_text", "")
-                    if all(term.lower() in txt.lower() for term in eq.target_terms):
-                        rank_found = r
-                        break
-                h1 = rank_found == 1
-                h3 = 1 <= rank_found <= 3
-                h5 = 1 <= rank_found <= 5
-                rr = 1.0 / rank_found if rank_found > 0 else 0.0
-                return h1, h3, h5, rr
-
             for mode, chunk_list in [
                 ("dense", dense_hits_raw),
                 ("sparse", sparse_hits_raw),
                 ("baseline_rrf", baseline_fused),
                 ("production_hybrid", prod_fused),
             ]:
-                h1, h3, h5, rr = eval_hits(chunk_list)
+                h1, h3, h5, rr = eval_hits(eq, chunk_list)
                 if h1:
                     results[mode]["top1"] += 1
                 if h3:
@@ -211,7 +177,7 @@ def run_grounding_benchmark() -> dict[str, Any]:
         if test_passed:
             passed_gate_tests += 1
         status = "[PASS]" if test_passed else "[FAIL]"
-        print(f"  {status} {name:<46} (Expected: {str(expected_valid):<5} | Actual: {str(res.is_valid):<5})")
+        print(f"  {status} {name:<46} (Expected: {expected_valid!s:<5} | Actual: {res.is_valid!s:<5})")
 
     pass_pct = (passed_gate_tests / total_gate_tests) * 100
     print("-" * 84)
