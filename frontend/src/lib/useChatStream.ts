@@ -246,6 +246,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         }
       }
 
+      let fusionAlgorithm: string | undefined
       let committed = false
       let finished = false
       let retryable = true
@@ -349,11 +350,17 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
                         }
                       }))
                     } else if (item.type === "status") {
+                      // Fusion and reasoning can arrive in the same render batch.
+                      if (item.stage === "fusion" && typeof item.technical_details?.algorithm === "string") {
+                        fusionAlgorithm = item.technical_details.algorithm
+                      }
                       setPipelineStatus({
                         stage: item.stage,
                         title: item.title,
                         message: item.message,
-                        technical_details: item.technical_details,
+                        technical_details: fusionAlgorithm
+                          ? { algorithm: fusionAlgorithm, ...item.technical_details }
+                          : item.technical_details,
                       })
                       if (item.stage === "complete") {
                         setTimeout(() => setPipelineStatus(null), 800)
