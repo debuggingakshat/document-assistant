@@ -48,6 +48,7 @@ class RetrievedPassage(BaseModel):
     chunk_index: int
     text: str
     full_context_text: str
+    accession_number: str | None = Field(default=None, exclude=True)
     rrf_score: float
     headings: list[str] = Field(default_factory=list)
     is_table: bool = False

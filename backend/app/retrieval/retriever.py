@@ -100,7 +100,6 @@ class Retriever:
         fused_candidates: list[FusedChunk] = reciprocal_rank_fusion(
             semantic_results=semantic_candidates,
             keyword_results=keyword_candidates,
-            k=40,
             table_boost=1.10,
             item_boost=1.08,
             top_n=max(top_n * 3, 15),
@@ -187,6 +186,7 @@ class Retriever:
                 passages.append(
                     RetrievedPassage(
                         chunk_id=chunk.id,
+                        accession_number=meta.get("accession_number"),
                         document_id=chunk.document_id,
                         ticker=chunk.ticker,
                         company_name=chunk.company_name,

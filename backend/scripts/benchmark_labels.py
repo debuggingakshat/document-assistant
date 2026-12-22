@@ -7,7 +7,7 @@ Terms preserve the Docling serialization, including parentheses for outflows.
 import re
 from dataclasses import dataclass
 
-from app.retrieval.models import FusedChunk, RetrievedChunk
+from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
 
 LABEL_VERSION = "filings-v2"
 
@@ -23,16 +23,22 @@ class EvalQuery:
     units: str
     target_terms: tuple[str, ...]
 
-    def matches(self, item: RetrievedChunk | FusedChunk) -> bool:
+    def matches(self, item: RetrievedChunk | FusedChunk | RetrievedPassage) -> bool:
         chunk = item.chunk if isinstance(item, FusedChunk) else item
+        if isinstance(chunk, RetrievedPassage):
+            accession = chunk.accession_number
+            evidence = chunk.text
+        else:
+            accession = chunk.metadata.get("accession_number")
+            evidence = chunk.chunk_text
         if (
             chunk.ticker != self.ticker
             or chunk.fiscal_year != self.fiscal_year
             or chunk.filing_type != "10-K"
-            or chunk.metadata.get("accession_number") != self.accession
+            or accession != self.accession
         ):
             return False
-        text = " ".join(chunk.chunk_text.split())
+        text = " ".join(evidence.split())
         return all(
             re.search(r"(?<!\w)" + re.escape(term) + r"(?!\d)", text)
             for term in self.target_terms

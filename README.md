@@ -41,7 +41,7 @@ Start with the [client brief](docs/client-brief.md) for the research questions a
 | :--- | :--- | :--- |
 | **[`backend/app/assistant/instructions.md`](backend/app/assistant/instructions.md)** | **Core Agent Compliance & Prompt Directives** | 5-Tier Scope Guardrails (Categories A–E), mandatory in-line citation contracts, dynamic thread onboarding, and anti-repetition conversational dynamics. |
 | **[`backend/app/assistant/README.md`](backend/app/assistant/README.md)** | **PydanticAI Reasoning Engine** | Structured output schemas (`GroundedAnswer`), runtime tool execution (`search_filings`, `read_chunk`), and the 2D waterfall failover cascade. |
-| **[`backend/app/retrieval/README.md`](backend/app/retrieval/README.md)** | **Hybrid Retrieval Engine** | Dense vector search (`gemini-embedding-001` 768-d), Sparse full-text search (`ts_rank_cd`), RRF ($k=60$), query expansion, and neighbor chunk fusion. |
+| **[`backend/app/retrieval/README.md`](backend/app/retrieval/README.md)** | **Hybrid Retrieval Engine** | Dense vector search (`gemini-embedding-001` 768-d), Sparse full-text search (`ts_rank_cd`), RRF ($k=40$), query expansion, and neighbor chunk fusion. |
 | **[`backend/app/grounding/README.md`](backend/app/grounding/README.md)** | **4-Gate Grounding Safety Engine** | Gate 1 (UUID Provenance), Gate 2 (Ticker Integrity), Gate 3 (Footnote Sync), and Gate 4 (Verbatim Substring Matching). |
 | **[`backend/README.md`](backend/README.md)** | **FastAPI Backend Service** | Async ASGI streaming protocol, SSE data-stream event format, Alembic database migrations, and Supabase service-role authentication. |
 | **[`frontend/README.md`](frontend/README.md)** | **React 19 + TypeScript Client** | Zero-latency draft pattern, 4px subtle table micro-scrollbar, real-time pipeline status stepper, rotating starter library, and citation inspection sheets. |
@@ -229,11 +229,17 @@ See [backend testing](backend/README.md#verification--testing) for the separate 
 
 The `filings-v2` labels require the correct issuer, fiscal year, form, SEC accession and all listed evidence in one chunk. The source lines refer to the local Markdown filings. The labels preserve signs and distinguish USD millions, USD billions and percentages. A hit measures retrieval of the specified evidence. It does not establish answer quality.
 
-The script uses live services and fixed company and year filters. Its hybrid comparison differs from chat retrieval. Run only in a configured test environment.
+The benchmark measures first-turn retrieval before answer generation. It reports the percentage of questions with a matching passage in the first 1, 3 and 5 results, and mean reciprocal rank through position 5. Only the ranked chunk counts, even when neighboring text contains the answer.
+
+- `dense`, `sparse` and `baseline_rrf` use the original query and supplied filters. The baseline combines ranks with k=60 and no boosts.
+- `fixed` runs the chat retriever with the expected company and year.
+- `chat` starts with the question alone and uses the same intent and filter logic as a new conversation. Skipped retrieval counts as a miss.
+
+Both chat retrieval modes use expansion, boosted fusion, reranking and neighbor lookup. The command requires live database and embedding access. Run only in a configured test environment.
 
 ```bash
 cd backend
-uv run python -m scripts.run_eval_benchmark
+uv run python -m scripts.run_eval_benchmark --live
 ```
 
 **Historical results before label corrections** — The original 15-query run reported hybrid top-1 of 80.0%, top-5 of 86.7% and MRR@5 of 0.822. Dense retrieval reported 66.7% and 86.7% at ranks 1 and 5. The separate validator check passed 11 of 11 fixtures. These results cannot establish a production hallucination rate.
@@ -283,7 +289,7 @@ npm run build
                      ▼                                         ▼
 ┌──────────────────────────────────────────┐  ┌──────────────────────────────────────────┐
 │ STAGE 1: CONCURRENT HYBRID RETRIEVAL     │  │ STAGE 2: RRF FUSION & EXPANSION          │
-│ • Dense: Gemini-Embedding-001 (768-d)    │  │ • Reciprocal Rank Fusion ($k=60$)        │
+│ • Dense: Gemini-Embedding-001 (768-d)    │  │ • Reciprocal Rank Fusion ($k=40$)        │
 │ • Sparse: Postgres `ts_rank_cd` FTS      │  │ • $\pm 1$ Neighbor Chunk Graph Expansion │
 │ • Target: 2,793 Chunks across 25 Filings │  │ • Produces Top 5 high-density passages   │
 └──────────────────────────────────────────┘  └──────────────────────────────────────────┘
@@ -375,7 +381,7 @@ document-assistant/
 │   │   ├── assistant/                  # PydanticAI Agent, `instructions.md`, Model Waterfall Cascade
 │   │   ├── chat/                       # Orchestrator, Turn Execution, Sliding Window Memory
 │   │   ├── grounding/                  # 4-Gate Fail-Closed Grounding Validator
-│   │   ├── retrieval/                  # Hybrid Search (Dense + FTS), RRF ($k=60$), Neighbor Expansion
+│   │   ├── retrieval/                  # Hybrid Search (Dense + FTS), RRF ($k=40$), Neighbor Expansion
 │   │   ├── config.py                   # Pydantic Settings & Multi-Key Extraction
 │   │   └── main.py                     # ASGI FastAPI Entrypoint & CORS Middleware
 │   ├── ingest/                         # Ingestion Pipeline, Table Cleaner, Chunking & Embedding

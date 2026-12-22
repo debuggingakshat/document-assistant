@@ -36,6 +36,7 @@ from app.database.turns import TurnWrite, save_turn
 from app.grounding.evidence import covered_tickers
 from app.grounding.validator import GroundingValidator, ValidationResult
 from app.logging import get_logger
+from app.retrieval.fusion import DEFAULT_RRF_K
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
@@ -408,6 +409,48 @@ def _recent_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for turn in turns.values() for row in turn if row.get("content")][-6:]
 
 
+@dataclass(frozen=True)
+class ChatRetrieval:
+    intent: str
+    query: str
+    ticker: str | None = None
+    fiscal_year: int | None = None
+    followup: str | None = None
+
+    @property
+    def is_filing(self) -> bool:
+        return self.intent.startswith("sec_filing_rag")
+
+    async def retrieve(self, retriever: Retriever) -> list[RetrievedPassage]:
+        if not self.is_filing:
+            return []
+        logger.info("retrieving_filings")
+        return await _execute_retrieval(retriever, self.query, self.ticker, self.fiscal_year)
+
+
+def plan_retrieval(user_content: str, prior_messages: list[dict[str, Any]]) -> ChatRetrieval:
+    """Use the same intent and history rules for both chat paths and evaluation."""
+    intent = _classify_query_intent(user_content, prior_messages)
+    if not intent.startswith("sec_filing_rag"):
+        return ChatRetrieval(intent, user_content)
+
+    ticker, fiscal_year = _extract_ticker_and_fy(user_content)
+    if intent != "sec_filing_rag_inherited":
+        return ChatRetrieval(intent, user_content, ticker, fiscal_year)
+
+    ticker = None
+    for message in reversed(prior_messages):
+        tickers = covered_tickers(message.get("content", ""))
+        if len(tickers) == 1:
+            ticker = next(iter(tickers))
+            break
+    followup = _year_followup(user_content, prior_messages, ticker)
+    query = followup or user_content
+    if not followup and ticker and ticker not in user_content.upper():
+        query = f"{user_content} ({ticker})"
+    return ChatRetrieval(intent, query, ticker, fiscal_year, followup)
+
+
 async def orchestrate_turn(
     client: Client,
     thread_id: uuid.UUID,
@@ -431,40 +474,9 @@ async def orchestrate_turn(
         list_messages, client=client, thread_id=thread_id, include_citations=False
     )
     prior_messages = _recent_turns(history_records)
-    intent = _classify_query_intent(user_content, prior_messages)
-    is_filing_query = intent.startswith("sec_filing_rag")
-
-    ticker, fiscal_year = None, None
-    followup = None
-    retrieval_query = user_content
-    if is_filing_query:
-        if intent == "sec_filing_rag_inherited":
-            _, fiscal_year = _extract_ticker_and_fy(user_content)
-            for prev_msg in reversed(prior_messages):
-                prev_tickers = covered_tickers(prev_msg.get("content", ""))
-                if len(prev_tickers) == 1:
-                    ticker = list(prev_tickers)[0]
-                    break
-            followup = _year_followup(user_content, prior_messages, ticker)
-            if followup:
-                retrieval_query = followup
-            elif ticker and ticker not in user_content.upper():
-                retrieval_query = f"{user_content} ({ticker})"
-        else:
-            ticker, fiscal_year = _extract_ticker_and_fy(user_content)
-
-        logger.info("retrieving_filings")
-        initial_passages = await _execute_retrieval(
-            retriever=retriever,
-            query=retrieval_query,
-            ticker=ticker,
-            fiscal_year=fiscal_year,
-            top_n=5,
-            expand_neighbors=True,
-        )
-    else:
-        logger.info("Non-filing intent '%s'; bypassing 10-K corpus retrieval", intent)
-        initial_passages = []
+    route = plan_retrieval(user_content, prior_messages)
+    is_filing_query = route.is_filing
+    initial_passages = await route.retrieve(retriever)
 
     deps = DocumentAgentDeps(
         retriever=retriever,
@@ -472,7 +484,7 @@ async def orchestrate_turn(
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
     agent_result, actual_model_used = await _run_agent_with_failover(
-        agent, followup or user_content, deps, requested_model_name=model_name
+        agent, route.followup or user_content, deps, requested_model_name=model_name
     )
     grounded_answer: GroundedAnswer = agent_result.output
 
@@ -652,31 +664,9 @@ async def stream_orchestrated_turn(
         )
     prior_messages = _recent_turns(prior_history)
 
-    # Classify query intent across Meridian 6-Gate Architecture
-    intent = _classify_query_intent(user_content, prior_messages)
-    is_filing_query = intent.startswith("sec_filing_rag")
-
-    ticker, fiscal_year = None, None
-    inherited_ticker = False
-    followup = None
-    retrieval_query = user_content
-
-    if is_filing_query:
-        if intent == "sec_filing_rag_inherited":
-            _, fiscal_year = _extract_ticker_and_fy(user_content)
-            for prev_msg in reversed(prior_messages):
-                prev_tickers = covered_tickers(prev_msg.get("content", ""))
-                if len(prev_tickers) == 1:
-                    ticker = list(prev_tickers)[0]
-                    inherited_ticker = True
-                    break
-            followup = _year_followup(user_content, prior_messages, ticker)
-            if followup:
-                retrieval_query = followup
-            elif ticker and ticker not in user_content.upper():
-                retrieval_query = f"{user_content} ({ticker})"
-        else:
-            ticker, fiscal_year = _extract_ticker_and_fy(user_content)
+    route = plan_retrieval(user_content, prior_messages)
+    intent = route.intent
+    is_filing_query = route.is_filing
 
     # Build formatted conversation history for LLM prompt context
     conversation_history_str = ""
@@ -714,29 +704,21 @@ async def stream_orchestrated_turn(
                 "vector_dim": 768,
                 "fts_parser": "websearch_to_tsquery + ts_rank_cd",
                 "concurrency": "ThreadPoolExecutor (2 workers)",
-                "filter_ticker": ticker or "All Filings",
-                "filter_fy": fiscal_year or "All Years",
+                "filter_ticker": route.ticker or "All Filings",
+                "filter_fy": route.fiscal_year or "All Years",
                 "conversation_memory": f"{len(prior_messages)} prior turns" if prior_messages else "New Session",
             },
         )
 
-        logger.info("retrieving_filings")
-        initial_passages = await _execute_retrieval(
-            retriever=retriever,
-            query=retrieval_query,
-            ticker=ticker,
-            fiscal_year=fiscal_year,
-            top_n=5,
-            expand_neighbors=True,
-        )
+        initial_passages = await route.retrieve(retriever)
 
         # Step 2: RRF Fusion & Expansion
         yield format_ai_sdk_status_part(
             stage="fusion",
             title="Reciprocal Rank Fusion & Neighbor Expansion",
-            message=f"Fused candidates via RRF (k=60). Expanded context window with ±1 neighbor chunks across {len(initial_passages)} top passages...",
+            message=f"Fused candidates via RRF (k={DEFAULT_RRF_K}). Expanded context window with ±1 neighbor chunks across {len(initial_passages)} top passages...",
             technical_details={
-                "algorithm": "Reciprocal Rank Fusion (k=60)",
+                "algorithm": f"Reciprocal Rank Fusion (k={DEFAULT_RRF_K})",
                 "top_passages": len(initial_passages),
                 "context_expansion": "±1 neighbor chunks",
                 "storage": "Supabase PostgreSQL (pgvector + tsvector)",
@@ -811,7 +793,7 @@ async def stream_orchestrated_turn(
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
     agent_result, actual_model_used = await _run_agent_with_failover(
-        agent, followup or user_content, deps, requested_model_name=model_name
+        agent, route.followup or user_content, deps, requested_model_name=model_name
     )
     grounded_answer: GroundedAnswer = agent_result.output
 

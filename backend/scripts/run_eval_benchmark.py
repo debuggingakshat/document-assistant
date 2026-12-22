@@ -1,23 +1,17 @@
-"""Automated Empirical Evaluation Benchmark for Document Assistant.
+"""Compare fixed-filter baselines, production retrieval and first-turn chat routing."""
 
-Measures:
-1. Retrieval Accuracy: Top-1, Top-3, Top-5 Recall and MRR@5 comparing
-   Dense Vector vs. Sparse FTS vs. Baseline RRF vs. Production Hybrid Pipeline.
-2. Grounding & Citation Accuracy: 4-Gate Fail-Closed Verification Pass Rate.
-"""
-
-import time
+import argparse
+import asyncio
 import uuid
 from typing import Any
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.chat.orchestrator import _execute_retrieval, plan_retrieval
 from app.grounding.validator import GroundingValidator
-from app.retrieval.expansion import expand_financial_query
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.queries import search_keyword, search_semantic
-from app.retrieval.retriever import get_default_engine
-from ingest.embedder import LocalEmbedder
+from app.retrieval.retriever import Retriever
 from scripts.benchmark_labels import BENCHMARK_QUERIES, LABEL_VERSION, EvalQuery
 
 
@@ -28,106 +22,51 @@ def eval_hits(case: EvalQuery, chunks: list[Any]) -> tuple[bool, bool, bool, flo
     return False, False, False, 0.0
 
 
-def run_retrieval_ablation(queries: list[EvalQuery]) -> dict[str, Any]:
-    """Compare Dense, Sparse, Baseline RRF, and Production Hybrid Pipeline."""
-    print("=" * 84)
-    print(f"PHASE 1: RETRIEVAL ACCURACY & ABLATION BENCHMARK ({LABEL_VERSION})")
-    print("Comparing: (1) Dense, (2) Sparse, (3) Baseline RRF, (4) Production Hybrid RRF")
-    print("=" * 84)
-
-    embedder = LocalEmbedder()
-    engine = get_default_engine()
-
-    results: dict[str, dict[str, Any]] = {
-        "dense": {"top1": 0, "top3": 0, "top5": 0, "rr_sum": 0.0, "latency_sum": 0.0},
-        "sparse": {"top1": 0, "top3": 0, "top5": 0, "rr_sum": 0.0, "latency_sum": 0.0},
-        "baseline_rrf": {"top1": 0, "top3": 0, "top5": 0, "rr_sum": 0.0, "latency_sum": 0.0},
-        "production_hybrid": {"top1": 0, "top3": 0, "top5": 0, "rr_sum": 0.0, "latency_sum": 0.0},
+def raw_baselines(case: EvalQuery, retriever: Retriever) -> dict[str, list[Any]]:
+    """Keep the original unexpanded comparisons separate from chat."""
+    vector = retriever.embedder.embed_text(case.query)
+    with retriever.engine.connect() as conn:
+        dense = search_semantic(conn, vector, ticker=case.ticker, fiscal_year=case.fiscal_year, limit=20)
+        sparse = search_keyword(conn, case.query, ticker=case.ticker, fiscal_year=case.fiscal_year, limit=20)
+    return {
+        "dense": dense,
+        "sparse": sparse,
+        "baseline_rrf": reciprocal_rank_fusion(
+            dense, sparse, k=60, table_boost=1.0, item_boost=1.0, top_n=5
+        ),
     }
 
-    n = len(queries)
 
-    with engine.connect() as conn:
-        for eq in queries:
-            # 0. Query expansion
-            expanded_sem, effective_kw = expand_financial_query(eq.query)
+async def run_retrieval_ablation(
+    queries: list[EvalQuery], retriever: Retriever
+) -> dict[str, dict[str, float]]:
+    if not queries:
+        raise ValueError("At least one evaluation case is required")
+    print(f"Retrieval ({LABEL_VERSION}, n={len(queries)})")
+    print("Only chat infers filters. All other modes receive the expected ticker and year.")
+    scores: dict[str, list[tuple[bool, bool, bool, float]]] = {}
+    for case in queries:
+        runs = await asyncio.to_thread(raw_baselines, case, retriever)
+        runs["fixed"] = await _execute_retrieval(
+            retriever, case.query, case.ticker, case.fiscal_year
+        )
+        route = plan_retrieval(case.query, [])
+        runs["chat"] = await route.retrieve(retriever)
+        print(f"Q{case.id:02d} chat: {route.intent} ticker={route.ticker} FY={route.fiscal_year}")
+        for mode, hits in runs.items():
+            scores.setdefault(mode, []).append(eval_hits(case, hits))
 
-            # 1. Embed query
-            t0 = time.perf_counter()
-            vec_raw = embedder.embed_text(eq.query)
-            vec_expanded = embedder.embed_text(expanded_sem)
-            embed_lat = (time.perf_counter() - t0) * 1000
-
-            # 2. Sparse Search
-            t0 = time.perf_counter()
-            sparse_hits_raw = search_keyword(conn, eq.query, ticker=eq.ticker, fiscal_year=eq.fiscal_year, limit=20)
-            sparse_hits_expanded = search_keyword(conn, effective_kw, ticker=eq.ticker, fiscal_year=eq.fiscal_year, limit=20)
-            sparse_lat = (time.perf_counter() - t0) * 1000
-            results["sparse"]["latency_sum"] += sparse_lat
-
-            # 3. Dense Search
-            t0 = time.perf_counter()
-            dense_hits_raw = search_semantic(conn, vec_raw, ticker=eq.ticker, fiscal_year=eq.fiscal_year, limit=20)
-            dense_hits_expanded = search_semantic(conn, vec_expanded, ticker=eq.ticker, fiscal_year=eq.fiscal_year, limit=20)
-            dense_lat = (time.perf_counter() - t0) * 1000 + embed_lat
-            results["dense"]["latency_sum"] += dense_lat
-
-            # 4. Baseline RRF (k=60, raw queries)
-            t0 = time.perf_counter()
-            baseline_fused = reciprocal_rank_fusion(dense_hits_raw, sparse_hits_raw, k=60, table_boost=1.0, item_boost=1.0, top_n=5)
-            results["baseline_rrf"]["latency_sum"] += (time.perf_counter() - t0) * 1000 + max(sparse_lat, dense_lat)
-
-            # 5. Production Hybrid: Expansion + Calibrated RRF (k=60)
-            t0 = time.perf_counter()
-            prod_fused = reciprocal_rank_fusion(
-                dense_hits_expanded,
-                sparse_hits_expanded,
-                k=60,
-                table_boost=1.0,
-                item_boost=1.0,
-                top_n=5,
-            )
-            results["production_hybrid"]["latency_sum"] += (time.perf_counter() - t0) * 1000 + max(sparse_lat, dense_lat)
-
-            for mode, chunk_list in [
-                ("dense", dense_hits_raw),
-                ("sparse", sparse_hits_raw),
-                ("baseline_rrf", baseline_fused),
-                ("production_hybrid", prod_fused),
-            ]:
-                h1, h3, h5, rr = eval_hits(eq, chunk_list)
-                if h1:
-                    results[mode]["top1"] += 1
-                if h3:
-                    results[mode]["top3"] += 1
-                if h5:
-                    results[mode]["top5"] += 1
-                results[mode]["rr_sum"] += rr
-
-            print(f"  [Q{eq.id:02d}] {eq.query[:50]:<50} | Ticker: {eq.ticker}")
-
-    summary: dict[str, Any] = {}
-    print("\n" + "-" * 84)
-    print(f"{'Search Pipeline':<28} | {'Top-1 Recall':<12} | {'Top-3 Recall':<12} | {'Top-5 Recall':<12} | {'MRR@5'}")
-    print("-" * 84)
-    for mode, name in [
-        ("dense", "Dense Vector (768-d)"),
-        ("sparse", "Sparse FTS (Postgres)"),
-        ("baseline_rrf", "Baseline Hybrid RRF (k=60)"),
-        ("production_hybrid", "Production Hybrid (Expansion+RRF)"),
-    ]:
-        top1_pct = (results[mode]["top1"] / n) * 100
-        top3_pct = (results[mode]["top3"] / n) * 100
-        top5_pct = (results[mode]["top5"] / n) * 100
-        mrr = results[mode]["rr_sum"] / n
+    summary = {}
+    print(f"{'Mode':<18} {'Hit@1 %':>9} {'Hit@3 %':>9} {'Hit@5 %':>9} {'MRR@5':>8}")
+    for mode, rows in scores.items():
+        first, third, fifth, rr = (sum(column) / len(queries) for column in zip(*rows, strict=True))
         summary[mode] = {
-            "top1_recall": round(top1_pct, 1),
-            "top3_recall": round(top3_pct, 1),
-            "top5_recall": round(top5_pct, 1),
-            "mrr": round(mrr, 3),
+            "hit_at_1": round(100 * first, 1),
+            "hit_at_3": round(100 * third, 1),
+            "hit_at_5": round(100 * fifth, 1),
+            "mrr_at_5": round(rr, 3),
         }
-        print(f"{name:<28} | {top1_pct:>10.1f}% | {top3_pct:>10.1f}% | {top5_pct:>10.1f}% | {mrr:>8.3f}")
-    print("-" * 84)
+        print(f"{mode:<18} {first*100:9.1f} {third*100:9.1f} {fifth*100:9.1f} {rr:8.3f}")
     return summary
 
 
@@ -187,27 +126,14 @@ def run_grounding_benchmark() -> dict[str, Any]:
 
 
 def main() -> None:
-    print("\n" + "=" * 84)
-    print("DOCUMENT ASSISTANT: EMPIRICAL PERFORMANCE & BENCHMARK SUITE")
-    print("Generating mathematically verified metrics for Meridian Research & Resume")
-    print("=" * 84 + "\n")
-
-    retrieval_metrics = run_retrieval_ablation(BENCHMARK_QUERIES)
-    grounding_metrics = run_grounding_benchmark()
-
-    print("\n" + "=" * 84)
-    print("FINAL EMPIRICAL RESUME METRICS SUMMARY")
-    print("=" * 84)
-    prod = retrieval_metrics["production_hybrid"]
-    dense = retrieval_metrics["dense"]
-    gain_top1 = prod["top1_recall"] - dense["top1_recall"]
-    gain_top5 = prod["top5_recall"] - dense["top5_recall"]
-
-    print(f"* Production Top-1 Recall:    {prod['top1_recall']}% (vs Dense {dense['top1_recall']}%, Gain: +{gain_top1:.1f}%)")
-    print(f"* Production Top-5 Recall:    {prod['top5_recall']}% (vs Dense {dense['top5_recall']}%, Gain: +{gain_top5:.1f}%)")
-    print(f"* Production MRR@5:           {prod['mrr']}")
-    print(f"* 4-Gate Grounding Pass Rate: {grounding_metrics['gate_pass_rate']}% (0% ungrounded citations permitted)")
-    print("=" * 84 + "\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live", required=True, action="store_true",
+                        help="Allow database searches and embedding calls")
+    parser.parse_args()
+    asyncio.run(run_retrieval_ablation(BENCHMARK_QUERIES, Retriever()))
+    grounding = run_grounding_benchmark()
+    if grounding["tests_passed"] != grounding["total"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

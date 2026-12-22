@@ -1,6 +1,6 @@
 # Retrieval Engine — Document Assistant
 
-The `app.retrieval` package provides hybrid retrieval over SEC 10-K document chunks stored in Supabase PostgreSQL. It combines local dense vector embeddings with Postgres full-text keyword search, fuses candidate lists using **Reciprocal Rank Fusion (RRF)**, and expands neighboring chunks for financial context boundaries.
+The `app.retrieval` package provides hybrid retrieval over SEC 10-K document chunks stored in Supabase PostgreSQL. It combines Google embeddings with Postgres full-text keyword search, fuses candidate lists using **Reciprocal Rank Fusion (RRF)**, and expands neighboring chunks for financial context boundaries.
 
 ---
 
@@ -8,15 +8,16 @@ The `app.retrieval` package provides hybrid retrieval over SEC 10-K document chu
 
 ```mermaid
 flowchart TD
-    Q[User Natural Language Query] --> EMB[Local BGE Embedder\nBAAI/bge-base-en-v1.5 on MPS/CPU]
+    Q[User Natural Language Query] --> EMB[Expanded query\nGoogle embedding]
     Q --> KW_BRANCH[Postgres Full-Text Search\nwebsearch_to_tsquery & ts_rank_cd]
     
     EMB -->|768-dim Vector| SEM_BRANCH[pgvector Cosine Search\ndc.embedding <=> query_vec]
     
-    SEM_BRANCH -->|Top 20 Candidates| RRF[Reciprocal Rank Fusion\nRRF Score = SUM 1 / 60 + rank]
+    SEM_BRANCH -->|Top 20 Candidates| RRF[Reciprocal Rank Fusion\nk=40 with table and section boosts]
     KW_BRANCH -->|Top 20 Candidates| RRF
     
-    RRF -->|Top N Fused Chunks| EXPAND{Neighbor Expansion\nexpand_neighbors=True}
+    RRF -->|Top 15 by default| RERANK[Financial feature reranking]
+    RERANK -->|Top 5 by default| EXPAND{Neighbor Expansion\nexpand_neighbors=True}
     
     EXPAND -->|Fetch chunk-1 & chunk+1| DB_NEIGHBORS[(Supabase document_chunks)]
     DB_NEIGHBORS --> ASSEMBLE[Assemble Full Context & Citations]
@@ -29,9 +30,9 @@ flowchart TD
 
 ## Step-by-Step Retrieval Pipeline
 
-1. **Local Query Embedding**:
-   - The query string is encoded locally via `ingest.embedder.LocalEmbedder` using `BAAI/bge-base-en-v1.5`.
-   - Generates a normalized **768-dimensional float vector** running locally on Apple Silicon Metal (`mps`) or CPU ($0.00 external API cost).
+1. **Query expansion and embedding**
+
+   The retriever expands financial terms for the semantic and keyword branches. The Google embedder encodes the semantic query while the keyword search runs.
 
 2. **Parallel Hybrid DB Searches**:
    - **Semantic Search (`queries.search_semantic`)**: Executes `dc.embedding <=> CAST(:query_vec AS vector)` with HNSW index scan.
@@ -41,11 +42,12 @@ flowchart TD
 3. **Reciprocal Rank Fusion (`fusion.reciprocal_rank_fusion`)**:
    - Scores each candidate across both ranked candidate lists using:
      $$\text{RRF}(d) = \sum_{m \in \{\text{semantic}, \text{keyword}\}} \frac{1}{k + \text{rank}_m(d)}$$
-   - Documents appearing in **both** search branches receive boosted scores (`~0.031+`) and are tagged as `search_type="hybrid"`.
+   - The retriever uses k=40. Tables receive a 1.10 multiplier and primary sections receive a 1.08 multiplier. Both apply when a table appears in a primary section.
+   - The reranker takes the top 15 candidates by default. It combines normalized fusion score (85%) with year alignment, table and numeric features (15%) and returns the top five.
 
 4. **Context Window Neighbor Expansion**:
    - Boundary-truncated tables or financial commentary often span adjacent chunks.
-   - For each top fused chunk, `fetch_neighbor_chunks` retrieves `chunk_index - 1` and `chunk_index + 1` from the same `document_id`.
+   - For each reranked chunk with an index above zero, `fetch_neighbor_chunks` retrieves `chunk_index - 1` and `chunk_index + 1` from the same `document_id`.
    - `full_context_text` is formatted with clean boundaries for downstream LLM grounding.
 
 5. **Citation Generation**:
@@ -58,13 +60,12 @@ flowchart TD
 
 | Parameter | Default | Location | Description |
 | :--- | :--- | :--- | :--- |
-| `embedding_model` | `BAAI/bge-base-en-v1.5` | `app.config.settings` | Local HuggingFace sentence-transformers model |
+| `embedding_model` | `gemini-embedding-001` | `app.config.settings` | Google embedding model |
 | `embedding_dimensions` | `768` | `app.config.settings` | Dimensionality matching pgvector column `vector(768)` |
 | `top_n` | `5` | `Retriever.retrieve()` | Final number of ranked passages returned |
 | `candidate_limit` | `20` | `Retriever.retrieve()` | Number of candidates pulled from each search branch before RRF |
-| `k` (RRF constant) | `60` | `fusion.DEFAULT_RRF_K` | Standard smoothing parameter from Information Retrieval literature |
+| `k` (RRF constant) | `40` | `fusion.DEFAULT_RRF_K` | Smoothing parameter used in chat |
 | `expand_neighbors` | `True` | `Retriever.retrieve()` | Automatically fetches `chunk-1` and `chunk+1` context |
-| `device` | `mps` (Apple) / `cpu` | `LocalEmbedder` | Auto-detects Apple Silicon Metal Performance Shaders |
 
 ---
 
@@ -85,7 +86,7 @@ flowchart TD
 ```python
 from app.retrieval import Retriever
 
-# Initialize retriever (singleton engine + local BGE model)
+# Initialize retriever (database and embedding service required)
 retriever = Retriever()
 
 # Run query with optional ticker and fiscal year filters
