@@ -70,6 +70,7 @@ async def test_orchestrate_turn_flow(save) -> None:
 
     # 1. Mock Supabase client
     mock_client = MagicMock()
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=0, data=[])
     # 2. Mock Retriever
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -129,6 +130,7 @@ async def test_stream_orchestrated_turn(save, index: int | None, same_chunk: boo
     if index is not None:
         row["citation_index"] = index
     mock_client = MagicMock()
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=0, data=[])
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -190,7 +192,7 @@ async def test_multi_turn_ticker_inheritance(save) -> None:
     # Mock previous messages in thread: Turn 1 was about Apple (AAPL)
     prev_user = {"role": "user", "content": "What was Apple revenue in 2024?"}
     prev_asst = {"role": "assistant", "content": "Apple revenue was $391,035M [^1]."}
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None,
         data=[prev_user, prev_asst]
     )
 
@@ -240,7 +242,7 @@ async def test_stream_educational_concept_query(save, monkeypatch, mode) -> None
     thread_id = uuid.uuid4()
 
     mock_client = MagicMock()
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None, data=[])
     parent = save.return_value[0] if mode != "new" else None
     title = AsyncMock(return_value="Understanding Capital Budgeting")
     monkeypatch.setattr(orchestrator, "maybe_generate_thread_title", title)
@@ -295,7 +297,7 @@ async def test_stream_non_financial_query_refusal(save) -> None:
     thread_id = uuid.uuid4()
 
     mock_client = MagicMock()
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None, data=[])
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = []
@@ -440,7 +442,7 @@ async def test_clean_transition_from_company_to_general_finance(save) -> None:
     # Prior thread history: Turn 1 was about Apple (AAPL)
     prev_user = {"role": "user", "content": "What was Apple revenue in 2024?"}
     prev_asst = {"role": "assistant", "content": "Apple revenue was $391,035M [^1]."}
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None,
         data=[prev_user, prev_asst]
     )
 
@@ -508,7 +510,7 @@ async def test_stream_mixed_query_microsoft_and_inflation(save) -> None:
     )
 
     mock_client = MagicMock()
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None, data=[])
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [p]
@@ -566,7 +568,7 @@ async def test_stream_orchestrated_turn_yields_suggested_followups(save) -> None
     """Verifies that suggested_followups in GroundedAnswer are yielded via SSE and stored in metadata."""
     thread_id = uuid.uuid4()
     mock_client = MagicMock()
-    mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
+    mock_client.table().select().eq().order().order().range().execute.return_value = MagicMock(count=None, data=[])
     passage = _mock_passage(uuid.uuid4()).model_copy(
         update={
             "ticker": "MSFT",

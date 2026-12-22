@@ -1,6 +1,7 @@
 """Database access functions for chat threads and messages."""
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -73,6 +74,22 @@ def create_thread(
     return data[0]
 
 
+def _pages(query: Callable[[], Any]) -> list[dict[str, Any]]:
+    """Advance by the returned count even when PostgREST caps a page early."""
+    rows = []
+    total = None
+    while True:
+        page = query().range(len(rows), len(rows) + 499).execute()
+        batch = page.data or []
+        if total is None:
+            total = page.count
+        elif page.count != total or not batch:
+            raise RuntimeError("History changed while loading pages")
+        rows.extend(batch)
+        if total is None or len(rows) >= total:
+            return rows
+
+
 def list_threads(
     client: Client,
     user_id: uuid.UUID,
@@ -84,15 +101,22 @@ def list_threads(
     By default, excludes archived threads and sorts pinned threads first,
     then by updated_at descending.
     """
-    query = client.table("chat_threads").select("*").eq("user_id", str(user_id))
-    if only_archived:
-        query = query.eq("is_archived", True)
-    elif not include_archived:
-        query = query.eq("is_archived", False)
 
-    query = query.order("is_pinned", desc=True).order("updated_at", desc=True)
-    response = query.execute()
-    return response.data if response else None or []
+    def query():
+        selected = (
+            client.table("chat_threads")
+            .select("*", count="exact")
+            .eq("user_id", str(user_id))
+        )
+        if only_archived or not include_archived:
+            selected = selected.eq("is_archived", only_archived)
+        return (
+            selected.order("is_pinned", desc=True)
+            .order("updated_at", desc=True)
+            .order("id")
+        )
+
+    return _pages(query)
 
 
 def get_thread(client: Client, thread_id: uuid.UUID) -> dict[str, Any] | None:
@@ -172,14 +196,15 @@ def list_messages(
 ) -> list[dict[str, Any]]:
     """List all messages in a thread in chronological order, with relational embedded citations."""
     select_query = f"*,{_CITATIONS}" if include_citations else "*"
-    response = (
-        client.table("chat_messages")
-        .select(select_query)
-        .eq("thread_id", str(thread_id))
-        .order("created_at", desc=False)
-        .execute()
+    data = _pages(
+        lambda: (
+            client.table("chat_messages")
+            .select(select_query, count="exact")
+            .eq("thread_id", str(thread_id))
+            .order("created_at")
+            .order("id")
+        )
     )
-    data = response.data if response else None or []
     if include_citations:
         for m in data:
             raw_cits = m.pop("message_citations", []) or []

@@ -388,6 +388,21 @@ async def _execute_retrieval(
         expand_neighbors=expand_neighbors,
     )
 
+def _recent_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep prompt order and the newest saved answer per prompt."""
+    turns = {}
+    current = None
+    for index, row in enumerate(rows):
+        if row["role"] == "user":
+            current = str(row.get("id", index))
+            turns[current] = [row]
+        elif row["role"] == "assistant":
+            parent = (row.get("ai_sdk_metadata") or {}).get("parent_user_message_id", current)
+            if isinstance(parent, str) and parent in turns:
+                turns[parent][1:] = [row]
+    return [row for turn in turns.values() for row in turn if row.get("content")][-6:]
+
+
 async def orchestrate_turn(
     client: Client,
     thread_id: uuid.UUID,
@@ -407,11 +422,10 @@ async def orchestrate_turn(
     )
 
     # 2. Classify intent and conditionally run Phase 5 hybrid retrieval
-    history_records = await asyncio.to_thread(list_messages, client=client, thread_id=thread_id)
-    prior_messages = [
-        m for m in history_records
-        if m.get("content") and m.get("content").strip() != user_content.strip()
-    ][-6:]
+    history_records = await asyncio.to_thread(
+        list_messages, client=client, thread_id=thread_id, include_citations=False
+    )
+    prior_messages = _recent_turns(history_records)
     intent = _classify_query_intent(user_content, prior_messages)
     is_filing_query = intent.startswith("sec_filing_rag")
 
@@ -623,8 +637,10 @@ async def stream_orchestrated_turn(
 
     # 0. Multi-turn conversation memory: Fetch prior messages in thread
     if prior_history is None:
-        prior_history = await asyncio.to_thread(list_messages, client=client, thread_id=thread_id)
-    prior_messages = [m for m in prior_history if m.get("content")][-6:]
+        prior_history = await asyncio.to_thread(
+            list_messages, client=client, thread_id=thread_id, include_citations=False
+        )
+    prior_messages = _recent_turns(prior_history)
 
     # Classify query intent across Meridian 6-Gate Architecture
     intent = _classify_query_intent(user_content, prior_messages)

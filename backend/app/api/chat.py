@@ -89,7 +89,6 @@ class FullThreadShare(ConfirmedShare):
     message_ids: list[uuid.UUID] | None = Field(
         default=None,
         min_length=1,
-        max_length=500,
         validation_alias=AliasChoices("messageIds", "message_ids"),
     )
 
@@ -146,7 +145,8 @@ async def list_threads(
 ) -> list[dict[str, Any]]:
     """List all chat threads belonging to the authenticated user."""
     client = get_service_role_client()
-    return chats.list_threads(
+    return await run_in_threadpool(
+        chats.list_threads,
         client=client,
         user_id=user.id,
         only_archived=archived,
@@ -225,7 +225,7 @@ async def list_thread_messages(
     client = get_service_role_client()
     await _owned_thread(client, thread_id, user.id)
 
-    return chats.list_messages(client=client, thread_id=thread_id)
+    return await run_in_threadpool(chats.list_messages, client, thread_id)
 
 
 @router.get("/messages/{message_id}/citations")
