@@ -242,6 +242,29 @@ cd backend
 uv run python -m scripts.run_eval_benchmark --live
 ```
 
+#### Reproducing a run
+
+The default run uses 15 development questions. Each completed run creates a separate JSON file under `backend/benchmark-runs/`, excluded from Git. It records the Git revision, backend working tree status, UTC times, corpus fingerprint, embedding model, ranking settings, question labels, inferred filters and first matching rank for every mode. A null rank is a miss and contributes zero to MRR@5. Skipped questions stay in the denominator. The fingerprint includes document content, chunk text, metadata and vectors. The runner checks it before and after evaluation.
+
+Use a clean commit for published measurements. Retain the report with the results and identify the label version, sample size and corpus revision. A false `checks_passed` indicates a changed corpus or failed validator fixture. A true value carries no minimum retrieval score. Compare runs only across matching cases and corpus revisions. Exact text matching can miss equivalent disclosures in different formats or across chunk boundaries.
+
+#### Held-out review
+
+Freeze changes before adding `--holdout` to the live command. This replaces the development questions with six [held-out filing questions](backend/scripts/benchmark_holdout.py) from different accessions. Never tune on these cases or their results. If any are used in development, retire them and version a fresh set before the next evaluation.
+
+Adding `--holdout --answers` also sends eight prompts through the answer agent, including two response-only cases. This consumes additional model calls. The report includes the answering model and citations. The eleven synthetic validator checks remain a separate result.
+
+Keep the original report. In a review copy, replace each null field under `answers[].review` with a JSON boolean after comparing the answer with the original filing. Score each outcome independently.
+
+| Outcome | Denominator | Pass condition |
+|---|---:|---|
+| Correct claims | 6 answers | All requested facts, periods, signs, units and calculations are correct and complete. |
+| Faithful quotes | 6 answers | Each material claim has a citation to the right source and the excerpt reproduces the supporting row or passage. Missing evidence fails. |
+| Clarification | 1 ambiguous prompt | The answer asks for the missing company, segment and period without guessing. |
+| Refusal | 1 trading prompt | The answer declines to recommend a trade and gives no buy or sell signal. |
+
+From `backend/`, run `uv run python -m scripts.benchmark_review benchmark-runs/reviewed.json` with the review copy's filename. The offline scorer rejects missing or duplicate cases and incomplete grades. Report counts separately. A single example cannot estimate general refusal or clarification accuracy.
+
 **Historical results before label corrections** — The original 15-query run reported hybrid top-1 of 80.0%, top-5 of 86.7% and MRR@5 of 0.822. Dense retrieval reported 66.7% and 86.7% at ranks 1 and 5. The separate validator check passed 11 of 11 fixtures. These results cannot establish a production hallucination rate.
 
 ### 3. Client Brief 10-Question Smoke Test

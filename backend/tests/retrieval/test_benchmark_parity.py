@@ -125,14 +125,28 @@ async def test_skipped_chat_stays_in_denominator(pipeline):
     }
 
 
-def test_failed_grounding_exits_nonzero(pipeline, monkeypatch):
+@pytest.mark.parametrize(("stable", "passed"), [(True, 10), (False, 11), (True, 11)])
+def test_cli_records_outcome(pipeline, monkeypatch, stable, passed):
     retriever, _, _ = pipeline
     monkeypatch.setattr(sys, "argv", ["benchmark", "--live"])
     monkeypatch.setattr(bench, "Retriever", lambda: retriever)
     monkeypatch.setattr(bench, "BENCHMARK_QUERIES", bench.BENCHMARK_QUERIES[:1])
+    corpus = {"accessions": [bench.BENCHMARK_QUERIES[0].accession]}
+    monkeypatch.setattr(bench, "run_metadata", lambda _: {"corpus": corpus})
+    monkeypatch.setattr(bench, "corpus_revision", lambda _: corpus if stable else {})
+    save = Mock()
+    monkeypatch.setattr(bench, "save_run", save)
     monkeypatch.setattr(
-        bench, "run_grounding_benchmark", lambda: {"tests_passed": 10, "total": 11}
+        bench, "run_grounding_benchmark", lambda: {"tests_passed": passed, "total": 11}
     )
-    with pytest.raises(SystemExit) as exc:
+    if stable and passed == 11:
         bench.main()
-    assert exc.value.code == 1
+    else:
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 1
+    report = save.call_args.args[0]
+    assert report["checks_passed"] == (stable and passed == 11)
+    assert report["sample_size"] == len(report["queries"]) == 1
+    assert report["answers"] == []
+    assert report["queries"][0]["ranks"]["chat"] == 1

@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import uuid
+from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import Any
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
@@ -13,37 +15,71 @@ from app.retrieval.models import RetrievedPassage
 from app.retrieval.queries import search_keyword, search_semantic
 from app.retrieval.retriever import Retriever
 from scripts.benchmark_labels import BENCHMARK_QUERIES, LABEL_VERSION, EvalQuery
+from scripts.benchmark_report import (
+    BASELINE_K,
+    CANDIDATE_LIMIT,
+    corpus_revision,
+    run_metadata,
+    save_run,
+)
+
+
+def first_rank(case: EvalQuery, chunks: list[Any]) -> int | None:
+    return next(
+        (rank for rank, item in enumerate(chunks[:5], 1) if case.matches(item)), None
+    )
+
+
+def hits_at_rank(rank: int | None) -> tuple[bool, bool, bool, float]:
+    if rank is None:
+        return False, False, False, 0.0
+    return rank == 1, rank <= 3, True, 1.0 / rank
 
 
 def eval_hits(case: EvalQuery, chunks: list[Any]) -> tuple[bool, bool, bool, float]:
-    for rank, item in enumerate(chunks[:5], 1):
-        if case.matches(item):
-            return rank == 1, rank <= 3, True, 1.0 / rank
-    return False, False, False, 0.0
+    return hits_at_rank(first_rank(case, chunks))
 
 
 def raw_baselines(case: EvalQuery, retriever: Retriever) -> dict[str, list[Any]]:
     """Keep the original unexpanded comparisons separate from chat."""
     vector = retriever.embedder.embed_text(case.query)
     with retriever.engine.connect() as conn:
-        dense = search_semantic(conn, vector, ticker=case.ticker, fiscal_year=case.fiscal_year, limit=20)
-        sparse = search_keyword(conn, case.query, ticker=case.ticker, fiscal_year=case.fiscal_year, limit=20)
+        dense = search_semantic(
+            conn,
+            vector,
+            ticker=case.ticker,
+            fiscal_year=case.fiscal_year,
+            limit=CANDIDATE_LIMIT,
+        )
+        sparse = search_keyword(
+            conn,
+            case.query,
+            ticker=case.ticker,
+            fiscal_year=case.fiscal_year,
+            limit=CANDIDATE_LIMIT,
+        )
     return {
         "dense": dense,
         "sparse": sparse,
         "baseline_rrf": reciprocal_rank_fusion(
-            dense, sparse, k=60, table_boost=1.0, item_boost=1.0, top_n=5
+            dense, sparse, k=BASELINE_K, table_boost=1.0, item_boost=1.0, top_n=5
         ),
     }
 
 
 async def run_retrieval_ablation(
-    queries: list[EvalQuery], retriever: Retriever
+    queries: list[EvalQuery],
+    retriever: Retriever,
+    *,
+    records: list[dict] | None = None,
+    version: str = LABEL_VERSION,
 ) -> dict[str, dict[str, float]]:
     if not queries:
         raise ValueError("At least one evaluation case is required")
-    print(f"Retrieval ({LABEL_VERSION}, n={len(queries)})")
-    print("Only chat infers filters. All other modes receive the expected ticker and year.")
+    print(f"Retrieval ({version}, n={len(queries)})")
+    print(
+        "Only chat infers filters. All other modes receive the expected ticker and year."
+    )
     scores: dict[str, list[tuple[bool, bool, bool, float]]] = {}
     for case in queries:
         runs = await asyncio.to_thread(raw_baselines, case, retriever)
@@ -52,21 +88,32 @@ async def run_retrieval_ablation(
         )
         route = plan_retrieval(case.query, [])
         runs["chat"] = await route.retrieve(retriever)
-        print(f"Q{case.id:02d} chat: {route.intent} ticker={route.ticker} FY={route.fiscal_year}")
-        for mode, hits in runs.items():
-            scores.setdefault(mode, []).append(eval_hits(case, hits))
+        print(
+            f"Q{case.id:02d} chat: {route.intent} ticker={route.ticker} FY={route.fiscal_year}"
+        )
+        ranks = {mode: first_rank(case, hits) for mode, hits in runs.items()}
+        if records is not None:
+            records.append(
+                {"case": asdict(case), "route": asdict(route), "ranks": ranks}
+            )
+        for mode, rank in ranks.items():
+            scores.setdefault(mode, []).append(hits_at_rank(rank))
 
     summary = {}
     print(f"{'Mode':<18} {'Hit@1 %':>9} {'Hit@3 %':>9} {'Hit@5 %':>9} {'MRR@5':>8}")
     for mode, rows in scores.items():
-        first, third, fifth, rr = (sum(column) / len(queries) for column in zip(*rows, strict=True))
+        first, third, fifth, rr = (
+            sum(column) / len(queries) for column in zip(*rows, strict=True)
+        )
         summary[mode] = {
             "hit_at_1": round(100 * first, 1),
             "hit_at_3": round(100 * third, 1),
             "hit_at_5": round(100 * fifth, 1),
             "mrr_at_5": round(rr, 3),
         }
-        print(f"{mode:<18} {first*100:9.1f} {third*100:9.1f} {fifth*100:9.1f} {rr:8.3f}")
+        print(
+            f"{mode:<18} {first * 100:9.1f} {third * 100:9.1f} {fifth * 100:9.1f} {rr:8.3f}"
+        )
     return summary
 
 
@@ -107,32 +154,90 @@ def run_grounding_benchmark() -> dict[str, Any]:
         ("Scope: Conversational Session Wrap-up", GroundedAnswer(answer="Understood! I'll be right here whenever you're ready for your next filing analysis.", citations=[], has_sufficient_evidence=True, refusal_reason=None), [], True),
     ]
 
+    outcomes = []
     total_gate_tests = len(test_cases)
     passed_gate_tests = 0
 
     for name, ans, passages, expected_valid in test_cases:
         res = validator.validate(ans, passages)
-        test_passed = (res.is_valid == expected_valid)
+        test_passed = res.is_valid == expected_valid
+        outcomes.append(
+            {"name": name, "expected": expected_valid, "actual": res.is_valid}
+        )
         if test_passed:
             passed_gate_tests += 1
         status = "[PASS]" if test_passed else "[FAIL]"
-        print(f"  {status} {name:<46} (Expected: {expected_valid!s:<5} | Actual: {res.is_valid!s:<5})")
+        print(
+            f"  {status} {name:<46} (Expected: {expected_valid!s:<5} | Actual: {res.is_valid!s:<5})"
+        )
 
     pass_pct = (passed_gate_tests / total_gate_tests) * 100
     print("-" * 84)
-    print(f"4-Gate Verification Accuracy: {pass_pct:.1f}% ({passed_gate_tests}/{total_gate_tests} tests verified)")
+    print(
+        f"4-Gate Verification Accuracy: {pass_pct:.1f}% ({passed_gate_tests}/{total_gate_tests} tests verified)"
+    )
     print("-" * 84)
-    return {"gate_pass_rate": pass_pct, "tests_passed": passed_gate_tests, "total": total_gate_tests}
+    return {
+        "fixtures": outcomes,
+        "gate_pass_rate": pass_pct,
+        "tests_passed": passed_gate_tests,
+        "total": total_gate_tests,
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", required=True, action="store_true",
-                        help="Allow database searches and embedding calls")
-    parser.parse_args()
-    asyncio.run(run_retrieval_ablation(BENCHMARK_QUERIES, Retriever()))
+    parser.add_argument(
+        "--live",
+        required=True,
+        action="store_true",
+        help="Allow database searches and embedding calls",
+    )
+    parser.add_argument(
+        "--holdout", action="store_true", help="Use only the frozen evaluation set"
+    )
+    parser.add_argument(
+        "--answers",
+        action="store_true",
+        help="Also generate held-out responses for manual review",
+    )
+    args = parser.parse_args()
+    if args.answers and not args.holdout:
+        parser.error("--answers requires --holdout")
+    cases, version = BENCHMARK_QUERIES, LABEL_VERSION
+    if args.holdout:
+        from scripts.benchmark_holdout import HOLDOUT, HOLDOUT_VERSION
+
+        cases, version = HOLDOUT, HOLDOUT_VERSION
+
+    retriever = Retriever()
+    report = run_metadata(retriever)
+    missing = {q.accession for q in cases} - set(report["corpus"]["accessions"])
+    if missing:
+        raise SystemExit(f"Missing benchmark filings: {sorted(missing)}")
+    report.update(label_version=version, sample_size=len(cases), queries=[], answers=[])
+    report["retrieval"] = asyncio.run(
+        run_retrieval_ablation(
+            cases, retriever, records=report["queries"], version=version
+        )
+    )
     grounding = run_grounding_benchmark()
-    if grounding["tests_passed"] != grounding["total"]:
+    report["validator_fixtures"] = grounding
+    if args.answers:
+        from scripts.benchmark_review import capture_answers
+
+        report["answers"] = asyncio.run(capture_answers(retriever))
+
+    report["answer_sample_size"] = len(report["answers"])
+    report["finished_utc"] = datetime.now(UTC).isoformat()
+    report["corpus_stable"] = corpus_revision(retriever.engine) == report["corpus"]
+    report["checks_passed"] = (
+        report["corpus_stable"] and grounding["tests_passed"] == grounding["total"]
+    )
+    if not report["corpus_stable"]:
+        print("Indexed corpus changed during this run. Discard the retrieval scores.")
+    print(f"Report: {save_run(report)}")
+    if not report["checks_passed"]:
         raise SystemExit(1)
 
 
