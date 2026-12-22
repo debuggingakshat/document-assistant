@@ -15,8 +15,15 @@ interface UseChatStreamOptions {
   threadId: string | undefined
 }
 
+interface Submission {
+  content: string
+  model: string
+  options: { parentUserMessageId?: string; editMessageId?: string; requestId: string }
+}
+
 export function useChatStream({ threadId }: UseChatStreamOptions) {
   const { threadMessagesCache } = useOutletContext<ChatLayoutContext>()
+  const historyGeneration = useRef(0)
   const activeRequest = useRef<AbortController | null>(null)
 
   useEffect(() => () => activeRequest.current?.abort(), [])
@@ -25,7 +32,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null)
-  const [failedPromptId, setFailedPromptId] = useState<string | null>(null)
+  const [failed, setFailed] = useState<Submission | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // Track the current active thread ID (initialized from route or set when draft creates a thread)
@@ -38,10 +45,10 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
   // Automatically keep in-memory cache fresh for instant switches
   useEffect(() => {
-    if (activeThreadId && messages.length > 0) {
+    if (activeThreadId && !isStreaming && messages.length > 0) {
       threadMessagesCache.set(activeThreadId, messages)
     }
-  }, [activeThreadId, messages, threadMessagesCache])
+  }, [activeThreadId, isStreaming, messages, threadMessagesCache])
 
   // Universal reset listener: when user clicks "New Research Thread", clear all session state
   useEffect(() => {
@@ -49,6 +56,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       activeRequest.current?.abort()
       activeRequest.current = null
       setMessages([])
+      setFailed(null)
       setActiveThreadId(undefined)
       setIsLoading(false)
       setIsStreaming(false)
@@ -91,11 +99,12 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     }
 
     let isMounted = true
+    const generation = historyGeneration.current
 
     // Citations are now directly embedded in the single backend payload (N+1 cascade eliminated)
     listMessages(threadId)
       .then((history) => {
-        if (!isMounted) return
+        if (!isMounted || generation !== historyGeneration.current) return
         const enrichedHistory = history.map((msg) => ({
           ...msg,
           suggested_followups:
@@ -110,7 +119,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         setError(null)
       })
       .catch((err) => {
-        if (isMounted) {
+        if (isMounted && generation === historyGeneration.current) {
           threadMessagesCache.delete(threadId)
           setMessages([])
           setError(err instanceof Error ? err.message : "Failed to load messages")
@@ -127,20 +136,25 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     async (
       content: string,
       modelOverride?: string,
-      options?: { parentUserMessageId?: string; editMessageId?: string }
+      options?: { parentUserMessageId?: string; editMessageId?: string; requestId?: string }
     ) => {
       const trimmed = content.trim()
       if (!trimmed || isStreaming || activeRequest.current) return
       const request = new AbortController()
       activeRequest.current = request
+      historyGeneration.current++
+      setIsLoading(false)
 
       setError(null)
-      setFailedPromptId(null)
+      setFailed(null)
       setPipelineStatus({
         stage: "searching",
         message: "Searching SEC 10-K filings with hybrid keyword & vector retrieval...",
       })
 
+      const requestId = options?.requestId ?? crypto.randomUUID()
+      const model = modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash"
+      const submission = { content: trimmed, model, options: { ...options, requestId } }
       const parentUserMessageId = options?.parentUserMessageId
       const editMessageId = options?.editMessageId
       const userMessageId = parentUserMessageId || editMessageId || `user-${Date.now()}`
@@ -160,7 +174,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         suggested_followups: [],
         ai_sdk_metadata: {
           parent_user_message_id: userMessageId,
-          model: modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash",
+          model,
         },
       }
 
@@ -221,6 +235,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         } catch (err) {
           if (request.signal.aborted) return
           activeRequest.current = null
+          setFailed(submission)
           setError(err instanceof Error ? err.message : "Failed to initialize research thread")
           setMessages((prev) =>
             prev.filter((m) => m.id !== assistantMessageId && m.id !== userMessageId)
@@ -231,7 +246,9 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         }
       }
 
-      let savedPromptId: string | null = null
+      let committed = false
+      let finished = false
+      let retryable = true
       try {
         const token = await getAccessToken()
         if (request.signal.aborted) return
@@ -248,14 +265,18 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           headers,
           body: JSON.stringify({
             threadId: targetThreadId,
+            requestId,
+            confirmEdit: Boolean(editMessageId),
+            lastMessageId: editMessageId ? messages.at(-1)?.id : undefined,
             messages: [{ role: "user", content: trimmed }],
-            model: modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash",
+            model,
             parentUserMessageId,
             editMessageId,
           }),
         })
 
         if (!response.ok) {
+          retryable = response.status >= 500 || response.status === 429
           const errorData = await response.json().catch(() => null)
           const message = errorData?.detail || `Server returned ${response.status}`
           throw new Error(message)
@@ -282,6 +303,10 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
           for (const line of lines) {
             if (!line) continue
+
+            if (line.startsWith("d:")) {
+              finished = JSON.parse(line.slice(2)).finishReason === "stop"
+            }
 
             if (line.startsWith("3:")) {
               const message: unknown = JSON.parse(line.slice(2))
@@ -314,7 +339,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
                 if (Array.isArray(dataArr)) {
                   for (const item of dataArr) {
                     if (item.type === "user_message" && typeof item.messageId === "string") {
-                      savedPromptId = item.messageId
+                      committed = true
                       setMessages((prev) => prev.map((m) => {
                         if (m.id === userMessageId) return { ...m, id: item.messageId }
                         if (m.id !== assistantMessageId) return m
@@ -401,6 +426,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           }
         }
 
+        if (!finished || !committed) throw new Error("The answer stream ended early.")
+
         // Inform application that stream finished to trigger title & thread synchronization
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -412,13 +439,28 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       } catch (err) {
         if (request.signal.aborted) return
         const errMsg = err instanceof Error ? err.message : "Failed to send message"
-        setError(errMsg)
-        setFailedPromptId(savedPromptId)
-        if (!savedPromptId) {
-          setMessages(messages)
-        } else {
-          setMessages((prev) => prev.filter((m) => m.id !== assistantMessageId))
+        // A lost response can follow a successful commit. Recover the saved
+        // conversation before offering a retry with the same submission ID.
+        setMessages(messages)
+        try {
+          const history = await listMessages(targetThreadId)
+          if (request.signal.aborted) return
+          threadMessagesCache.set(targetThreadId, history)
+          setMessages(history)
+          if (committed || history.at(-1)?.id !== messages.at(-1)?.id) {
+            setError("The stream stopped. The latest saved conversation is shown.")
+            window.dispatchEvent(new CustomEvent("meridian_stream_finished", {
+              detail: { threadId: targetThreadId },
+            }))
+            return
+          }
+        } catch {
+          if (request.signal.aborted) return
+          setError("Could not verify the saved conversation. Reload before continuing.")
+          return
         }
+        setError(errMsg)
+        if (retryable) setFailed(submission)
       } finally {
         if (activeRequest.current === request) {
           activeRequest.current = null
@@ -427,7 +469,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         }
       }
     },
-    [activeThreadId, threadId, isStreaming, messages]
+    [activeThreadId, threadId, isStreaming, messages, threadMessagesCache]
   )
 
   return {
@@ -436,7 +478,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     isStreaming,
     pipelineStatus,
     error,
-    failedPromptId,
+    retry: failed ? () => void sendMessage(failed.content, failed.model, failed.options) : null,
     sendMessage,
   }
 }

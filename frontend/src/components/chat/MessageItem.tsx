@@ -95,6 +95,10 @@ export const MessageItem = memo(function MessageItem({
       setIsEditing(false)
       return
     }
+    if (!window.confirm(
+      "Replace this prompt, all its answer versions, and the rest of the conversation? " +
+      "This cannot be undone after the new answer is saved."
+    )) return
     setIsEditing(false)
     if (message.id) onEditPrompt?.(message.id, trimmed)
   }
