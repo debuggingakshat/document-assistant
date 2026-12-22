@@ -197,7 +197,9 @@ FILING_METRIC_TERMS = [
     r"\br&d\s+expense\b",
     r"\b10[- ]?k\b",
     r"\bannual\s+report\b",
-    r"\bsec\s+filing\b",
+    r"\bsec\s+filings?\b",
+    r"\brisk[- ]factor\s+language\b",
+    r"\bfilings\s+(?:prove|show|establish|disclose|report)\b",
 ]
 
 GENERAL_FINANCE_KEYWORDS = [

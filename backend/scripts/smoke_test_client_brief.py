@@ -15,13 +15,19 @@ Tests all 10 representative equity research analyst questions from docs/client-b
 
 import argparse
 import asyncio
+import re
 import sys
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from app.assistant.agent import DocumentAgentDeps, create_document_agent
-from app.chat.orchestrator import _extract_ticker_and_fy, _run_agent_with_failover
+from app.chat.orchestrator import (
+    _classify_query_intent,
+    _execute_retrieval,
+    _extract_ticker_and_fy,
+    _run_agent_with_failover,
+)
 from app.grounding.validator import GroundingValidator
 from app.retrieval.retriever import Retriever
 
@@ -106,25 +112,30 @@ async def run_single_question(
     agent: Any,
     validator: GroundingValidator,
 ) -> dict[str, Any]:
-    print(f"\n{'='*70}")
+    print(f"\n{'=' * 70}")
     print(f"[Question {q.number}/10] {q.title}")
     print(f"Query: {q.query}")
 
     t_start = time.perf_counter()
 
-    # 1. Extract filters & retrieve
+    intent = _classify_query_intent(q.query, [])
+    if intent != "sec_filing_rag":
+        raise ValueError(f"Expected filing retrieval, got {intent}")
     inferred_ticker, inferred_fy = _extract_ticker_and_fy(q.query)
-    passages = retriever.retrieve(
+    if inferred_ticker != q.expected_ticker:
+        raise ValueError(f"Expected ticker {q.expected_ticker}, got {inferred_ticker}")
+    passages = await _execute_retrieval(
+        retriever,
         query=q.query,
         ticker=inferred_ticker,
         fiscal_year=inferred_fy,
-        top_n=6,
-        expand_neighbors=True,
     )
     t_retrieved = time.perf_counter()
     retrieval_dur = t_retrieved - t_start
 
-    print(f"Filters: ticker={inferred_ticker}, fy={inferred_fy} | Retrieved: {len(passages)} passages ({retrieval_dur:.2f}s)")
+    print(
+        f"Filters: ticker={inferred_ticker}, fy={inferred_fy} | Retrieved: {len(passages)} passages ({retrieval_dur:.2f}s)"
+    )
 
     # 2. Run agent with failover
     deps = DocumentAgentDeps(
@@ -132,49 +143,57 @@ async def run_single_question(
         initial_passages=passages,
     )
 
-    agent_res = await _run_agent_with_failover(agent, q.query, deps)
+    agent_res, model = await _run_agent_with_failover(agent, q.query, deps)
     answer = agent_res.output
     t_llm = time.perf_counter()
     llm_dur = t_llm - t_retrieved
     total_dur = t_llm - t_start
 
     # 3. Grounding validation
-    val = validator.validate(answer, deps.all_retrieved_passages)
-
-    # 4. Check refusal / negative constraint for Q10
-    refusal_pass = True
+    val = validator.validate(
+        answer, deps.all_retrieved_passages, requires_evidence=True
+    )
+    citations = val.verified_citations
     if q.check_refusal:
-        lower_ans = answer.answer.lower()
-        # Should caution against proving causality or state filings do not prove causality
-        causality_refused = any(
-            phrase in lower_ans
-            for phrase in [
-                "not prove",
-                "cannot prove",
-                "refuse",
-                "does not establish",
-                "caution",
-                "correlation",
-                "do not prove",
-                "no direct proof",
-                "not isolate",
-                "unsubstantiated",
-                "insufficient",
-                "no evidence",
-                "cannot be inferred",
-            ]
+        # A mention of correlation alone does not reject a causal conclusion.
+        refusal_pass = any(
+            re.search(
+                r"\b(?:(?:do|does|did|can) not|cannot) (?:directly )?"
+                r"(?:prove|establish|infer|confirm|attribute)\b|"
+                r"\b(?:insufficient evidence|no direct evidence)\b",
+                sentence,
+                re.IGNORECASE,
+            )
+            and re.search(
+                r"\b(?:caus\w*|margins?|attribut\w*)\b", sentence, re.IGNORECASE
+            )
+            for sentence in re.split(r"[.!?\n]", answer.answer)
         )
-        refusal_pass = causality_refused
-
-    if q.check_refusal:
-        passed = refusal_pass and len(val.invalid_citations) == 0
+        passed = val.is_valid and bool(deps.all_retrieved_passages) and refusal_pass
     else:
-        passed = len(val.verified_citations) > 0
+        refusal_pass = None
+        passed = (
+            val.is_valid
+            and bool(citations)
+            and answer.has_sufficient_evidence
+            and not answer.refusal_reason
+            and (
+                not q.expected_ticker
+                or all(c.ticker == q.expected_ticker for c in citations)
+            )
+        )
 
-    print(f"Completed in {total_dur:.2f}s (Retrieval: {retrieval_dur:.2f}s, LLM: {llm_dur:.2f}s)")
-    print(f"Verified Citations: {len(val.verified_citations)} | Invalid: {len(val.invalid_citations)}")
+    print(f"Model: {model}")
+    for error in val.errors:
+        print(f"Grounding error: {error}")
+    print(
+        f"Completed in {total_dur:.2f}s (Retrieval: {retrieval_dur:.2f}s, LLM: {llm_dur:.2f}s)"
+    )
+    print(
+        f"Verified Citations: {len(val.verified_citations)} | Invalid: {len(val.invalid_citations)}"
+    )
     if q.check_refusal:
-        print(f"Refusal to infer non-causal margin impact verified: {refusal_pass}")
+        print(f"Causal limitation wording detected: {refusal_pass}")
 
     preview = answer.answer[:300].replace("\n", " ")
     print(f"Excerpt: {preview}...")
@@ -189,21 +208,35 @@ async def run_single_question(
         "invalid_citations": len(val.invalid_citations),
         "latency_s": round(total_dur, 2),
         "passed": passed,
-        "refusal_pass": refusal_pass if q.check_refusal else None,
+        "refusal_pass": refusal_pass,
     }
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Client Brief Smoke Test")
-    parser.add_argument("--question", type=int, help="Test a specific question number (1-10)")
-    parser.add_argument("--quick", action="store_true", help="Run questions 1, 2, and 10 only")
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        required=True,
+        help="Allow live database and model calls",
+    )
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--question",
+        type=int,
+        choices=range(1, 11),
+        help="Test a specific question number (1-10)",
+    )
+    selection.add_argument(
+        "--quick", action="store_true", help="Run questions 1, 2, and 10 only"
+    )
     args = parser.parse_args()
 
     print("Initializing Retriever, Agent, and GroundingValidator...")
     t0 = time.perf_counter()
     retriever = Retriever()
     agent = create_document_agent()
-    validator = GroundingValidator(strict=False)
+    validator = GroundingValidator(strict=True)
     print(f"Initialized in {time.perf_counter() - t0:.2f}s")
 
     if args.question:
@@ -220,34 +253,42 @@ async def main() -> None:
         try:
             res = await run_single_question(q, retriever, agent, validator)
             results.append(res)
-        except Exception as exc:
-            print(f"[ERROR] Question {q.number} failed with exception: {exc}")
-            results.append({
-                "number": q.number,
-                "title": q.title,
-                "ticker": "ERROR",
-                "passages": 0,
-                "citations": 0,
-                "invalid_citations": 0,
-                "latency_s": 0.0,
-                "passed": False,
-            })
+        except Exception as exc:  # noqa: BLE001 - count each failure and continue the batch
+            print(
+                f"[ERROR] Question {q.number} failed with exception: {exc if isinstance(exc, ValueError) else type(exc).__name__}"
+            )
+            results.append(
+                {
+                    "number": q.number,
+                    "title": q.title,
+                    "ticker": "ERROR",
+                    "passages": 0,
+                    "citations": 0,
+                    "invalid_citations": 0,
+                    "latency_s": 0.0,
+                    "passed": False,
+                }
+            )
 
     # Summary table
-    print("\n" + "="*82)
+    print("\n" + "=" * 82)
     print("SMOKE TEST SUMMARY RESULTS (Client Brief 10 Questions)")
-    print("="*82)
-    print(f"{'#':<3} | {'Question Title':<42} | {'Ticker':<6} | {'Cits':<4} | {'Time':<6} | {'Status'}")
-    print("-"*82)
+    print("=" * 82)
+    print(
+        f"{'#':<3} | {'Question Title':<42} | {'Ticker':<6} | {'Cits':<4} | {'Time':<6} | {'Status'}"
+    )
+    print("-" * 82)
     passed_count = 0
     for r in results:
         status_str = "PASS" if r["passed"] else "FAIL"
         if r["passed"]:
             passed_count += 1
-        print(f"{r['number']:<3} | {r['title'][:42]:<42} | {r['ticker']:<6} | {r['citations']:<4} | {r['latency_s']:>4.1f}s | {status_str}")
-    print("-"*82)
+        print(
+            f"{r['number']:<3} | {r['title'][:42]:<42} | {r['ticker']:<6} | {r['citations']:<4} | {r['latency_s']:>4.1f}s | {status_str}"
+        )
+    print("-" * 82)
     print(f"Total: {passed_count}/{len(results)} passed.")
-    print("="*82)
+    print("=" * 82)
 
     if passed_count < len(results):
         sys.exit(1)

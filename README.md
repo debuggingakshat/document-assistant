@@ -248,10 +248,10 @@ cd backend
 - **4-Gate Grounding Pass Rate**: **100.0%** (11/11 verified, 0% ungrounded citations permitted)
 
 ### 3. Client Brief 10-Question Smoke Test
-Validates the system against all 10 analyst questions from the Meridian Research specification:
+This uses live retrieval and model calls. Quick mode runs questions 1, 2 and 10. Omit `--quick` for all ten or use `--question 6` for one. The checks cover routing, citation validity, expected tickers and causal limitation wording. They cannot establish answer completeness.
 ```bash
 cd backend
-.venv/bin/python scripts/smoke_test_client_brief.py --quick
+uv run python -m scripts.smoke_test_client_brief --live --quick
 ```
 
 ### 4. Frontend Production Build Check

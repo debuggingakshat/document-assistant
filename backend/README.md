@@ -74,8 +74,8 @@ uv run --locked --group ingest pytest -m integration --run-integration
 The following standalone scripts also use live services. Run them only with a configured test environment.
 
 ```bash
-# Run client-brief 10-question smoke test runner
-uv run python scripts/smoke_test_client_brief.py --quick
+# Run questions 1, 2 and 10. Omit --quick for all ten.
+uv run python -m scripts.smoke_test_client_brief --live --quick
 
 # Run retrieval verification
 uv run python scripts/verify_retrieval.py

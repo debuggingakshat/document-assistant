@@ -1,0 +1,141 @@
+"""Offline client brief checks with real routing, failover and citation validation."""
+
+import sys
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+
+from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.chat.orchestrator import _classify_query_intent
+from app.retrieval.models import RetrievedPassage
+from scripts import smoke_test_client_brief as smoke
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def providers(monkeypatch):
+    retriever = MagicMock()
+    retriever.retrieve_async = AsyncMock()
+    agent = MagicMock()
+    agent.run = AsyncMock()
+    monkeypatch.setattr(smoke, "Retriever", MagicMock(return_value=retriever))
+    monkeypatch.setattr(smoke, "create_document_agent", MagicMock(return_value=agent))
+    return retriever, agent
+
+
+@pytest.mark.parametrize("case", smoke.QUESTIONS, ids=lambda q: str(q.number))
+async def test_filing_route(case):
+    assert _classify_query_intent(case.query, []) == "sec_filing_rag"
+
+
+def fixture_answer(ticker):
+    text = "The company reported revenue of $100 million."
+    passage = RetrievedPassage(
+        chunk_id=uuid4(),
+        document_id=uuid4(),
+        ticker=ticker,
+        company_name=ticker,
+        fiscal_year=2024,
+        filing_type="10-K",
+        filing_date="2024-11-01",
+        chunk_index=1,
+        text=text,
+        full_context_text=text,
+        rrf_score=0.03,
+    )
+    citation = CitationItem(
+        chunk_id=passage.chunk_id,
+        ticker=ticker,
+        fiscal_year=2024,
+        citation_label="[^1]",
+        snippet=text,
+    )
+    return passage, GroundedAnswer(
+        answer="Revenue was $100 million [^1].", citations=[citation]
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "numbers"),
+    [
+        (["--quick"], [1, 2, 10]),
+        ([], list(range(1, 11))),
+        (["--question", "6"], [6]),
+    ],
+)
+async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
+    retriever, agent = providers
+    selected = [smoke.QUESTIONS[n - 1] for n in numbers]
+    passages, results = [], []
+    for case in selected:
+        passage, answer = fixture_answer(case.expected_ticker or "AAPL")
+        if case.check_refusal:
+            answer = GroundedAnswer(
+                answer="The retrieved passages do not prove causation.",
+                has_sufficient_evidence=False,
+            )
+        passages.append([passage])
+        results.append(MagicMock(output=answer))
+    retriever.retrieve_async.side_effect = passages
+    agent.run.side_effect = results
+    monkeypatch.setattr(sys, "argv", ["smoke", "--live", *args])
+    await smoke.main()
+    assert [call.args[0] for call in agent.run.await_args_list] == [
+        q.query for q in selected
+    ]
+    assert [call.kwargs for call in retriever.retrieve_async.await_args_list] == [
+        {
+            "query": q.query,
+            "ticker": q.expected_ticker,
+            "fiscal_year": None,
+            "top_n": 5,
+            "expand_neighbors": True,
+        }
+        for q in selected
+    ]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [[], ["--live", "--question", "11"], ["--live", "--quick", "--question", "1"]],
+)
+async def test_invalid_invocations_stop_before_setup(monkeypatch, providers, args):
+    monkeypatch.setattr(sys, "argv", ["smoke", *args])
+    with pytest.raises(SystemExit) as exc:
+        await smoke.main()
+    assert exc.value.code == 2
+    smoke.Retriever.assert_not_called()
+    smoke.create_document_agent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "problem", ["wrong issuer", "orphan marker", "causal claim", "wrong filter"]
+)
+async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
+    retriever, agent = providers
+    passage, answer = fixture_answer("AMZN" if problem == "wrong issuer" else "AAPL")
+    case = smoke.QUESTIONS[0]
+    if problem == "orphan marker":
+        answer.answer += " Missing source [^2]."
+    if problem == "causal claim":
+        case = smoke.QUESTIONS[-1]
+        answer.answer += " Correlation proves generative AI improved margins."
+    if problem == "wrong filter":
+        monkeypatch.setattr(smoke, "_extract_ticker_and_fy", lambda _: (None, None))
+    retriever.retrieve_async.return_value = [passage]
+    agent.run.return_value = MagicMock(output=answer)
+    monkeypatch.setattr(
+        sys, "argv", ["smoke", "--live", "--question", str(case.number)]
+    )
+    with pytest.raises(SystemExit) as exc:
+        await smoke.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr().out
+    if problem == "wrong filter":
+        assert "Expected ticker" in output
+    else:
+        assert "Status: [FAIL]" in output
+    if problem == "orphan marker":
+        assert "Grounding error" in output
