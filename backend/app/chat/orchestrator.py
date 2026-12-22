@@ -10,7 +10,6 @@ from typing import Any
 
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import UsageLimitExceeded
-from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
@@ -32,13 +31,8 @@ from app.chat.streaming import (
     format_ai_sdk_text_part,
 )
 from app.config import get_gemini_api_keys
-from app.database.chats import (
-    get_thread,
-    list_messages,
-    save_citations,
-    save_message,
-    update_thread,
-)
+from app.database.chats import list_messages
+from app.database.turns import TurnWrite, save_turn
 from app.grounding.evidence import covered_tickers
 from app.grounding.validator import GroundingValidator, ValidationResult
 from app.logging import get_logger
@@ -398,10 +392,10 @@ async def orchestrate_turn(
     client: Client,
     thread_id: uuid.UUID,
     user_content: str,
+    write: TurnWrite,
     retriever: Retriever | None = None,
     validator: GroundingValidator | None = None,
     agent_override: Any | None = None,
-    user_metadata: dict[str, Any] | None = None,
     model_name: str | None = None,
     parent_user_message_id: uuid.UUID | None = None,
 ) -> TurnResult:
@@ -412,21 +406,8 @@ async def orchestrate_turn(
         model=get_llm_model(model_name) if model_name else None
     )
 
-    # 1. Persist user message (reuse parent if regenerating)
-    if parent_user_message_id:
-        user_msg_id = parent_user_message_id
-    else:
-        user_msg = save_message(
-            client=client,
-            thread_id=thread_id,
-            role="user",
-            content=user_content,
-            ai_sdk_metadata=user_metadata,
-        )
-        user_msg_id = uuid.UUID(str(user_msg["id"]))
-
     # 2. Classify intent and conditionally run Phase 5 hybrid retrieval
-    history_records = list_messages(client=client, thread_id=thread_id)
+    history_records = await asyncio.to_thread(list_messages, client=client, thread_id=thread_id)
     prior_messages = [
         m for m in history_records
         if m.get("content") and m.get("content").strip() != user_content.strip()
@@ -497,22 +478,13 @@ async def orchestrate_turn(
     }
     if not val_result.is_valid:
         asst_metadata["grounding_failed"] = True
-    if parent_user_message_id:
-        asst_metadata["parent_user_message_id"] = str(parent_user_message_id)
-
-    asst_msg = save_message(
-        client=client,
-        thread_id=thread_id,
-        role="assistant",
-        content=final_answer_text,
-        ai_sdk_metadata=asst_metadata,
-    )
-    asst_msg_id = uuid.UUID(str(asst_msg["id"]))
-
-    # 6. Persist citations in message_citations
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
     citation_payloads = _citation_rows(grounded_answer, passage_by_id)
-    saved_citations = save_citations(client, asst_msg_id, citation_payloads)
+    user_msg_id, asst_msg_id, saved_citations = await asyncio.to_thread(
+        save_turn, write=write, thread_id=thread_id, parent=parent_user_message_id,
+        prompt=user_content, content=final_answer_text, ai_sdk_metadata=asst_metadata,
+        citations=citation_payloads,
+    )
 
     return TurnResult(
         user_message_id=user_msg_id,
@@ -554,18 +526,12 @@ def _is_low_information_greeting(text: str) -> bool:
 
 
 async def maybe_generate_thread_title(
-    client: Client,
-    thread_id: uuid.UUID,
+    current_title: str | None,
     user_content: str,
-    model_name: str | None = None,
 ) -> str | None:
-    """Generate a crisp 3-5 word title for untitled or greeting-titled threads using fast LLM summarization with semantic gating."""
+    """Propose a title without modifying the thread before its answer commits."""
     try:
-        thread = get_thread(client, thread_id)
-        if not thread:
-            return None
-
-        current_title = (thread.get("title") or "").strip()
+        current_title = (current_title or "").strip()
         is_placeholder_or_greeting = (
             not current_title
             or current_title in ("", "Untitled Analysis", "Untitled Thread", "New Thread")
@@ -628,8 +594,6 @@ async def maybe_generate_thread_title(
         if not clean_title:
             return None
 
-        update_thread(client, thread_id, title=clean_title)
-        logger.info("thread_named")
         return clean_title
     except Exception as e:
         logger.warning("thread_naming_failed", error_type=type(e).__name__)
@@ -640,14 +604,15 @@ async def stream_orchestrated_turn(
     client: Client,
     thread_id: uuid.UUID,
     user_content: str,
+    write: TurnWrite,
     retriever: Retriever | None = None,
     validator: GroundingValidator | None = None,
     agent_override: Any | None = None,
-    user_metadata: dict[str, Any] | None = None,
     model_name: str | None = None,
     parent_user_message_id: uuid.UUID | None = None,
     prior_history: list[dict[str, Any]] | None = None,
     retitle: bool = False,
+    current_title: str | None = None,
 ) -> AsyncIterator[str]:
     """Execute turn with progressive technical status updates and stream SSE events to frontend."""
     retriever = retriever or Retriever()
@@ -658,7 +623,7 @@ async def stream_orchestrated_turn(
 
     # 0. Multi-turn conversation memory: Fetch prior messages in thread
     if prior_history is None:
-        prior_history = list_messages(client=client, thread_id=thread_id)
+        prior_history = await asyncio.to_thread(list_messages, client=client, thread_id=thread_id)
     prior_messages = [m for m in prior_history if m.get("content")][-6:]
 
     # Classify query intent across Meridian 6-Gate Architecture
@@ -704,29 +669,8 @@ async def stream_orchestrated_turn(
     title_task: asyncio.Task[str | None] | None = None
     if not parent_user_message_id or retitle:
         title_task = asyncio.create_task(
-            maybe_generate_thread_title(
-                client=client,
-                thread_id=thread_id,
-                user_content=user_content,
-                model_name=model_name,
-            )
+            maybe_generate_thread_title(None if retitle else current_title, user_content)
         )
-
-    # 1. Persist user message (reuse parent if regenerating)
-    if parent_user_message_id:
-        user_msg_id = parent_user_message_id
-    else:
-        user_msg = save_message(
-            client=client,
-            thread_id=thread_id,
-            role="user",
-            content=user_content,
-            ai_sdk_metadata=user_metadata,
-        )
-        user_msg_id = uuid.UUID(str(user_msg["id"]))
-
-    prompt_event = {"type": "user_message", "messageId": str(user_msg_id)}
-    yield f"2:[{json.dumps(prompt_event)}]\n"
 
     active_llm_name = model_name or "gemini-3-flash-preview"
     target_primary_name = MODEL_ALIASES.get(active_llm_name, active_llm_name)
@@ -904,21 +848,24 @@ async def stream_orchestrated_turn(
     }
     if not val_result.is_valid:
         asst_metadata["grounding_failed"] = True
-    asst_metadata["parent_user_message_id"] = str(user_msg_id)
-
-    asst_msg = save_message(
-        client=client,
-        thread_id=thread_id,
-        role="assistant",
-        content=final_answer_text,
-        ai_sdk_metadata=asst_metadata,
-    )
-    asst_msg_id = uuid.UUID(str(asst_msg["id"]))
-
-    # 6. Persist citations in message_citations
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
     citation_payloads = _citation_rows(grounded_answer, passage_by_id)
-    saved_citations = save_citations(client, asst_msg_id, citation_payloads)
+    generated_title = None
+    if title_task:
+        try:
+            generated_title = await asyncio.wait_for(title_task, timeout=4.0)
+        except TimeoutError:
+            logger.info("title_deferred")
+    if retitle and not generated_title:
+        generated_title = "Untitled Analysis"
+    user_msg_id, asst_msg_id, saved_citations = await asyncio.to_thread(
+        save_turn, write=write, thread_id=thread_id, parent=parent_user_message_id,
+        prompt=user_content, content=final_answer_text, ai_sdk_metadata=asst_metadata,
+        citations=citation_payloads,
+        title=generated_title,
+    )
+    prompt_event = {"type": "user_message", "messageId": str(user_msg_id)}
+    yield f"2:[{json.dumps(prompt_event)}]\n"
 
     # Step 5: Complete status
     if not val_result.is_valid:
@@ -1014,19 +961,11 @@ async def stream_orchestrated_turn(
             }
             yield f"2:[{json.dumps(citation_data)}]\n"
 
-    # 9. Yield auto-generated thread title if ready
-    if title_task:
-        try:
-            generated_title = await asyncio.wait_for(title_task, timeout=4.0)
-            if generated_title:
-                title_payload = {
-                    "type": "thread_title",
-                    "threadId": str(thread_id),
-                    "title": generated_title,
-                }
-                yield f"2:[{json.dumps(title_payload)}]" + chr(10)
-        except Exception:
-            pass
+    if generated_title:
+        title_payload = {
+            "type": "thread_title", "threadId": str(thread_id), "title": generated_title
+        }
+        yield f"2:[{json.dumps(title_payload)}]\n"
 
     # 9.5 Yield suggested follow-up prompts
     if followup_suggestions:

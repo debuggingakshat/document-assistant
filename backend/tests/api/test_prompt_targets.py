@@ -16,7 +16,12 @@ def turn(monkeypatch):
     db = Mock()
     monkeypatch.setattr(chat, "get_service_role_client", lambda: db)
     monkeypatch.setattr(
-        chat.chats, "get_thread", lambda *a, **kw: {"user_id": str(owner.id)}
+        chat.chats,
+        "get_thread",
+        lambda *a, **kw: {
+            "user_id": str(owner.id),
+            "updated_at": "2026-01-01T00:00:00Z",
+        },
     )
     thread = str(uuid4())
     rows = [
@@ -41,6 +46,9 @@ def turn(monkeypatch):
     monkeypatch.setattr(chat, "stream_orchestrated_turn", call)
 
     def send(content="First", **options):
+        if "editMessageId" in options:
+            options.setdefault("confirmEdit", True)
+            options.setdefault("lastMessageId", rows[-1]["id"])
         return TestClient(app).post(
             "/chat/stream",
             json={
@@ -97,11 +105,10 @@ def test_edit_preserves_earlier_versions(turn, index):
     )
     args = call.call_args.kwargs
     assert args["retitle"] == (index == 0)
-    assert title.called == (index == 0)
+    title.assert_not_called()
     assert args["prior_history"] == ([rows[0], rows[4]] if index else [])
-    removed = (
-        db.table.return_value.delete.return_value.eq.return_value.in_.call_args.args[1]
-    )
+    assert not db.mock_calls
+    removed = list(map(str, args["write"].downstream))
     assert removed == ([rows[3]["id"]] if index else [r["id"] for r in rows[1:]])
 
 
@@ -109,6 +116,20 @@ def test_unknown_stored_parent_prevents_truncation(turn):
     rows, send, db, call, title = turn
     rows[-1]["ai_sdk_metadata"]["parent_user_message_id"] = str(uuid4())
     assert send("Changed", editMessageId=rows[2]["id"]).status_code == 409
+    assert not db.mock_calls
+    title.assert_not_called()
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra", [{"confirmEdit": False}, {"lastMessageId": str(uuid4())}]
+)
+def test_unconfirmed_or_outdated_edit_is_rejected(turn, extra):
+    rows, send, db, call, title = turn
+    assert send("Changed", editMessageId=rows[0]["id"], **extra).status_code in (
+        400,
+        409,
+    )
     assert not db.mock_calls
     title.assert_not_called()
     call.assert_not_called()

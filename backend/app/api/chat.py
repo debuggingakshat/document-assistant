@@ -19,6 +19,7 @@ from app.chat.orchestrator import stream_orchestrated_turn
 from app.chat.streaming import format_ai_sdk_finish_part
 from app.database import chats
 from app.database.supabase import get_service_role_client
+from app.database.turns import TurnConflict, TurnWrite
 from app.logging import get_logger
 
 logger = get_logger(__name__)
@@ -106,6 +107,9 @@ class SharedSnapshotResponse(BaseModel):
 
 
 class ChatStreamRequest(BaseModel):
+    request_id: uuid.UUID = Field(default_factory=uuid.uuid4, alias="requestId")
+    confirm_edit: bool = Field(False, strict=True, alias="confirmEdit")
+    last_message_id: uuid.UUID | None = Field(None, alias="lastMessageId")
     thread_id: uuid.UUID = Field(
         validation_alias=AliasChoices("threadId", "thread_id"),
     )
@@ -246,6 +250,9 @@ async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
     try:
         async for part in parts:
             yield part
+    except TurnConflict:
+        yield '3:"Conversation changed or already saved. Reload before continuing."\n'
+        yield format_ai_sdk_finish_part("error")
     except Exception as exc:  # noqa: BLE001
         logger.error("chat_stream_failed", error_type=type(exc).__name__)
         message = (
@@ -258,13 +265,19 @@ async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 def _prepare_prompt(
-    client: Client, thread_id: uuid.UUID, target: uuid.UUID, content: str, edit: bool
-) -> tuple[list[dict[str, Any]], bool]:
+    client: Client, thread_id: uuid.UUID, target: uuid.UUID, content: str,
+    body: ChatStreamRequest,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    edit = body.edit_message_id is not None
     rows = chats.list_messages(client, thread_id, include_citations=False)
     target_id = str(target)
     prompts = {str(row["id"]): row for row in rows if row["role"] == "user"}
     if target_id not in prompts:
         raise HTTPException(404, "Prompt not found in this thread")
+    if edit and not body.confirm_edit:
+        raise HTTPException(400, "Confirm replacement of this turn and later messages")
+    if edit and str(rows[-1]["id"]) != str(body.last_message_id):
+        raise HTTPException(409, "Conversation changed. Reload before editing.")
     if not edit and prompts[target_id]["content"].strip() != content:
         raise HTTPException(409, "Prompt changed. Reload before retrying.")
 
@@ -293,19 +306,7 @@ def _prepare_prompt(
                 downstream.append(mid)
 
     prior = [message for turn in earlier.values() for message in turn]
-    if not edit:
-        return prior, False
-
-    if downstream:
-        client.table("chat_messages").delete().eq("thread_id", str(thread_id)).in_(
-            "id", downstream
-        ).execute()
-    client.table("chat_messages").update({"content": content, "ai_sdk_metadata": None}).eq(
-        "thread_id", str(thread_id)
-    ).eq("role", "user").eq("id", str(target)).execute()
-    if not prior:
-        chats.update_thread(client, thread_id, title="Untitled Analysis")
-    return prior, not prior
+    return prior, downstream, len(rows)
 
 
 @router.post("/chat/stream")
@@ -316,7 +317,7 @@ async def chat_stream(
     """Stream an assistant reply in AI SDK-compatible format."""
     client = get_service_role_client()
 
-    await _owned_thread(client, body.thread_id, user.id)
+    thread = await _owned_thread(client, body.thread_id, user.id)
 
     # 2. Extract latest user message
     user_message: dict[str, Any] | None = None
@@ -359,24 +360,33 @@ async def chat_stream(
 
     target = body.edit_message_id or body.parent_user_message_id
     prior_history = None
-    retitle = False
+    downstream = []
+    history_size = None
     if target:
         if body.parent_user_message_id and body.parent_user_message_id != target:
             raise HTTPException(400, "Edit and parent must identify the same prompt")
-        prior_history, retitle = await run_in_threadpool(
+        prior_history, downstream, history_size = await run_in_threadpool(
             _prepare_prompt, client, body.thread_id, target, content,
-            body.edit_message_id is not None,
+            body,
         )
 
     parts = stream_orchestrated_turn(
         client=client,
         thread_id=body.thread_id,
         user_content=content,
-        user_metadata=user_message,
+        write=TurnWrite(
+            owner=user.id,
+            revision=datetime.fromisoformat(thread["updated_at"]),
+            request_id=body.request_id,
+            edit=body.edit_message_id is not None,
+            downstream=tuple(uuid.UUID(mid) for mid in downstream),
+            history_size=history_size,
+        ),
+        current_title=thread.get("title"),
         model_name=body.model,
         parent_user_message_id=target,
         prior_history=prior_history,
-        retitle=retitle,
+        retitle=body.edit_message_id is not None and not prior_history,
     )
     return StreamingResponse(
         _safe_stream(parts),

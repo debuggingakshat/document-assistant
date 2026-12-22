@@ -22,25 +22,26 @@ def title_model(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return factory
 
 
+@pytest.fixture
+def save(monkeypatch):
+    commit = MagicMock(return_value=(uuid.uuid4(), uuid.uuid4(), []))
+    monkeypatch.setattr(orchestrator, "save_turn", commit)
+    return commit
+
+
 @pytest.mark.anyio
-async def test_generate_title_with_fallback(title_model, monkeypatch) -> None:
-    client = MagicMock()
-    thread_id = uuid.uuid4()
-    monkeypatch.setattr(orchestrator, "get_thread", lambda *_: {"title": "New Thread"})
-    update = MagicMock()
-    monkeypatch.setattr(orchestrator, "update_thread", update)
+async def test_generate_title_with_fallback(title_model) -> None:
     title_model.side_effect = [
         RuntimeError("unavailable"),
         FakeModel(custom_output_text='"Apple Services Revenue."'),
     ]
 
     title = await orchestrator.maybe_generate_thread_title(
-        client, thread_id, "How much revenue did Apple Services generate in FY2024?"
+        "New Thread", "How much revenue did Apple Services generate in FY2024?"
     )
 
     assert title == "Apple Services Revenue"
     assert title_model.call_count == 2
-    update.assert_called_once_with(client, thread_id, title=title)
 
 
 def _mock_passage(cid: uuid.UUID) -> RetrievedPassage:
@@ -61,7 +62,7 @@ def _mock_passage(cid: uuid.UUID) -> RetrievedPassage:
 
 
 @pytest.mark.anyio
-async def test_orchestrate_turn_flow() -> None:
+async def test_orchestrate_turn_flow(save) -> None:
     """Verifies end-to-end turn coordination from user msg to citation persistence."""
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
@@ -69,23 +70,6 @@ async def test_orchestrate_turn_flow() -> None:
 
     # 1. Mock Supabase client
     mock_client = MagicMock()
-    # Mock insert user message
-    mock_user_msg = {
-        "id": str(uuid.uuid4()),
-        "thread_id": str(thread_id),
-        "role": "user",
-    }
-    mock_asst_msg = {
-        "id": str(uuid.uuid4()),
-        "thread_id": str(thread_id),
-        "role": "assistant",
-    }
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[mock_user_msg]),  # user message insert
-        MagicMock(data=[mock_asst_msg]),  # asst message insert
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),  # citations insert
-    ]
-
     # 2. Mock Retriever
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -112,7 +96,7 @@ async def test_orchestrate_turn_flow() -> None:
 
     # 4. Run orchestrator
     result = await orchestrate_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="What was Apple iPhone sales in 2024?",
         retriever=mock_retriever,
@@ -120,8 +104,8 @@ async def test_orchestrate_turn_flow() -> None:
         agent_override=mock_agent,
     )
 
-    assert result.user_message_id == uuid.UUID(mock_user_msg["id"])
-    assert result.assistant_message_id == uuid.UUID(mock_asst_msg["id"])
+    assert result.user_message_id == save.return_value[0]
+    assert result.assistant_message_id == save.return_value[1]
     assert result.validation.is_valid is True
     assert len(result.validation.verified_citations) == 1
     mock_retriever.retrieve.assert_called_once()
@@ -132,7 +116,7 @@ async def test_orchestrate_turn_flow() -> None:
 @pytest.mark.parametrize(
     ("index", "same_chunk"), [(None, True), (1, True), (7, False), (7, True)]
 )
-async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> None:
+async def test_stream_orchestrated_turn(save, index: int | None, same_chunk: bool) -> None:
     """Verifies stream yields text tokens, citation data part, and finish event."""
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
@@ -141,16 +125,10 @@ async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> 
     passage.source_url = "https://www.sec.gov/Archives/edgar/data/1/2/report.htm"
     passage.page = 8
     row = {"chunk_id": str(chunk_id if same_chunk else uuid.uuid4()), "excerpt": passage.text}
+    save.return_value = (uuid.uuid4(), uuid.uuid4(), [row])
     if index is not None:
         row["citation_index"] = index
     mock_client = MagicMock()
-    mock_user_msg = {"id": str(uuid.uuid4())}
-    mock_asst_msg = {"id": str(uuid.uuid4())}
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[mock_user_msg]),
-        MagicMock(data=[mock_asst_msg]),
-        MagicMock(data=[row]),
-    ]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -176,7 +154,7 @@ async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> 
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="Services revenue?",
         retriever=mock_retriever,
@@ -201,7 +179,7 @@ async def test_stream_orchestrated_turn(index: int | None, same_chunk: bool) -> 
 
 
 @pytest.mark.anyio
-async def test_multi_turn_ticker_inheritance() -> None:
+async def test_multi_turn_ticker_inheritance(save) -> None:
     """Verifies that follow-up questions inherit the active ticker and context from previous turns."""
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
@@ -215,11 +193,6 @@ async def test_multi_turn_ticker_inheritance() -> None:
     mock_client.table().select().eq().order().execute.return_value = MagicMock(
         data=[prev_user, prev_asst]
     )
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-    ]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -244,7 +217,7 @@ async def test_multi_turn_ticker_inheritance() -> None:
 
     # User asks follow-up with no company name: "How does that compare to 2023?"
     async for _ in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="How does that compare to 2023?",
         retriever=mock_retriever,
@@ -262,19 +235,15 @@ async def test_multi_turn_ticker_inheritance() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["new", "edit_first", "retry"])
-async def test_stream_educational_concept_query(monkeypatch, mode) -> None:
+async def test_stream_educational_concept_query(save, monkeypatch, mode) -> None:
     """Verifies that general educational finance concepts stream correctly without requiring citations."""
     thread_id = uuid.uuid4()
 
     mock_client = MagicMock()
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
-    mock_user_msg = {"id": str(uuid.uuid4())}
-    mock_asst_msg = {"id": str(uuid.uuid4())}
-    parent = uuid.UUID(mock_user_msg["id"]) if mode != "new" else None
+    parent = save.return_value[0] if mode != "new" else None
     title = AsyncMock(return_value="Understanding Capital Budgeting")
     monkeypatch.setattr(orchestrator, "maybe_generate_thread_title", title)
-    inserts = [mock_asst_msg] if parent else [mock_user_msg, mock_asst_msg]
-    mock_client.table().insert().execute.side_effect = [MagicMock(data=[m]) for m in inserts]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = []
@@ -296,7 +265,7 @@ async def test_stream_educational_concept_query(monkeypatch, mode) -> None:
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="What is capital budgeting?",
         retriever=mock_retriever,
@@ -307,13 +276,12 @@ async def test_stream_educational_concept_query(monkeypatch, mode) -> None:
         chunks.append(s)
 
     full_stream = "".join(chunks)
-    assert json.loads(chunks[0][2:]) == [
-        {"type": "user_message", "messageId": mock_user_msg["id"]}
-    ]
+    event = next(p for p in chunks if p.startswith('2:[{"type": "user_message"'))
+    assert json.loads(event[2:])[0]["messageId"] == str(save.return_value[0])
     assert ('"type": "thread_title"' in full_stream) == (mode != "retry")
     assert title.await_count == (0 if mode == "retry" else 1)
-    saved = mock_client.table().insert.call_args.args[0]
-    assert saved["ai_sdk_metadata"]["parent_user_message_id"] == mock_user_msg["id"]
+    assert save.call_args.kwargs["parent"] == parent
+    assert save.call_args.kwargs["title"] == (None if mode == "retry" else "Understanding Capital Budgeting")
     assert '0:"**Capital' in full_stream
     assert '0:"Capital ' in full_stream and '0:"Expenditures ' in full_stream
     assert 'd:{"finishReason": "stop"' in full_stream
@@ -322,18 +290,12 @@ async def test_stream_educational_concept_query(monkeypatch, mode) -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_non_financial_query_refusal() -> None:
+async def test_stream_non_financial_query_refusal(save) -> None:
     """Verifies that non-financial out-of-domain queries stream the specialization refusal without error."""
     thread_id = uuid.uuid4()
 
     mock_client = MagicMock()
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
-    mock_user_msg = {"id": str(uuid.uuid4())}
-    mock_asst_msg = {"id": str(uuid.uuid4())}
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[mock_user_msg]),
-        MagicMock(data=[mock_asst_msg]),
-    ]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = []
@@ -356,7 +318,7 @@ async def test_stream_non_financial_query_refusal() -> None:
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="What are the stages of psychological grief?",
         retriever=mock_retriever,
@@ -390,41 +352,9 @@ async def test_maybe_generate_thread_title_deferred_for_greetings(title_model) -
     assert _is_low_information_greeting("What was Microsoft Azure revenue in FY24?") is False
     assert _is_low_information_greeting("is it renaissance or rennaissance?") is False
 
-    thread_id = uuid.uuid4()
-    mock_client = MagicMock()
-
-    # 2. When user sends "hi how are you" in an untitled thread -> deferred (returns None)
-    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
-        data={"id": str(thread_id), "title": "Untitled Analysis"}
-    )
-    title_res = await maybe_generate_thread_title(
-        client=mock_client,
-        thread_id=thread_id,
-        user_content="hi how are you",
-    )
-    assert title_res is None
-
-    # 3. When thread already has a good title ("Apple iPhone Sales") -> returns None (does not overwrite)
-    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
-        data={"id": str(thread_id), "title": "Apple FY24 iPhone Sales"}
-    )
-    title_res_locked = await maybe_generate_thread_title(
-        client=mock_client,
-        thread_id=thread_id,
-        user_content="What were Google TAC expenses in 2024?",
-    )
-    assert title_res_locked is None
-
-    # 4. When thread has a legacy truncated title ending in "..." -> it is eligible for upgrade
-    mock_client.table().select().eq().maybe_single().execute.return_value = MagicMock(
-        data={"id": str(thread_id), "title": "What were AWS net sales and operating income in 2023 an..."}
-    )
-    title_res_ellipsis_greeting = await maybe_generate_thread_title(
-        client=mock_client,
-        thread_id=thread_id,
-        user_content="hi bud",
-    )
-    assert title_res_ellipsis_greeting is None
+    assert await maybe_generate_thread_title("Untitled Analysis", "hi how are you") is None
+    assert await maybe_generate_thread_title("Apple FY24 iPhone Sales", "Google TAC?") is None
+    assert await maybe_generate_thread_title("What were AWS sales...", "hi bud") is None
     title_model.assert_not_called()
 
 
@@ -502,7 +432,7 @@ def test_6_gate_query_classification_matrix() -> None:
 
 
 @pytest.mark.anyio
-async def test_clean_transition_from_company_to_general_finance() -> None:
+async def test_clean_transition_from_company_to_general_finance(save) -> None:
     """Verifies that asking about the 2008 crisis after discussing Apple does NOT inherit AAPL ticker or pollute retrieval."""
     thread_id = uuid.uuid4()
 
@@ -513,10 +443,6 @@ async def test_clean_transition_from_company_to_general_finance() -> None:
     mock_client.table().select().eq().order().execute.return_value = MagicMock(
         data=[prev_user, prev_asst]
     )
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-    ]
 
     mock_retriever = MagicMock()
 
@@ -538,7 +464,7 @@ async def test_clean_transition_from_company_to_general_finance() -> None:
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="What caused the 2008 financial crisis, and how did political decisions affect the response?",
         retriever=mock_retriever,
@@ -562,7 +488,7 @@ async def test_clean_transition_from_company_to_general_finance() -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_mixed_query_microsoft_and_inflation() -> None:
+async def test_stream_mixed_query_microsoft_and_inflation(save) -> None:
     """Verifies that mixed inquiries (Microsoft margins + inflation concept) route to 10-K RAG, cite Microsoft disclosures, and explain inflation."""
     thread_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
@@ -583,16 +509,12 @@ async def test_stream_mixed_query_microsoft_and_inflation() -> None:
 
     mock_client = MagicMock()
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4())}]),
-        MagicMock(data=[{"id": str(uuid.uuid4()), "chunk_id": str(chunk_id), "citation_index": 1}]),
-    ]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [p]
 
     mock_agent = MagicMock()
+    save.return_value = (uuid.uuid4(), uuid.uuid4(), [{"chunk_id": chunk_id, "citation_index": 1}])
     mixed_answer = GroundedAnswer(
         answer=(
             "In fiscal year 2024, Microsoft reported operating income of $109,433 million [^1], expanding operating margins. "
@@ -615,7 +537,7 @@ async def test_stream_mixed_query_microsoft_and_inflation() -> None:
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="How did inflation affect Microsoft's reported margins, and what is inflation?",
         retriever=mock_retriever,
@@ -640,13 +562,11 @@ async def test_stream_mixed_query_microsoft_and_inflation() -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
+async def test_stream_orchestrated_turn_yields_suggested_followups(save) -> None:
     """Verifies that suggested_followups in GroundedAnswer are yielded via SSE and stored in metadata."""
     thread_id = uuid.uuid4()
     mock_client = MagicMock()
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
-    mock_user_msg = {"id": str(uuid.uuid4())}
-    mock_asst_msg = {"id": str(uuid.uuid4())}
     passage = _mock_passage(uuid.uuid4()).model_copy(
         update={
             "ticker": "MSFT",
@@ -656,11 +576,6 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
             "full_context_text": "Microsoft Cloud revenue grew 23% in fiscal year 2024.",
         }
     )
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[mock_user_msg]),
-        MagicMock(data=[mock_asst_msg]),
-        MagicMock(data=[{"chunk_id": str(passage.chunk_id), "citation_index": 1}]),
-    ]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = [passage]
@@ -692,7 +607,7 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
 
     chunks = []
     async for s in stream_orchestrated_turn(
-        client=mock_client,
+        write=MagicMock(), client=mock_client,
         thread_id=thread_id,
         user_content="What was Microsoft Cloud revenue in 2024?",
         retriever=mock_retriever,
@@ -702,13 +617,7 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
 
     full_stream = "".join(chunks)
 
-    assistant = next(
-        call.args[0]
-        for call in mock_client.table().insert.call_args_list
-        if call.args
-        and isinstance(call.args[0], dict)
-        and call.args[0].get("role") == "assistant"
-    )
+    assistant = save.call_args.kwargs
     assert assistant["ai_sdk_metadata"]["suggested_followups"] == expected_followups
     # Verify suggested_followups SSE event is yielded
     assert '2:[{"type": "suggested_followups"' in full_stream
@@ -721,7 +630,7 @@ async def test_stream_orchestrated_turn_yields_suggested_followups() -> None:
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("valid", [False, True])
 async def test_quote_survives_or_is_withheld_before_publication(
-    monkeypatch, stream, valid
+    save, monkeypatch, stream, valid
 ):
     passage = _mock_passage(uuid.uuid4())
     passage.full_context_text += (
@@ -752,14 +661,12 @@ async def test_quote_survives_or_is_withheld_before_publication(
             )
         )
     monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: [])
-    save = MagicMock(return_value={"id": str(uuid.uuid4())})
-    monkeypatch.setattr(orchestrator, "save_message", save)
-    citations = MagicMock(side_effect=lambda client, message_id, rows: rows)
-    monkeypatch.setattr(orchestrator, "save_citations", citations)
+    save.return_value = (uuid.uuid4(), uuid.uuid4(), [{"chunk_id": passage.chunk_id, "citation_index": 1}])
     retriever = MagicMock()
     retriever.retrieve.return_value = [passage]
     agent = MagicMock(run=AsyncMock(return_value=MagicMock(output=answer)))
     args = {
+        "write": MagicMock(),
         "client": MagicMock(),
         "thread_id": uuid.uuid4(),
         "user_content": "Apple iPhone sales in 2024?",
@@ -775,11 +682,11 @@ async def test_quote_survives_or_is_withheld_before_publication(
     saved = save.call_args.kwargs
     assert "999,999" not in output + str(saved)
     if valid:
-        assert citations.call_args.args[2][0]["snippet"] == snippet
+        assert save.call_args.kwargs["citations"][0]["snippet"] == snippet
         assert snippet in output
-        assert "$88 billion" not in citations.call_args.args[2][0]["snippet"]
+        assert "$88 billion" not in save.call_args.kwargs["citations"][0]["snippet"]
     else:
-        assert not citations.called or not citations.call_args.args[2]
+        assert not save.call_args.kwargs["citations"]
         assert "could not verify" in saved["content"].lower()
         assert "Grounding verified" not in output
         assert '"type": "citations"' not in output
@@ -815,12 +722,10 @@ async def test_quote_survives_or_is_withheld_before_publication(
     ],
 )
 async def test_turn_evidence_policy(
-    monkeypatch, stream, prompt, reply, refusal, allowed
+    save, monkeypatch, stream, prompt, reply, refusal, allowed
 ):
     history = [{"role": "user", "content": "What were Apple's net sales?"}]
     monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: history)
-    save = MagicMock(return_value={"id": str(uuid.uuid4())})
-    monkeypatch.setattr(orchestrator, "save_message", save)
     retriever = MagicMock()
     retriever.retrieve.return_value = []
     answer = GroundedAnswer(
@@ -829,6 +734,7 @@ async def test_turn_evidence_policy(
         suggested_followups=[] if allowed else ["Rejected suggestion"],
     )
     args = {
+        "write": MagicMock(),
         "client": MagicMock(),
         "thread_id": uuid.uuid4(),
         "user_content": prompt,
@@ -872,7 +778,7 @@ def test_short_definition_after_filing_question():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("corrected", [True, False])
-async def test_one_correction_before_saving_a_filing_answer(monkeypatch, corrected):
+async def test_one_correction_before_saving_a_filing_answer(save, monkeypatch, corrected):
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
 
@@ -899,16 +805,13 @@ async def test_one_correction_before_saving_a_filing_answer(monkeypatch, correct
     agent = create_document_agent(model=FunctionModel(respond))
     retriever = MagicMock()
     retriever.retrieve.return_value = [passage]
-    save = MagicMock(return_value={"id": str(uuid.uuid4())})
-    monkeypatch.setattr(orchestrator, "save_message", save)
     monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: [])
-    monkeypatch.setattr(orchestrator, "save_citations", lambda *args: args[2])
     result = await orchestrate_turn(
-        client=MagicMock(), thread_id=uuid.uuid4(), user_content="Apple iPhone sales in 2024?",
+        write=MagicMock(), client=MagicMock(), thread_id=uuid.uuid4(), user_content="Apple iPhone sales in 2024?",
         retriever=retriever, agent_override=agent,
     )
     assert len(attempts) == 2
-    assert save.call_count == 2
+    assert save.call_count == 1
     assert result.validation.is_valid == corrected
     assert ("201,183" in save.call_args.kwargs["content"]) == corrected
 

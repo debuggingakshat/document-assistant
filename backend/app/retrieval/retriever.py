@@ -4,9 +4,9 @@ import concurrent.futures
 import logging
 import uuid
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 
-from app.config import settings
+from app.database.engine import get_default_engine
 from app.retrieval.expansion import expand_financial_query
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
@@ -16,21 +16,6 @@ from app.retrieval.table_units import table_units
 from ingest.embedder import LocalEmbedder
 
 logger = logging.getLogger(__name__)
-
-_DEFAULT_ENGINE: Engine | None = None
-
-
-def get_default_engine() -> Engine:
-    """Return a shared singleton SQLAlchemy engine for database queries."""
-    global _DEFAULT_ENGINE
-    if _DEFAULT_ENGINE is None:
-        _DEFAULT_ENGINE = create_engine(
-            settings.database_url,
-            pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
-        )
-    return _DEFAULT_ENGINE
 
 
 class Retriever:

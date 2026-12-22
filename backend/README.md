@@ -61,6 +61,10 @@ uv run --locked --offline --group ingest pytest -m "not integration"
 
 No local `.env` or provider key is needed. The suite uses a small local tokenizer vocabulary, a test title model and simulated Google embedding responses. Unexpected Python socket connections or lookups fail the offline tests, including attempts caught by fallback logic.
 
+For transaction checks use a disposable PostgreSQL instance with a private Unix socket, database `postgres` and a `localtest` role allowed to create schemas. Set `TEST_POSTGRES_SOCKET` to the full socket file path and run `uv run pytest tests/chat/test_turn_transactions.py --run-integration`. The tests create and drop isolated schemas. They never use the application database URL.
+
+For chat requests reuse the same `requestId` UUID when retrying a submission. Send a new UUID for an intentional regeneration. Edits also require `confirmEdit: true` and `lastMessageId` from the confirmed conversation. A successful edit permanently replaces the selected answer versions and subsequent turns. A failed transaction keeps the old conversation intact. Reload history if the stream ends without a completion event.
+
 Live checks require explicit opt-in. The tokenizer check may download a vocabulary. The embedding check calls Google and consumes quota. Set `TEST_GEMINI_API_KEY` in the shell to a dedicated test key before running both.
 
 ```bash

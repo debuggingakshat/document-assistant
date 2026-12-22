@@ -397,7 +397,7 @@ def test_chat_stream_empty_content():
 
 def test_chat_stream_success_emits_ai_sdk_stream():
     thread_id = uuid.uuid4()
-    mock_thread = {"id": str(thread_id), "user_id": str(_USER_A_ID)}
+    mock_thread = {"id": str(thread_id), "user_id": str(_USER_A_ID), "updated_at": _NOW}
 
     async def mock_stream(*args, **kwargs):
         yield '0:"I received your question."\n'

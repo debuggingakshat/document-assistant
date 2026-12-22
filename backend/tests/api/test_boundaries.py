@@ -28,7 +28,7 @@ def owner():
         with (
             patch("app.api.chat.get_service_role_client"),
             patch(
-                "app.api.chat.chats.get_thread", return_value={"user_id": str(user.id)}
+                "app.api.chat.chats.get_thread", return_value={"user_id": str(user.id), "updated_at":"2026-01-01T00:00:00Z"}
             ),
         ):
             yield
