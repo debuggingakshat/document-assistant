@@ -646,6 +646,8 @@ async def stream_orchestrated_turn(
     user_metadata: dict[str, Any] | None = None,
     model_name: str | None = None,
     parent_user_message_id: uuid.UUID | None = None,
+    prior_history: list[dict[str, Any]] | None = None,
+    retitle: bool = False,
 ) -> AsyncIterator[str]:
     """Execute turn with progressive technical status updates and stream SSE events to frontend."""
     retriever = retriever or Retriever()
@@ -655,11 +657,9 @@ async def stream_orchestrated_turn(
     )
 
     # 0. Multi-turn conversation memory: Fetch prior messages in thread
-    history_records = list_messages(client=client, thread_id=thread_id)
-    prior_messages = [
-        m for m in history_records
-        if m.get("content") and m.get("content").strip() != user_content.strip()
-    ][-6:]
+    if prior_history is None:
+        prior_history = list_messages(client=client, thread_id=thread_id)
+    prior_messages = [m for m in prior_history if m.get("content")][-6:]
 
     # Classify query intent across Meridian 6-Gate Architecture
     intent = _classify_query_intent(user_content, prior_messages)
@@ -702,7 +702,7 @@ async def stream_orchestrated_turn(
 
     # Kick off background title generation if thread is untitled
     title_task: asyncio.Task[str | None] | None = None
-    if not parent_user_message_id:
+    if not parent_user_message_id or retitle:
         title_task = asyncio.create_task(
             maybe_generate_thread_title(
                 client=client,
@@ -724,6 +724,9 @@ async def stream_orchestrated_turn(
             ai_sdk_metadata=user_metadata,
         )
         user_msg_id = uuid.UUID(str(user_msg["id"]))
+
+    prompt_event = {"type": "user_message", "messageId": str(user_msg_id)}
+    yield f"2:[{json.dumps(prompt_event)}]\n"
 
     active_llm_name = model_name or "gemini-3-flash-preview"
     target_primary_name = MODEL_ALIASES.get(active_llm_name, active_llm_name)
@@ -901,8 +904,7 @@ async def stream_orchestrated_turn(
     }
     if not val_result.is_valid:
         asst_metadata["grounding_failed"] = True
-    if parent_user_message_id:
-        asst_metadata["parent_user_message_id"] = str(parent_user_message_id)
+    asst_metadata["parent_user_message_id"] = str(user_msg_id)
 
     asst_msg = save_message(
         client=client,

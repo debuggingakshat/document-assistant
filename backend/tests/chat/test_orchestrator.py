@@ -261,7 +261,8 @@ async def test_multi_turn_ticker_inheritance() -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_educational_concept_query() -> None:
+@pytest.mark.parametrize("mode", ["new", "edit_first", "retry"])
+async def test_stream_educational_concept_query(monkeypatch, mode) -> None:
     """Verifies that general educational finance concepts stream correctly without requiring citations."""
     thread_id = uuid.uuid4()
 
@@ -269,10 +270,11 @@ async def test_stream_educational_concept_query() -> None:
     mock_client.table().select().eq().order().execute.return_value = MagicMock(data=[])
     mock_user_msg = {"id": str(uuid.uuid4())}
     mock_asst_msg = {"id": str(uuid.uuid4())}
-    mock_client.table().insert().execute.side_effect = [
-        MagicMock(data=[mock_user_msg]),
-        MagicMock(data=[mock_asst_msg]),
-    ]
+    parent = uuid.UUID(mock_user_msg["id"]) if mode != "new" else None
+    title = AsyncMock(return_value="Understanding Capital Budgeting")
+    monkeypatch.setattr(orchestrator, "maybe_generate_thread_title", title)
+    inserts = [mock_asst_msg] if parent else [mock_user_msg, mock_asst_msg]
+    mock_client.table().insert().execute.side_effect = [MagicMock(data=[m]) for m in inserts]
 
     mock_retriever = MagicMock()
     mock_retriever.retrieve.return_value = []
@@ -299,10 +301,19 @@ async def test_stream_educational_concept_query() -> None:
         user_content="What is capital budgeting?",
         retriever=mock_retriever,
         agent_override=mock_agent,
+        parent_user_message_id=parent,
+        retitle=mode == "edit_first",
     ):
         chunks.append(s)
 
     full_stream = "".join(chunks)
+    assert json.loads(chunks[0][2:]) == [
+        {"type": "user_message", "messageId": mock_user_msg["id"]}
+    ]
+    assert ('"type": "thread_title"' in full_stream) == (mode != "retry")
+    assert title.await_count == (0 if mode == "retry" else 1)
+    saved = mock_client.table().insert.call_args.args[0]
+    assert saved["ai_sdk_metadata"]["parent_user_message_id"] == mock_user_msg["id"]
     assert '0:"**Capital' in full_stream
     assert '0:"Capital ' in full_stream and '0:"Expenditures ' in full_stream
     assert 'd:{"finishReason": "stop"' in full_stream

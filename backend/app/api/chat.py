@@ -111,11 +111,11 @@ class ChatStreamRequest(BaseModel):
     )
     messages: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
     model: str | None = None
-    parent_user_message_id: str | None = Field(
+    parent_user_message_id: uuid.UUID | None = Field(
         default=None,
         validation_alias=AliasChoices("parentUserMessageId", "parent_user_message_id"),
     )
-    edit_message_id: str | None = Field(
+    edit_message_id: uuid.UUID | None = Field(
         default=None,
         validation_alias=AliasChoices("editMessageId", "edit_message_id"),
     )
@@ -257,6 +257,57 @@ async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
         yield format_ai_sdk_finish_part("error")
 
 
+def _prepare_prompt(
+    client: Client, thread_id: uuid.UUID, target: uuid.UUID, content: str, edit: bool
+) -> tuple[list[dict[str, Any]], bool]:
+    rows = chats.list_messages(client, thread_id, include_citations=False)
+    target_id = str(target)
+    prompts = {str(row["id"]): row for row in rows if row["role"] == "user"}
+    if target_id not in prompts:
+        raise HTTPException(404, "Prompt not found in this thread")
+    if not edit and prompts[target_id]["content"].strip() != content:
+        raise HTTPException(409, "Prompt changed. Reload before retrying.")
+
+    # Late regenerations belong to their original turn, regardless of timestamp.
+    earlier = {}
+    current = None
+    downstream = []
+    seen = set()
+    for row in rows:
+        mid = str(row["id"])
+        if row["role"] == "user":
+            current = mid
+            seen.add(mid)
+            if target_id not in seen:
+                earlier[mid] = [row]
+            elif mid != target_id:
+                downstream.append(mid)
+        elif row["role"] == "assistant":
+            metadata = row.get("ai_sdk_metadata") or {}
+            parent = metadata.get("parent_user_message_id", current)
+            if not isinstance(parent, str) or parent not in seen:
+                raise HTTPException(409, "Cannot match an answer to its prompt")
+            if parent in earlier:
+                earlier[parent][1:] = [row]  # Use only the latest answer for context.
+            else:
+                downstream.append(mid)
+
+    prior = [message for turn in earlier.values() for message in turn]
+    if not edit:
+        return prior, False
+
+    if downstream:
+        client.table("chat_messages").delete().eq("thread_id", str(thread_id)).in_(
+            "id", downstream
+        ).execute()
+    client.table("chat_messages").update({"content": content, "ai_sdk_metadata": None}).eq(
+        "thread_id", str(thread_id)
+    ).eq("role", "user").eq("id", str(target)).execute()
+    if not prior:
+        chats.update_thread(client, thread_id, title="Untitled Analysis")
+    return prior, not prior
+
+
 @router.post("/chat/stream")
 async def chat_stream(
     body: ChatStreamRequest,
@@ -306,53 +357,16 @@ async def chat_stream(
             detail="User message content cannot be empty",
         )
 
-    parsed_parent_id: uuid.UUID | None = None
-    if body.edit_message_id:
-        try:
-            target_edit_id = uuid.UUID(body.edit_message_id)
-        except (ValueError, TypeError):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid editMessageId UUID format",
-            )
-
-        all_msgs = chats.list_messages(client, body.thread_id, include_citations=False)
-        target_idx: int | None = None
-        for i, m in enumerate(all_msgs):
-            if str(m.get("id")) == str(target_edit_id):
-                target_idx = i
-                break
-
-        if target_idx is None or all_msgs[target_idx]["role"] != "user":
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Target message to edit not found in this thread",
-            )
-
-        # If editing the very first prompt in thread, reset title so auto-titling regenerates
-        if target_idx == 0:
-            chats.update_thread(client, body.thread_id, title="Untitled Analysis")
-
-        # Truncate all downstream messages after target
-        downstream_msgs = all_msgs[target_idx + 1 :]
-        if downstream_msgs:
-            downstream_ids = [str(m["id"]) for m in downstream_msgs]
-            client.table("chat_messages").delete().in_("id", downstream_ids).execute()
-
-        # Update the user message's content
-        client.table("chat_messages").update({"content": content}).eq("id", str(target_edit_id)).execute()
-        parsed_parent_id = target_edit_id
-    elif body.parent_user_message_id:
-        try:
-            parsed_parent_id = uuid.UUID(body.parent_user_message_id)
-        except (ValueError, TypeError):
-            db_user_msgs = [
-                m
-                for m in chats.list_messages(client, body.thread_id)
-                if m.get("role") == "user"
-            ]
-            if db_user_msgs:
-                parsed_parent_id = uuid.UUID(str(db_user_msgs[-1]["id"]))
+    target = body.edit_message_id or body.parent_user_message_id
+    prior_history = None
+    retitle = False
+    if target:
+        if body.parent_user_message_id and body.parent_user_message_id != target:
+            raise HTTPException(400, "Edit and parent must identify the same prompt")
+        prior_history, retitle = await run_in_threadpool(
+            _prepare_prompt, client, body.thread_id, target, content,
+            body.edit_message_id is not None,
+        )
 
     parts = stream_orchestrated_turn(
         client=client,
@@ -360,7 +374,9 @@ async def chat_stream(
         user_content=content,
         user_metadata=user_message,
         model_name=body.model,
-        parent_user_message_id=parsed_parent_id,
+        parent_user_message_id=target,
+        prior_history=prior_history,
+        retitle=retitle,
     )
     return StreamingResponse(
         _safe_stream(parts),
