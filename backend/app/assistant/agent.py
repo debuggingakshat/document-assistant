@@ -6,14 +6,17 @@ from dataclasses import dataclass, field
 from typing import Annotated
 
 from pydantic import Field
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.models import Model
 
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
+from app.grounding.validator import GroundingValidator
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
+
+TURN_REQUEST_LIMIT = 8
 
 
 @dataclass
@@ -24,6 +27,7 @@ class DocumentAgentDeps:
     initial_passages: list[RetrievedPassage] = field(default_factory=list)
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
+    correction_requested: bool = False
 
     def __post_init__(self) -> None:
         if self.initial_passages and not self.all_retrieved_passages:
@@ -50,6 +54,33 @@ def create_document_agent(
         output_type=GroundedAnswer,
         system_prompt=get_system_instructions(),
     )
+
+    @agent.output_validator
+    def check_filing_draft(
+        ctx: RunContext[DocumentAgentDeps], draft: GroundedAnswer
+    ) -> GroundedAnswer:
+        # The orchestrator still checks the final attempt before saving or streaming.
+        deps = ctx.deps
+        if (
+            deps.correction_requested
+            or ctx.retry
+            or ctx.usage.requests >= TURN_REQUEST_LIMIT
+            or not deps.all_retrieved_passages
+            or not draft.citations
+        ):
+            return draft
+        result = GroundingValidator().validate(draft, deps.all_retrieved_passages)
+        if result.is_valid:
+            return draft
+        deps.correction_requested = True
+        raise ModelRetry(
+            "Revise this draft once using only the supplied evidence. "
+            "Return just the requested facts, with one marker per sentence. "
+            "Use one exact cell per citation, with its own chunk ID. "
+            "Remove extra commentary and duplicate sources. Never join quotes. "
+            "Only if the user explicitly requested a calculation, use the specified format. Otherwise omit comparisons and arithmetic. "
+            "If unsupported, explain the limitation without inventing facts."
+        )
 
     @agent.system_prompt
     def format_retrieved_context(ctx: RunContext[DocumentAgentDeps]) -> str:

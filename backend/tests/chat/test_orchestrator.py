@@ -857,3 +857,57 @@ def test_short_definition_after_filing_question():
     assert orchestrator._classify_query_intent(
         "Define operating margin in one sentence.", history
     ) == "general_finance"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("corrected", [True, False])
+async def test_one_correction_before_saving_a_filing_answer(monkeypatch, corrected):
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from app.assistant.agent import create_document_agent
+
+    passage = _mock_passage(uuid.uuid4())
+    attempts = []
+
+    def respond(messages, info):
+        attempts.append(len(messages))
+        good = corrected and len(attempts) == 2
+        payload = {
+            "answer": "Apple reported iPhone sales of $201,183 million [^1].",
+            "citations": [{
+                "chunk_id": str(passage.chunk_id),
+                "citation_label": "[^1]",
+                "ticker": "AAPL",
+                "fiscal_year": 2024,
+                "snippet": passage.text if good else "invented quote",
+            }],
+        }
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, payload)])
+
+    agent = create_document_agent(model=FunctionModel(respond))
+    retriever = MagicMock()
+    retriever.retrieve.return_value = [passage]
+    save = MagicMock(return_value={"id": str(uuid.uuid4())})
+    monkeypatch.setattr(orchestrator, "save_message", save)
+    monkeypatch.setattr(orchestrator, "list_messages", lambda **kwargs: [])
+    monkeypatch.setattr(orchestrator, "save_citations", lambda *args: args[2])
+    result = await orchestrate_turn(
+        client=MagicMock(), thread_id=uuid.uuid4(), user_content="Apple iPhone sales in 2024?",
+        retriever=retriever, agent_override=agent,
+    )
+    assert len(attempts) == 2
+    assert save.call_count == 2
+    assert result.validation.is_valid == corrected
+    assert ("201,183" in save.call_args.kwargs["content"]) == corrected
+
+
+def test_year_only_followup_preserves_metrics_but_not_comparison_requests():
+    prior = [{"role": "user", "content": "What were Apple iPhone and Services sales in fiscal 2024?"}]
+    assert orchestrator._year_followup("What about 2023?", prior, "AAPL") == (
+        "What were Apple iPhone and Services sales in fiscal 2023?"
+    )
+    assert orchestrator._year_followup("Compare with 2023?", prior, "AAPL") is None
+    assert orchestrator._year_followup("What about 2023?", prior, "MSFT") is None
+    prior[0]["content"] = "Compare Apple sales in 2022 and 2024."
+    assert orchestrator._year_followup("What about 2023?", prior, "AAPL") is None

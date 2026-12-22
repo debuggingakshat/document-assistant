@@ -67,7 +67,7 @@ The validator scans sentences and table rows for covered issuer names, financial
 - **Problem**: Misquoting numbers or metrics (e.g. turning $201 million into $201 billion).
 - **Enforcement**: The entire quote must occur in the cited chunk after collapsing whitespace. Neighboring chunks cannot supply the quote. Blank quotes, clipped financial numbers and changed text fail verification.
 
-When strict validation fails, both chat paths withhold the draft, citations and suggested follow-ups. The saved response explains that the evidence could not be verified. A valid quote is preserved even if it contains no digits.
+When a cited draft fails validation, the agent may request one correction within the existing turn budget. When final strict validation fails, both chat paths withhold the draft, citations and suggested follow-ups. The saved response explains that the evidence could not be verified. A valid quote is preserved even if it contains no digits.
 
 ---
 
@@ -125,6 +125,10 @@ else:
 
 ### Imported filing tables
 
-The model receives the cited chunk itself. The source viewer can also show neighboring context. When a model separates complete flattened table cells with ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
+The model receives the cited chunk itself. The source viewer can also show neighboring context. When a model separates complete flattened table cells with spaces or ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
 
 Some imported tables lose their unit heading. For matching document candidates the retriever reads the original filing Markdown in one batch. An unambiguous match on row name, year and value can restore a scale in the section label. Quoted text stays separate. This check covers common financial tables with explicit year columns. It does not establish arithmetic accuracy or general semantic entailment.
+
+### Calculated revenue increases
+
+The validator recognizes a three-line revenue increase with two cited consecutive-year totals and a labelled subtraction. It requires the same issuer, scale and input amounts, then checks the positive difference using integer arithmetic. Both reported inputs still pass through the normal evidence checks. This narrow check does not verify arbitrary formulas.

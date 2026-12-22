@@ -14,7 +14,11 @@ from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
-from app.assistant.agent import DocumentAgentDeps, create_document_agent
+from app.assistant.agent import (
+    TURN_REQUEST_LIMIT,
+    DocumentAgentDeps,
+    create_document_agent,
+)
 from app.assistant.model import (
     FALLBACK_MODELS,
     MODEL_ALIASES,
@@ -85,6 +89,20 @@ def _citation_rows(
             }
         )
     return rows
+
+
+def _year_followup(
+    prompt: str, history: list[dict[str, Any]], ticker: str | None
+) -> str | None:
+    """Carry the prior question's metrics into a year-only follow-up."""
+    match = re.fullmatch(r"(?:what about |how about |and )?(?:FY\s*)?(20\d\d)\??", prompt.strip(), re.IGNORECASE)
+    if not match or not ticker:
+        return None
+    previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+    if covered_tickers(previous) != {ticker}:
+        return None
+    revised, count = re.subn(r"(?<!\d)20\d\d\b", match[1], previous)
+    return revised if count == 1 else None
 
 
 def _extract_ticker_and_fy(query: str) -> tuple[str | None, int | None]:
@@ -300,7 +318,7 @@ async def _run_agent_with_failover(
 
     # Share a single turn budget across all models and keys.
     usage = RunUsage()
-    limits = UsageLimits(request_limit=8, tool_calls_limit=6)
+    limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=6)
 
     async def run(candidate: Agent[DocumentAgentDeps, GroundedAnswer]):
         return await asyncio.wait_for(
@@ -417,6 +435,7 @@ async def orchestrate_turn(
     is_filing_query = intent.startswith("sec_filing_rag")
 
     ticker, fiscal_year = None, None
+    followup = None
     retrieval_query = user_content
     if is_filing_query:
         if intent == "sec_filing_rag_inherited":
@@ -426,7 +445,10 @@ async def orchestrate_turn(
                 if len(prev_tickers) == 1:
                     ticker = list(prev_tickers)[0]
                     break
-            if ticker and ticker not in user_content.upper():
+            followup = _year_followup(user_content, prior_messages, ticker)
+            if followup:
+                retrieval_query = followup
+            elif ticker and ticker not in user_content.upper():
                 retrieval_query = f"{user_content} ({ticker})"
         else:
             ticker, fiscal_year = _extract_ticker_and_fy(user_content)
@@ -450,7 +472,7 @@ async def orchestrate_turn(
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
     agent_result, actual_model_used = await _run_agent_with_failover(
-        agent, user_content, deps, requested_model_name=model_name
+        agent, followup or user_content, deps, requested_model_name=model_name
     )
     grounded_answer: GroundedAnswer = agent_result.output
 
@@ -645,6 +667,7 @@ async def stream_orchestrated_turn(
 
     ticker, fiscal_year = None, None
     inherited_ticker = False
+    followup = None
     retrieval_query = user_content
 
     if is_filing_query:
@@ -656,7 +679,10 @@ async def stream_orchestrated_turn(
                     ticker = list(prev_tickers)[0]
                     inherited_ticker = True
                     break
-            if ticker and ticker not in user_content.upper():
+            followup = _year_followup(user_content, prior_messages, ticker)
+            if followup:
+                retrieval_query = followup
+            elif ticker and ticker not in user_content.upper():
                 retrieval_query = f"{user_content} ({ticker})"
         else:
             ticker, fiscal_year = _extract_ticker_and_fy(user_content)
@@ -812,7 +838,7 @@ async def stream_orchestrated_turn(
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
     agent_result, actual_model_used = await _run_agent_with_failover(
-        agent, user_content, deps, requested_model_name=model_name
+        agent, followup or user_content, deps, requested_model_name=model_name
     )
     grounded_answer: GroundedAnswer = agent_result.output
 
