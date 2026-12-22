@@ -290,7 +290,7 @@ const PROMPTS_PER_SET = 3
 const TOTAL_PROMPT_SETS = 12
 
 export function ChatArea({ threadId }: ChatAreaProps) {
-  const { messages, isLoading, isStreaming, pipelineStatus, error, sendMessage } =
+  const { messages, isLoading, isStreaming, pipelineStatus, error, failedPromptId, sendMessage } =
     useChatStream({ threadId })
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [activeVersionMap, setActiveVersionMap] = useState<Record<string, number>>({})
@@ -381,8 +381,8 @@ export function ChatArea({ threadId }: ChatAreaProps) {
           )
           if (matchingTurn) {
             matchingTurn.assistantVersions.push(msg)
-            continue
           }
+          continue
         }
 
         if (currentTurn) {
@@ -433,13 +433,6 @@ export function ChatArea({ threadId }: ChatAreaProps) {
     })
   }
 
-  function handleRetryPrompt(userMsg: Message) {
-    if (isStreaming) return
-    void sendMessage(userMsg.content, undefined, {
-      parentUserMessageId: userMsg.id,
-    })
-  }
-
   function handleEditPrompt(messageId: string, newContent: string) {
     if (isStreaming) return
     void sendMessage(newContent, undefined, {
@@ -467,8 +460,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
     }
   }, [messages, isStreaming, pipelineStatus, showScrollBottom])
 
-  // Get the most recent user prompt if any
-  const lastUserTurn = turns.slice().reverse().find((t) => t.userMessage)
+  const failedTurn = turns.find((t) => t.userMessage?.id === failedPromptId)
 
   return (
     <div className="relative flex h-screen flex-1 flex-col overflow-hidden bg-background">
@@ -616,7 +608,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                     {turn.userMessage && (
                       <MessageItem
                         message={turn.userMessage}
-                        onRetryPrompt={() => handleRetryPrompt(turn.userMessage!)}
+                        onRetryPrompt={() => handleRegenerate(turn)}
                         onEditPrompt={handleEditPrompt}
                         hasResponse={hasAssistantResponse}
                         isStreaming={isStreaming}
@@ -628,7 +620,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                       <div className="flex justify-end pr-1 mt-1 mb-2">
                         <button
                           type="button"
-                          onClick={() => handleRetryPrompt(turn.userMessage!)}
+                          onClick={() => handleRegenerate(turn)}
                           className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:bg-muted hover:text-foreground cursor-pointer shadow-2xs transition-all"
                           title="Generate response for this prompt"
                         >
@@ -682,10 +674,10 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                 <p className="font-semibold">Generation Interrupted</p>
                 <p className="mt-0.5">{error}</p>
               </div>
-              {lastUserTurn?.userMessage && (
+              {failedTurn?.userMessage && (
                 <button
                   type="button"
-                  onClick={() => handleRetryPrompt(lastUserTurn.userMessage!)}
+                  onClick={() => handleRegenerate(failedTurn)}
                   disabled={isStreaming}
                   className="flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-card px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 cursor-pointer shadow-2xs transition-all shrink-0 ml-3 disabled:opacity-40"
                   title="Retry generation"

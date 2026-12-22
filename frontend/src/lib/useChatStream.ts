@@ -25,6 +25,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null)
+  const [failedPromptId, setFailedPromptId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // Track the current active thread ID (initialized from route or set when draft creates a thread)
@@ -46,6 +47,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
   useEffect(() => {
     function handleResetToDraft() {
       activeRequest.current?.abort()
+      activeRequest.current = null
       setMessages([])
       setActiveThreadId(undefined)
       setIsLoading(false)
@@ -128,11 +130,12 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       options?: { parentUserMessageId?: string; editMessageId?: string }
     ) => {
       const trimmed = content.trim()
-      if (!trimmed || isStreaming) return
+      if (!trimmed || isStreaming || activeRequest.current) return
       const request = new AbortController()
       activeRequest.current = request
 
       setError(null)
+      setFailedPromptId(null)
       setPipelineStatus({
         stage: "searching",
         message: "Searching SEC 10-K filings with hybrid keyword & vector retrieval...",
@@ -156,7 +159,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         citations: [],
         suggested_followups: [],
         ai_sdk_metadata: {
-          parent_user_message_id: parentUserMessageId || editMessageId,
+          parent_user_message_id: userMessageId,
           model: modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash",
         },
       }
@@ -167,8 +170,11 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           const editIdx = prev.findIndex((m) => m.id === editMessageId)
           if (editIdx === -1) return prev
           const targetMsg = prev[editIdx]
+          const earlier = new Set(prev.slice(0, editIdx).filter((m) => m.role === "user").map((m) => m.id))
           const updated = [
-            ...prev.slice(0, editIdx),
+            ...prev.filter((m, index) => index < editIdx || (
+              m.role === "assistant" && earlier.has(m.ai_sdk_metadata?.parent_user_message_id)
+            )),
             { ...targetMsg, content: trimmed },
             initialAssistantMsg,
           ]
@@ -213,6 +219,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
             window.history.replaceState(null, "", `/chat/${newThread.id}`)
           }
         } catch (err) {
+          if (request.signal.aborted) return
+          activeRequest.current = null
           setError(err instanceof Error ? err.message : "Failed to initialize research thread")
           setMessages((prev) =>
             prev.filter((m) => m.id !== assistantMessageId && m.id !== userMessageId)
@@ -223,6 +231,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         }
       }
 
+      let savedPromptId: string | null = null
       try {
         const token = await getAccessToken()
         if (request.signal.aborted) return
@@ -241,7 +250,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
             threadId: targetThreadId,
             messages: [{ role: "user", content: trimmed }],
             model: modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash",
-            parentUserMessageId: parentUserMessageId || editMessageId,
+            parentUserMessageId,
             editMessageId,
           }),
         })
@@ -304,7 +313,17 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
                 const dataArr = JSON.parse(line.slice(2))
                 if (Array.isArray(dataArr)) {
                   for (const item of dataArr) {
-                    if (item.type === "status") {
+                    if (item.type === "user_message" && typeof item.messageId === "string") {
+                      savedPromptId = item.messageId
+                      setMessages((prev) => prev.map((m) => {
+                        if (m.id === userMessageId) return { ...m, id: item.messageId }
+                        if (m.id !== assistantMessageId) return m
+                        return {
+                          ...m,
+                          ai_sdk_metadata: { ...m.ai_sdk_metadata, parent_user_message_id: item.messageId },
+                        }
+                      }))
+                    } else if (item.type === "status") {
                       setPipelineStatus({
                         stage: item.stage,
                         title: item.title,
@@ -391,17 +410,24 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           )
         }
       } catch (err) {
+        if (request.signal.aborted) return
         const errMsg = err instanceof Error ? err.message : "Failed to send message"
         setError(errMsg)
-        setMessages((prev) =>
-          prev.filter((m) => m.id !== assistantMessageId || m.content.length > 0)
-        )
+        setFailedPromptId(savedPromptId)
+        if (!savedPromptId) {
+          setMessages(messages)
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== assistantMessageId))
+        }
       } finally {
-        setIsStreaming(false)
-        setPipelineStatus(null)
+        if (activeRequest.current === request) {
+          activeRequest.current = null
+          setIsStreaming(false)
+          setPipelineStatus(null)
+        }
       }
     },
-    [activeThreadId, threadId, isStreaming]
+    [activeThreadId, threadId, isStreaming, messages]
   )
 
   return {
@@ -410,6 +436,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     isStreaming,
     pipelineStatus,
     error,
+    failedPromptId,
     sendMessage,
   }
 }
