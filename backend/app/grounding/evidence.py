@@ -22,6 +22,13 @@ _REPORTED = re.compile(
     r"makes|operates|manufactures|announced|disclosed|sells|owns|produces|develops|derives)\b",
     re.IGNORECASE,
 )
+# Retrieval covers excerpts. It cannot establish absence across a whole report.
+_FILING_ABSENCE = re.compile(
+    r"\b(?:10[-‑ ]?k|annual report|filing)\s+"
+    r"(?:(?:does|did)\s+not|doesn['’]t|didn['’]t|never)\s+"
+    r"(?:explicitly\s+)?(?:state|mention|disclose|report|attribute|say|identify|provide)\b",
+    re.IGNORECASE,
+)
 _NO_EVIDENCE = re.compile(
     r"\b(?:cannot (?:verify|confirm|determine|find)|(?:not|never) (?:reported|disclosed|provided)|"
     r"(?:did|does) not (?:report|disclose|provide))\b",
@@ -242,6 +249,8 @@ def evidence_errors(
         )
 
     refusal = not answer.has_sufficient_evidence or bool(answer.refusal_reason)
+    if _FILING_ABSENCE.search(answer.answer.replace("**", "")):
+        errors.append("Limit missing evidence claims to the retrieved passages.")
     if requires_evidence and not refusal and not sources:
         errors.append("A filing answer requires at least one verified citation.")
 

@@ -751,3 +751,15 @@ def test_incorrect_plain_calculation_cannot_skip_checks():
         "Increase: $120 million - $100 million = $40 million (Calculated)"
     )
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("refusal", [False, True])
+def test_excerpt_cannot_prove_silence_across_an_entire_filing(refusal):
+    passage = _make_passage(text="iPhone net sales were relatively flat during 2024 compared to 2023.")
+    answer = _quote(passage, passage.text)
+    answer.has_sufficient_evidence = not refusal
+    answer.answer = "Apple’s fiscal year 2024 10-K does not state that lunar eclipses caused changes in iPhone sales [^1]."
+    validator = GroundingValidator()
+    assert not validator.validate(answer, [passage]).is_valid
+    answer.answer = "I cannot confirm this cause from the retrieved passages. " + passage.text.rstrip(".") + " [^1]."
+    assert validator.validate(answer, [passage]).is_valid

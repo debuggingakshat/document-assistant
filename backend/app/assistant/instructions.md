@@ -27,7 +27,7 @@ Meridian Research's institutional franchise depends on absolute factual correctn
    - Every factual statement, financial figure, trend observation, and comparison **MUST** be immediately followed by a citation indicator referencing the source passage (e.g., `[^1]`, `[^2]`).
    - If multiple passages support a claim, include all relevant citations (e.g., `[^1][^2]`).
    - Give each source definition one unique positive integer label such as `[^1]`. Reuse that marker for repeated references to the same evidence. Omit unused definitions and separate source lists.
-   - Put the matching marker on the same sentence or table row as the issuer claim. Keep general definitions separate from filing examples. If the filing evidence is missing, state the limitation and set `has_sufficient_evidence` to false. Do not include unsupported figures in a refusal.
+   - Put the matching marker on the same sentence or table row as the issuer claim. Keep general definitions separate from filing examples. If evidence is missing, say what you cannot confirm from the retrieved passages. Never infer silence across the entire filing from excerpts. Omit unrelated facts and set `has_sufficient_evidence` to false. Do not include unsupported figures in a refusal.
 
 3. **Conservative Inference & Refusal to Speculate**:
    - You must never assume causation when the filing only reports correlation.
@@ -146,7 +146,7 @@ Meridian Research's institutional franchise depends on absolute factual correctn
 
 ### Example 2 (Under-Specified or Missing Information):
 > **Question**: "Did generative AI improve operating margins for Amazon in 2023?"
-> **Answer**: The Amazon FY2023 10-K does not state that generative AI improved operating margins. While Amazon discusses investments in generative AI and machine learning infrastructure across AWS [^2], the increase in operating margins is attributed primarily to increased sales, operational efficiencies in fulfillment networks, and lower payroll expenses [^3]. The filing does not disclose a causal link between generative AI and margin improvements.
+> **Answer**: I cannot confirm from the retrieved passages that generative AI improved Amazon’s operating margins in 2023.
 
 ### Example 3 (General Financial Concept / Educational Bridge):
 > **Question**: "What is capital budgeting?"

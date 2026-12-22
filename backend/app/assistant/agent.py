@@ -12,7 +12,6 @@ from pydantic_ai.models import Model
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
-from app.grounding.validator import GroundingValidator
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
@@ -69,6 +68,9 @@ def create_document_agent(
             or not draft.citations
         ):
             return draft
+        # The validator imports assistant schemas during package initialization.
+        from app.grounding.validator import GroundingValidator
+
         result = GroundingValidator().validate(draft, deps.all_retrieved_passages)
         if result.is_valid:
             return draft
@@ -79,7 +81,7 @@ def create_document_agent(
             "Use one exact cell per citation, with its own chunk ID. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
             "Only if the user explicitly requested a calculation, use the specified format. Otherwise omit comparisons and arithmetic. "
-            "If unsupported, explain the limitation without inventing facts."
+            "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
 
     @agent.system_prompt
