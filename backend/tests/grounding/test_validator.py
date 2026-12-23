@@ -763,3 +763,23 @@ def test_excerpt_cannot_prove_silence_across_an_entire_filing(refusal):
     assert not validator.validate(answer, [passage]).is_valid
     answer.answer = "I cannot confirm this cause from the retrieved passages. " + passage.text.rstrip(".") + " [^1]."
     assert validator.validate(answer, [passage]).is_valid
+
+
+def test_neighbor_row_requires_own_chunk_id():
+    owner = _make_passage(text="Services net sales reached $96,169 million.")
+    adjacent = _make_passage(text="iPhone sales reached $201 billion.")
+    adjacent.document_id = owner.document_id
+    adjacent.chunk_index = 0
+    adjacent.full_context_text += "\n" + owner.text
+    citation = CitationItem(
+        chunk_id=adjacent.chunk_id, citation_label="[^1]", ticker="AAPL",
+        fiscal_year=2024, snippet=owner.text,
+    )
+    answer = GroundedAnswer(
+        answer="Services net sales reached $96,169 million [^1].",
+        citations=[citation], has_sufficient_evidence=True,
+    )
+    validator = GroundingValidator(strict=True)
+    assert not validator.validate(answer, [adjacent, owner]).is_valid
+    answer.citations[0].chunk_id = owner.chunk_id
+    assert validator.validate(answer, [adjacent, owner]).is_valid

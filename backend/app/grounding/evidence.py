@@ -3,21 +3,8 @@
 import re
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.issuers import covered_tickers
 
-_ISSUERS = {
-    "AAPL": re.compile(r"\b(?:apple|aapl)\b", re.IGNORECASE),
-    # Product names alone also occur in unrelated support questions.
-    "AMZN": re.compile(
-        r"\b(?:amazon|amzn|aws(?:['’]s)?\s+(?:net sales|revenues?|operating income|margins?))\b",
-        re.IGNORECASE,
-    ),
-    "GOOGL": re.compile(
-        r"\b(?:alphabet|google|googl?|youtube(?:['’]s)?\s+(?:ads?|advertising)\s+revenues?)\b",
-        re.IGNORECASE,
-    ),
-    "MSFT": re.compile(r"\b(?:microsoft|msft)\b", re.IGNORECASE),
-    "NVDA": re.compile(r"\b(?:nvidia|nvda)\b", re.IGNORECASE),
-}
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
 _FIGURE = re.compile(
     r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:million|billion|trillion|bps)\b)",
@@ -45,10 +32,6 @@ _METRIC = re.compile(
     r"\b(?:revenue|sales|income|margin|profit|earnings|spending|expenses|costs|cash flow|capex)\b",
     re.IGNORECASE,
 )
-
-
-def covered_tickers(text: str) -> set[str]:
-    return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
 
 
 def valid_label(label: str) -> bool:

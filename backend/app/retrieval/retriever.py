@@ -1,4 +1,4 @@
-"""High-level Retriever service combining embedding, hybrid search, RRF, cross-encoder reranking, and neighbor expansion."""
+"""High-level Retriever service combining embedding, hybrid search, RRF, heuristic reranking, and neighbor expansion."""
 
 import concurrent.futures
 import logging
@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy import Engine, text
 
 from app.database.engine import get_default_engine
+from app.issuers import covered_tickers
 from app.retrieval.expansion import expand_financial_query
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
@@ -18,8 +19,50 @@ from ingest.embedder import LocalEmbedder
 logger = logging.getLogger(__name__)
 
 
+# Only the source viewer sees neighbors. Never truncate the citable owner.
+NEIGHBOR_CHARS = 3200
+
+
+def _context(chunk: RetrievedChunk, cache: dict[tuple[uuid.UUID, int], str]) -> str:
+    index = chunk.chunk_index
+    before = cache.get((chunk.document_id, index - 1), "")
+    after = cache.get((chunk.document_id, index + 1), "")
+    # Drop a partial boundary line rather than display a truncated financial value.
+    if len(before) > NEIGHBOR_CHARS:
+        before = before[-NEIGHBOR_CHARS - 1 :].partition("\n")[2]
+    if len(after) > NEIGHBOR_CHARS:
+        after = after[: NEIGHBOR_CHARS + 1].rpartition("\n")[0]
+    if not before and not after:
+        return chunk.chunk_text
+    parts = [f"[... Chunk {index} ...]\n{chunk.chunk_text}"]
+    if before:
+        parts.insert(0, f"[... Previous Chunk {index - 1} ...]\n{before}")
+    if after:
+        parts.append(f"[... Next Chunk {index + 1} ...]\n{after}")
+    return "\n\n".join(parts)
+
+
+def _comparison_hits(
+    ranked: list[FusedChunk], issuers: set[str], limit: int
+) -> list[FusedChunk]:
+    """Reserve the best available hit per named issuer, then keep rank order."""
+    selected: set[int] = set()
+    remaining = issuers.copy()
+    for index, item in enumerate(ranked):
+        if len(selected) >= limit:
+            break
+        if item.chunk.ticker in remaining:
+            selected.add(index)
+            remaining.remove(item.chunk.ticker)
+    for index in range(len(ranked)):
+        if len(selected) >= limit:
+            break
+        selected.add(index)
+    return [ranked[index] for index in sorted(selected)]
+
+
 class Retriever:
-    """Hybrid search retriever over SEC 10-K document chunks with two-stage cross-encoder re-ranking."""
+    """Hybrid search retriever over SEC 10-K document chunks with two-stage heuristic re-ranking."""
 
     def __init__(
         self,
@@ -42,10 +85,10 @@ class Retriever:
         candidate_limit: int = 20,
         expand_neighbors: bool = True,
     ) -> list[RetrievedPassage]:
-        """Perform end-to-end hybrid retrieval with query expansion, RRF, cross-encoder reranking, and context expansion.
+        """Perform end-to-end hybrid retrieval with query expansion, RRF, heuristic reranking, and context expansion.
 
         Runs full-text keyword search and semantic embedding + vector search concurrently,
-        fuses candidates with domain-weighted RRF, and applies a cross-encoder re-ranker.
+        fuses candidates with domain-weighted RRF, and applies a heuristic re-ranker.
 
         Args:
             query: User's natural language question or search phrase.
@@ -111,24 +154,28 @@ class Retriever:
             keyword_candidates = [c for c in keyword_candidates if c.document_id not in retired]
             semantic_candidates = [c for c in semantic_candidates if c.document_id not in retired]
 
-        # 2. Stage 1: Domain-Boosted Reciprocal Rank Fusion (candidate pool: top 15)
+        # A comparison issuer can be crowded out before reranking.
+        issuers = covered_tickers(clean_query)
+        comparison = not ticker and len(issuers) > 1
+        pool = len(semantic_candidates) + len(keyword_candidates) if comparison else max(top_n * 3, 15)
         fused_candidates: list[FusedChunk] = reciprocal_rank_fusion(
             semantic_results=semantic_candidates,
             keyword_results=keyword_candidates,
             table_boost=1.10,
             item_boost=1.08,
-            top_n=max(top_n * 3, 15),
+            top_n=pool,
         )
 
         if not fused_candidates:
             return []
 
-        # 3. Stage 2: Cross-Encoder Re-Ranking (Cross-Attention Features)
         reranked_candidates = self.reranker.rerank(
             query=clean_query,
             candidates=fused_candidates,
-            top_n=top_n,
+            top_n=len(fused_candidates) if comparison else top_n,
         )
+        if comparison:
+            reranked_candidates = _comparison_hits(reranked_candidates, issuers, top_n)
 
         # 4. Optional neighbor chunk context expansion with batched queries
         passages: list[RetrievedPassage] = []
@@ -139,14 +186,14 @@ class Retriever:
                 doc_to_indices: dict[uuid.UUID, set[int]] = {}
                 for item in reranked_candidates:
                     c = item.chunk
+                    positions = doc_to_indices.setdefault(c.document_id, set())
+                    positions.add(c.chunk_index + 1)
                     if c.chunk_index > 0:
-                        doc_to_indices.setdefault(c.document_id, set()).update(
-                            [c.chunk_index - 1, c.chunk_index + 1]
-                        )
+                        positions.add(c.chunk_index - 1)
 
                 for doc_id, indices in doc_to_indices.items():
                     res = fetch_neighbor_chunks(
-                        conn=conn, document_id=doc_id, chunk_indices=list(indices)
+                        conn=conn, document_id=doc_id, chunk_indices=sorted(indices)
                     )
                     for c_idx, c_txt in res.items():
                         neighbor_cache[(doc_id, c_idx)] = c_txt
@@ -179,25 +226,6 @@ class Retriever:
                     f"[{section_label}]"
                 )
 
-                full_text = chunk.chunk_text
-                if expand_neighbors and chunk.chunk_index > 0:
-                    prev_text = neighbor_cache.get((chunk.document_id, chunk.chunk_index - 1), "")
-                    next_text = neighbor_cache.get((chunk.document_id, chunk.chunk_index + 1), "")
-
-                    parts: list[str] = []
-                    if prev_text:
-                        parts.append(
-                            f"[... Previous Chunk {chunk.chunk_index - 1} ...]\n{prev_text}"
-                        )
-                    parts.append(
-                        f"[... Chunk {chunk.chunk_index} ...]\n{chunk.chunk_text}"
-                    )
-                    if next_text:
-                        parts.append(
-                            f"[... Next Chunk {chunk.chunk_index + 1} ...]\n{next_text}"
-                        )
-                    full_text = "\n\n".join(parts)
-
                 passages.append(
                     RetrievedPassage(
                         chunk_id=chunk.id,
@@ -212,7 +240,7 @@ class Retriever:
                         page=meta.get("page"),
                         chunk_index=chunk.chunk_index,
                         text=chunk.chunk_text,
-                        full_context_text=full_text,
+                        full_context_text=_context(chunk, neighbor_cache),
                         rrf_score=item.rrf_score,
                         headings=headings,
                         is_table=is_table,

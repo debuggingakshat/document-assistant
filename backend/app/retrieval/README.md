@@ -46,10 +46,13 @@ flowchart TD
    - The retriever uses k=40. Tables receive a 1.10 multiplier and primary sections receive a 1.08 multiplier. Both apply when a table appears in a primary section.
    - The heuristic reranker takes the top 15 candidates by default. It combines normalized fusion score (85%) with year alignment, table and numeric features (15%) and returns the top five. Year boosts use the same fiscal parser as chat and skip multi-year ranges.
 
+   - When a query names multiple covered issuers without a ticker filter, the reranker scores the full candidate pool. It reserves the best available hit per named issuer within the requested limit and fills remaining slots in rank order. This cannot recover an issuer missing from both search branches.
+
 4. **Context Window Neighbor Expansion**:
    - Boundary-truncated tables or financial commentary often span adjacent chunks.
-   - For each reranked chunk with an index above zero, `fetch_neighbor_chunks` retrieves `chunk_index - 1` and `chunk_index + 1` from the same `document_id`.
-   - `full_context_text` is formatted with clean boundaries for downstream LLM grounding.
+   - Each filing gets one batched lookup of distinct adjacent positions. Chunk zero requests only its successor. Missing neighbors are omitted.
+   - The live source viewer uses `full_context_text`. Each side adds up to 3,200 characters of complete lines nearest the cited chunk. The owner stays intact. Saved history reloads the owner alone.
+   - The model and citation validator use only `text` under its own `chunk_id`. A neighboring row requires a separate retrieval result with its own ID.
 
 5. **Citation Generation**:
    - Constructs human-readable source citations matching Meridian Research standards:

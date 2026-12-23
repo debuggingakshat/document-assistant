@@ -170,3 +170,83 @@ def test_search_branches_straddling_switch_never_mix_versions():
             "Apple revenue", expand_neighbors=False
         )
     assert [r.chunk_id for r in results] == [new.id]
+
+
+def _retrieve_fixture(monkeypatch, candidates, neighbors, query="Apple sales", top_n=5):
+    monkeypatch.setattr(
+        "app.retrieval.retriever.search_semantic", MagicMock(return_value=candidates)
+    )
+    monkeypatch.setattr(
+        "app.retrieval.retriever.search_keyword", MagicMock(return_value=[])
+    )
+    monkeypatch.setattr("app.retrieval.retriever.fetch_neighbor_chunks", neighbors)
+    return Retriever(embedder=MockEmbedder(), engine=MagicMock()).retrieve(
+        query, top_n=top_n
+    )
+
+
+def test_first_last_and_overlapping_windows(monkeypatch):
+    doc = uuid.uuid4()
+    chunks = [_sample_chunk(doc, i) for i in (0, 2)]
+    neighbors = MagicMock(return_value={1: "Shared middle row"})
+    first, last = _retrieve_fixture(monkeypatch, chunks, neighbors)
+    neighbors.assert_called_once()
+    assert neighbors.call_args.kwargs["chunk_indices"] == [1, 3]
+    for passage, chunk in zip((first, last), chunks, strict=True):
+        assert passage.full_context_text.count("Shared middle row") == 1
+        assert passage.text == chunk.chunk_text
+        assert passage.chunk_id == chunk.id
+    assert "Previous" not in first.full_context_text
+    assert "Next" not in last.full_context_text
+
+
+def test_comparison_retains_both_issuers_with_separate_windows(monkeypatch):
+    apple, amazon = uuid.uuid4(), uuid.uuid4()
+    chunks = [_sample_chunk(apple, i) for i in range(16)]
+    other = _sample_chunk(amazon, 0)
+    other.ticker, other.company_name = "AMZN", "Amazon"
+    chunks.append(other)
+
+    def lookup(*, conn, document_id, chunk_indices):
+        assert chunk_indices == [1]
+        return {1: "Apple Inc. row" if document_id == apple else "Amazon row"}
+
+    hits = _retrieve_fixture(
+        monkeypatch, chunks, lookup, "Compare Apple and Amazon sales", 2
+    )
+    assert [p.ticker for p in hits] == ["AAPL", "AMZN"]
+    for hit in hits:
+        assert hit.company_name + " row" in hit.full_context_text
+        assert hit.full_context_text.count(" row") == 1
+
+
+def test_large_neighbors_keep_complete_rows_nearest_owner(monkeypatch):
+    chunk = _sample_chunk(uuid.uuid4(), 1)
+    huge = "9" * 20000
+    neighbors = MagicMock(return_value={0: huge + "\nprevious", 2: "next\n" + huge})
+    (hit,) = _retrieve_fixture(monkeypatch, [chunk], neighbors)
+    assert "previous" in hit.full_context_text and "next" in hit.full_context_text
+    assert "999" not in hit.full_context_text
+    assert chunk.chunk_text in hit.full_context_text
+
+
+def test_single_chunk_has_no_synthetic_context(monkeypatch):
+    chunk = _sample_chunk(uuid.uuid4(), 0)
+    neighbors = MagicMock(return_value={})
+    (hit,) = _retrieve_fixture(monkeypatch, [chunk], neighbors)
+    assert neighbors.call_args.kwargs["chunk_indices"] == [1]
+    assert hit.full_context_text == hit.text == chunk.chunk_text
+
+
+def test_middle_chunk_requests_both_sides_once(monkeypatch):
+    doc = uuid.uuid4()
+    chunks = [_sample_chunk(doc, index) for index in (0, 1, 2)]
+    neighbors = MagicMock(return_value={c.chunk_index: c.chunk_text for c in chunks})
+    first, middle, last = _retrieve_fixture(monkeypatch, chunks, neighbors)
+    neighbors.assert_called_once()
+    assert neighbors.call_args.kwargs["chunk_indices"] == [0, 1, 2, 3]
+    assert (
+        first.text in middle.full_context_text and last.text in middle.full_context_text
+    )
+    assert last.text not in first.full_context_text
+    assert first.text not in last.full_context_text

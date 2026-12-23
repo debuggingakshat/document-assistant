@@ -34,8 +34,8 @@ from app.chat.streaming import (
 from app.config import get_gemini_api_keys
 from app.database.chats import list_messages
 from app.database.turns import TurnWrite, save_turn
-from app.grounding.evidence import covered_tickers
 from app.grounding.validator import GroundingValidator, ValidationResult
+from app.issuers import covered_tickers
 from app.logging import get_logger
 from app.periods import change_period, fiscal_filter, has_period, year_only
 from app.retrieval.fusion import DEFAULT_RRF_K
