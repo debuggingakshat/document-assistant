@@ -90,6 +90,12 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   const navigate = useNavigate()
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const previousCollapsed = useRef(isCollapsed)
+  useLayoutEffect(() => {
+    if (previousCollapsed.current !== isCollapsed) toggleRef.current?.focus()
+    previousCollapsed.current = isCollapsed
+  }, [isCollapsed])
   const { user, signOut } = useAuth()
   const deletePreference = `meridian_skip_delete_confirm:${user?.id}`
 
@@ -514,6 +520,8 @@ export function Sidebar({
             <TooltipTrigger asChild>
               <button
                 type="button"
+                ref={toggleRef}
+                aria-expanded={!isCollapsed}
                 onClick={onToggleCollapse}
                 className={cn(
                   "group relative flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-all hover:bg-muted/70 hover:text-foreground cursor-pointer outline-none",
@@ -603,7 +611,7 @@ export function Sidebar({
                   <Search className="size-3.5 text-muted-foreground shrink-0" />
                   <input
                     type="text"
-                    placeholder="Search conversations..."
+                    aria-label="Search conversations" placeholder="Search conversations..."
                     value={railSearchQuery}
                     onChange={(e) => setRailSearchQuery(e.target.value)}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground/70 outline-none"
@@ -612,7 +620,7 @@ export function Sidebar({
                   {railSearchQuery && (
                     <button
                       type="button"
-                      onClick={() => setRailSearchQuery("")}
+                      aria-label="Clear search" onClick={() => setRailSearchQuery("")}
                       className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5"
                     >
                       <X className="size-3" />
@@ -935,6 +943,8 @@ export function Sidebar({
                 <Button
                   variant="ghost"
                   size="icon-xs"
+                  ref={toggleRef}
+                  aria-expanded={!isCollapsed}
                   onClick={onToggleCollapse}
                   className="ml-auto shrink-0 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
@@ -962,7 +972,7 @@ export function Sidebar({
               <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
-                placeholder="Search conversations..."
+                aria-label="Search conversations" placeholder="Search conversations..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-8 w-full rounded-xl border border-border/70 bg-card/60 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground/60 transition-colors focus:border-foreground/30 focus:bg-card focus:outline-none"
@@ -970,7 +980,7 @@ export function Sidebar({
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search" onClick={() => setSearchQuery("")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   <X className="size-3" />
@@ -1285,6 +1295,7 @@ export function Sidebar({
         >
           <input
             type="text"
+            aria-label="Conversation title"
             maxLength={500}
             value={editTitle}
             onChange={(e) => setEditTitle(e.target.value)}
@@ -1367,8 +1378,9 @@ export function Sidebar({
                   className={cn(
                     "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground cursor-pointer outline-none",
                     // Visible on group hover, when menu is open, or on focus
-                    "opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100 focus:opacity-100"
+                    "opacity-0 max-md:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 focus:opacity-100"
                   )}
+                  aria-label={`Options for ${thread.title || "Untitled Analysis"}`}
                   title="Thread options"
                 >
                   <MoreHorizontal className="size-3.5" />

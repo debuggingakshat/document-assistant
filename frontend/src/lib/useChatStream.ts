@@ -49,7 +49,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           suggested_followups:
             msg.suggested_followups ||
             (Array.isArray(msg.ai_sdk_metadata?.suggested_followups)
-              ? (msg.ai_sdk_metadata.suggested_followups as string[])
+              ? msg.ai_sdk_metadata.suggested_followups.filter(value => typeof value === "string")
               : []),
         }))
         setMessages(enrichedHistory)
@@ -124,7 +124,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           const earlier = new Set(prev.slice(0, editIdx).filter((m) => m.role === "user").map((m) => m.id))
           const updated = [
             ...prev.filter((m, index) => index < editIdx || (
-              m.role === "assistant" && earlier.has(m.ai_sdk_metadata?.parent_user_message_id)
+              m.role === "assistant" && earlier.has(m.ai_sdk_metadata?.parent_user_message_id ?? "")
             )),
             { ...targetMsg, content: trimmed },
             initialAssistantMsg,

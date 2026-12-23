@@ -52,7 +52,14 @@ export interface Message {
   content: string
   created_at: string
   citations?: Citation[]
-  ai_sdk_metadata?: Record<string, any>
+  ai_sdk_metadata?: {
+    parent_user_message_id?: string
+    model?: string
+    requested_model?: string
+    was_switched?: boolean
+    grounding_failed?: boolean
+    suggested_followups?: string[]
+  }
   suggested_followups?: string[]
 }
 
@@ -60,7 +67,7 @@ export interface PipelineStatus {
   stage: "searching" | "fusion" | "reasoning" | "validating" | "complete" | string
   title?: string
   message: string
-  technical_details?: Record<string, any>
+  technical_details?: Record<string, unknown>
 }
 
 export type CreateSharePayload =

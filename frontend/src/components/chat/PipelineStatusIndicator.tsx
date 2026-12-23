@@ -36,7 +36,7 @@ export function PipelineStatusIndicator({
   const details = status?.technical_details || {}
   const hasDetails = Object.keys(details).length > 0
 
-  const activeModelLabel = modelLabel((details.llm as string) || selectedModelId())
+  const activeModelLabel = modelLabel(typeof details.llm === "string" ? details.llm : selectedModelId())
 
   const stages = useMemo(
     () => [
@@ -199,6 +199,7 @@ export function PipelineStatusIndicator({
       <div className="mt-3 border-t border-border/40 pt-2 flex items-center justify-between text-[11px]">
         <button
           type="button"
+          aria-expanded={showTechnicalTrace}
           onClick={() => setShowTechnicalTrace(!showTechnicalTrace)}
           className="flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
         >

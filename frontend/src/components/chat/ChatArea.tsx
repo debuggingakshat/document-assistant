@@ -418,6 +418,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
   }
 
   function scrollToBottom(behavior: ScrollBehavior = "smooth") {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) behavior = "auto"
     bottomRef.current?.scrollIntoView({ behavior })
     setShowScrollBottom(false)
   }
@@ -425,7 +426,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
   // Only auto-scroll if the user is already near the bottom
   useEffect(() => {
     if (!showScrollBottom) {
-      bottomRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" })
+      bottomRef.current?.scrollIntoView({ behavior: isStreaming || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
     }
   }, [messages, isStreaming, pipelineStatus, showScrollBottom])
 
@@ -433,7 +434,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
   return (
     <div className="relative flex h-dvh flex-1 flex-col overflow-hidden bg-background">
       {/* Top Header Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 px-4 select-none">
+      <header className="flex min-h-14 flex-wrap gap-1 py-1 shrink-0 items-center justify-between border-b border-border/80 px-4 select-none">
         <div className="flex items-center gap-3">
           {/* Session breadcrumb */}
           <div className="flex items-center gap-2">
@@ -473,7 +474,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
       >
         <div className="mx-auto max-w-3xl">
           {isLoading ? (
-            <div className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+            <div role="status" className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
               <span>Loading conversation history & citations...</span>
             </div>
@@ -639,9 +640,9 @@ export function ChatArea({ threadId }: ChatAreaProps) {
 
           {/* Stream Error Banner with Interactive Retry Button */}
           {error && (
-            <div className="my-4 flex items-center justify-between rounded-xl border border-destructive/20 bg-destructive/10 p-3.5 text-xs text-destructive shadow-2xs">
+            <div role="alert" className="my-4 flex items-center justify-between rounded-xl border border-destructive/20 bg-destructive/10 p-3.5 text-xs text-destructive shadow-2xs">
               <div>
-                <p className="font-semibold">Generation Interrupted</p>
+                <p className="font-semibold">{historyFailed ? "Conversation unavailable" : "Generation interrupted"}</p>
                 <p className="mt-0.5">{error}</p>
               </div>
               {retry && (

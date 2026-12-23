@@ -163,6 +163,7 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
 
           {/* Middle: Textarea */}
           <textarea
+            aria-label="Research question"
             ref={textareaRef}
             rows={1}
             placeholder="Ask an SEC 10-K filing question (e.g. Compare Apple & Microsoft Cloud revenue in 2024)..."

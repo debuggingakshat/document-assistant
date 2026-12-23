@@ -21,7 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FinancialTable } from "@/components/chat/FinancialTable"
-import { highlightFinancialFigures } from "@/components/chat/SourcePassageSheet"
+import { highlightFinancialFigures } from "@/lib/highlightFinancialFigures"
 import {
   HoverCard,
   HoverCardContent,
@@ -119,149 +119,6 @@ export const MessageItem = memo(function MessageItem({
     }
   }
 
-  // Uniform 1% -> 100% progressive ticker with stage-anchored pacing and asymptotic velocity decay
-  const [smoothPercent, setSmoothPercent] = useState<number>(1)
-  const [hasFinished100, setHasFinished100] = useState<boolean>(false)
-  const animFrameRef = useRef<number | null>(null)
-  const lastTickTimeRef = useRef<number>(Date.now())
-
-  const shouldShowProgress = !isUser && isStreamingLast && (!message.content || !hasFinished100)
-
-  useEffect(() => {
-    if (!isStreamingLast || isUser) {
-      setSmoothPercent(1)
-      setHasFinished100(false)
-      return
-    }
-
-    // Determine target percentage based on real backend pipeline stage
-    let target = 28
-    const stage = pipelineStatus?.stage
-
-    if (message.content && message.content.length > 0) {
-      target = 100
-    } else if (stage === "searching") {
-      target = 28
-    } else if (stage === "fusion") {
-      target = 42
-    } else if (stage === "reasoning") {
-      target = 88
-    } else if (stage === "validating") {
-      target = 96
-    } else if (stage === "complete") {
-      target = 100
-    }
-
-    let isRunning = true
-
-    function tick() {
-      if (!isRunning) return
-
-      const now = Date.now()
-      const dt = now - lastTickTimeRef.current
-
-      // Dynamically pace each pipeline stage according to empirical backend latency:
-      // Step 1 (Embedding + pgvector retrieval) takes ~2.5s -> 85ms/step
-      // Step 3 (PydanticAI LLM reasoning) takes ~5.5s -> progressive 45ms -> 400ms decay
-      let requiredInterval = 40
-      if (target === 100) {
-        requiredInterval = 20 // Rapid sweep when answer is ready
-      } else if (stage === "searching") {
-        requiredInterval = 85 // Spreads 1% -> 28% across 2.4 seconds smoothly without pausing
-      } else if (stage === "fusion") {
-        requiredInterval = 40
-      } else if (stage === "reasoning") {
-        if (smoothPercent < 50) requiredInterval = 45 // Quick ramp to 50%
-        else if (smoothPercent < 68) requiredInterval = 85 // Steady ramp to 68%
-        else if (smoothPercent < 82) requiredInterval = 175 // Easing ramp to 82%
-        else requiredInterval = 400 // Asymptotic creep to 88% while LLM thinks
-      }
-
-      if (dt >= requiredInterval) {
-        lastTickTimeRef.current = now
-
-        setSmoothPercent((prev) => {
-          if (prev >= 100) {
-            return 100
-          }
-
-          if (target === 100) {
-            // Rapid finish sweep to 100% when answer is ready
-            return Math.min(100, prev + 4)
-          }
-
-          if (prev < target) {
-            return prev + 1
-          }
-
-          // In Step 1 (Searching), if pgvector takes >2.5s, gently creep up to 32% so it never freezes
-          if (stage === "searching" && prev < 32 && Math.random() < 0.25) {
-            return prev + 1
-          }
-
-          // In Step 3 (LLM reasoning), if backend takes >6s, gently creep (up to 92%) so ticker never looks frozen
-          if (stage === "reasoning" && prev < 92 && Math.random() < 0.2) {
-            return prev + 1
-          }
-
-          return prev
-        })
-      }
-
-      animFrameRef.current = requestAnimationFrame(tick)
-    }
-
-    animFrameRef.current = requestAnimationFrame(tick)
-
-    return () => {
-      isRunning = false
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current)
-      }
-    }
-  }, [isStreamingLast, isUser, pipelineStatus?.stage, message.content, smoothPercent])
-
-  // Hold at 100% for 250ms celebration before seamlessly revealing answer
-  useEffect(() => {
-    if (smoothPercent >= 100 && message.content && message.content.length > 0) {
-      const timer = setTimeout(() => {
-        setHasFinished100(true)
-      }, 250)
-      return () => clearTimeout(timer)
-    }
-  }, [smoothPercent, message.content])
-
-  // Compute stage-anchored label and 10-bar fill
-  // CRITICAL: Step labels strictly follow backend stage truth, eliminating state drift
-  const progressInfo = useMemo(() => {
-    const percent = Math.min(100, Math.max(1, Math.round(smoothPercent)))
-    const filledBars = Math.min(10, Math.max(1, Math.ceil(percent / 10)))
-
-    const stage = pipelineStatus?.stage
-    let label: string
-
-    if (stage === "searching") {
-      label = "Step 1 of 4: Hybrid Retrieval"
-    } else if (stage === "fusion") {
-      label = "Step 2 of 4: Rank Fusion"
-    } else if (stage === "reasoning") {
-      // While in Step 3, ALWAYS display Step 3: Agent Synthesis regardless of %
-      label = "Step 3 of 4: Agent Synthesis"
-    } else if (stage === "validating") {
-      label = "Step 4 of 4: Grounding Verification"
-    } else if (stage === "complete" || (message.content && percent >= 100)) {
-      label = pipelineStatus?.title || "Step 4 of 4: Complete"
-    } else {
-      // Pure fallback if pipelineStatus has not yet arrived
-      if (percent < 25) label = "Step 1 of 4: Hybrid Retrieval"
-      else if (percent < 40) label = "Step 2 of 4: Rank Fusion"
-      else if (percent < 90) label = "Step 3 of 4: Agent Synthesis"
-      else label = "Step 4 of 4: Grounding Verification"
-    }
-
-    return { percent, label, filledBars }
-  }, [smoothPercent, pipelineStatus?.stage, pipelineStatus?.title, message.content])
-
   const citationMap = useMemo(
     () => indexCitations(message.citations ?? []),
     [message.citations]
@@ -356,7 +213,12 @@ export const MessageItem = memo(function MessageItem({
             <HoverCardTrigger asChild>
               <button
                 type="button"
-                onClick={() => onSelectCitation?.(cit)}
+                aria-label={`View source ${cit.citation_index}, ${cit.ticker || cit.company_name || "filing"}`}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true })
+                  onSelectCitation?.(cit)
+                }}
                 className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 mx-0.5 font-mono text-[11px] font-semibold bg-primary/10 text-primary hover:bg-primary/20 hover:ring-1 hover:ring-primary/40 align-baseline cursor-pointer transition-all"
               >
                 <span>[^{index}]</span>
@@ -736,7 +598,7 @@ export const MessageItem = memo(function MessageItem({
       >
         {/* Header bar with Sender (Assistant only) */}
         {!isUser && (
-          <div className="mb-1 flex h-7 items-center gap-1.5 text-[11px] text-muted-foreground px-0.5 flex-row">
+          <div className="mb-1 flex flex-wrap min-h-7 items-center gap-1.5 text-[11px] text-muted-foreground px-0.5 flex-row">
             <span className="font-medium text-foreground">
               Document Assistant
             </span>
@@ -782,64 +644,18 @@ export const MessageItem = memo(function MessageItem({
               : "border border-border/70 bg-card text-foreground"
           )}
         >
-          {/* While generating: Uniform 1% -> 100% Segmented 10-Bar Indicator */}
-          {shouldShowProgress ? (
-            <div className="flex flex-col gap-2.5 py-1 select-none">
-              {/* Interactive 10-Bar Segmented Progress Indicator */}
-              <div
-                className="inline-flex items-center gap-2.5 w-fit rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 shadow-2xs backdrop-blur-xs transition-all hover:border-primary/40 hover:bg-muted/70 cursor-pointer group/bars"
-                title={`${progressInfo.percent}% complete · ${progressInfo.label} (Click to inspect telemetry)`}
-                onClick={() => {
-                  const el = document.getElementById("pipeline-telemetry-card")
-                  if (el) {
-                    el.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                  }
-                }}
-              >
-                {/* Shortened 10-bar cluster */}
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: 10 }).map((_, barIdx) => {
-                    const isFilled = barIdx < progressInfo.filledBars
-                    const isLeading = barIdx === progressInfo.filledBars - 1
-
-                    return (
-                      <span
-                        key={barIdx}
-                        className={cn(
-                          "inline-block h-2.5 w-1 rounded-full transition-all duration-300",
-                          isFilled
-                            ? "bg-neutral-900 dark:bg-neutral-100 shadow-2xs group-hover/bars:scale-y-115 group-hover/bars:brightness-110"
-                            : "bg-neutral-200 dark:bg-neutral-800/80 group-hover/bars:opacity-60",
-                          isLeading && "animate-pulse ring-1 ring-foreground/50 shadow-xs"
-                        )}
-                      />
-                    )
-                  })}
-                </div>
-
-                {/* Progress Percentage & Step Indicator */}
-                <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                  <span className="font-bold text-foreground">
-                    {progressInfo.percent}%
-                  </span>
-                  <span className="text-muted-foreground font-medium text-[10.5px]">
-                    · {progressInfo.label}
-                  </span>
-                </div>
-              </div>
-
-              {/* Live pipeline telemetry micro-description */}
-              <p className="text-[11.5px] text-muted-foreground/85 font-normal leading-normal animate-pulse pl-0.5">
-                {pipelineStatus?.message || "Executing hybrid keyword and vector retrieval across SEC 10-K filings..."}
-              </p>
-            </div>
+          {!isUser && isStreamingLast && !message.content ? (
+            <p role="status" className="py-1 text-xs text-muted-foreground">
+              {pipelineStatus?.message || "Preparing response…"}
+            </p>
           ) : (
             <div className={cn("break-words font-normal", isUser ? "whitespace-pre-wrap text-foreground" : "space-y-1 text-[13.5px]")}>
               {isUser ? (
                 isEditing ? (
-                  <div className="flex flex-col gap-2 w-full min-w-[280px] sm:min-w-[420px]">
+                  <div className="flex flex-col gap-2 w-full min-w-0 sm:min-w-[min(420px,45vw)]">
                     <textarea
                       ref={textareaRef}
+                      aria-label="Edit question"
                       value={editText}
                       onChange={(e) => {
                         setEditText(e.target.value)
@@ -847,7 +663,7 @@ export const MessageItem = memo(function MessageItem({
                         e.target.style.height = `${Math.min(300, e.target.scrollHeight)}px`
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
+                        if (!e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault()
                           handleSaveEdit()
                         } else if (e.key === "Escape") {
@@ -938,7 +754,12 @@ export const MessageItem = memo(function MessageItem({
                   <button
                     key={c.citation_index}
                     type="button"
-                    onClick={() => onSelectCitation?.(c)}
+                    aria-label={`View source ${c.citation_index}, ${c.ticker || c.company_name || "filing"}`}
+                    aria-haspopup="dialog"
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true })
+                      onSelectCitation?.(c)
+                    }}
                     className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 text-left text-[11px] text-muted-foreground transition-all hover:border-primary/40 hover:bg-muted hover:text-foreground cursor-pointer shadow-2xs"
                     title={citationQuote(c)}
                   >
@@ -1105,7 +926,7 @@ export const MessageItem = memo(function MessageItem({
           <div
             className={cn(
               "mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground select-none px-1 transition-opacity",
-              copied ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              copied ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100"
             )}
           >
             {/* Copy Button (Icon only) */}
