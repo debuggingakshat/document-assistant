@@ -10,7 +10,7 @@ The backend is organized into specialized engines with dedicated documentation:
 
 - [Assistant Reasoning Engine (`app/assistant/README.md`)](app/assistant/README.md): PydanticAI agent orchestrator, system prompt contract, tool definitions, and SSE streaming pipeline.
 - [Grounding Safety Engine (`app/grounding/README.md`)](app/grounding/README.md): Automated citation validator enforcing fail-closed hallucination rejection and refusal boundaries.
-- [Retrieval Engine (`app/retrieval/README.md`)](app/retrieval/README.md): Local dense vector search (BGE-768 on MPS), full-text Postgres search, Reciprocal Rank Fusion (RRF), and context window expansion.
+- [Retrieval Engine (`app/retrieval/README.md`)](app/retrieval/README.md): Google embeddings with pgvector, full-text Postgres search, Reciprocal Rank Fusion (RRF), and context window expansion.
 
 ---
 
@@ -35,6 +35,14 @@ uv run uvicorn app.main:app --reload --port 8000
 - OpenAPI Swagger docs: `http://127.0.0.1:8000/docs`
 
 ---
+
+## Operations
+
+Build from the backend source directory with `uv sync --frozen --no-dev` after checking the lockfile with `uv lock --check`. Keep the ingest group for offline corpus jobs and the full test suite. Start with `.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$PORT"`.
+
+Use `/health` or `/healthz` for process liveness. Use `/ready` for database readiness. It runs a single pooled `SELECT 1` and returns 503 on failure, overlap or a three-second deadline. A timed-out worker can continue until the driver returns. This check does not validate migrations, Supabase Auth or Gemini availability.
+
+Set `ALLOWED_ORIGINS` to explicit browser origins separated by commas or encoded as a JSON array. Match the browser's scheme, host and port. Use the response's `X-Request-ID` to find related logs. The `http_request_ended` duration includes streaming. Check `chat_stream_failed` even on HTTP 200. The `model_request_failed` event includes the provider status and per-turn request count. A 429 indicates throttling and a 503 indicates service unavailability. Check the provider dashboard for remaining quota.
 
 ## Database Migrations
 

@@ -390,6 +390,10 @@ async def _run_agent_with_failover(
                     model = reported
                 return result, model
             except ModelHTTPError as exc:
+                logger.warning(
+                    "model_request_failed", model=model, status=exc.status_code,
+                    attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
+                )
                 if attempt or usage.requests >= TURN_REQUEST_LIMIT:
                     raise
                 if exc.status_code == 429:

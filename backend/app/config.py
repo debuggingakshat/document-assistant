@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from typing import Annotated
@@ -41,20 +42,10 @@ class Settings(BaseSettings):
     @classmethod
     def parse_allowed_origins(cls, value: object) -> object:
         if isinstance(value, str):
-            val = value.strip()
-            if val.startswith("[") and val.endswith("]"):
-                try:
-                    import json
-                    parsed = json.loads(val)
-                    if isinstance(parsed, list):
-                        return [str(o).strip().strip("'").strip('"').rstrip("/") for o in parsed if str(o).strip()]
-                except Exception:
-                    pass
-            return [origin.strip().strip("[]").strip("'").strip('"').rstrip("/") for origin in val.split(",") if origin.strip()]
+            value = json.loads(value) if value.lstrip().startswith("[") else value.split(",")
         if isinstance(value, list):
-            return [str(o).strip().rstrip("/") for o in value if str(o).strip()]
+            return [o.strip().removesuffix("/") if isinstance(o, str) else o for o in value]
         return value
-
 
     @field_validator("allowed_origins")
     @classmethod
@@ -65,7 +56,9 @@ class Settings(BaseSettings):
                 url.scheme not in ("https", "http")
                 or not url.hostname
                 or url.username is not None
-                or "*" in origin
+                or url.port == 0
+                or origin.endswith(":")
+                or any(c in origin for c in "*?#\\")
                 or any(char.isspace() for char in origin)
                 or url.path or url.query or url.fragment
             ):

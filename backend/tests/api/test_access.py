@@ -12,7 +12,7 @@ client = TestClient(app)
 
 
 def test_private_routes_reject_anonymous_requests():
-    public = {"/", "/health", "/healthz", "/shared/{share_id}"}
+    public = {"/", "/health", "/healthz", "/ready", "/shared/{share_id}"}
     routes = app.openapi()["paths"]
     assert public <= routes.keys()
     with patch("app.api.chat.get_service_role_client") as database:

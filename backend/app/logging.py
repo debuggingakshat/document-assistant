@@ -10,6 +10,7 @@ def _safe_record(record: logging.LogRecord) -> bool:
     # SDKs may include credentials, complete URLs or request bodies even at INFO.
     if record.name.split(".")[0] in {
         "httpx",
+        "httpx2",
         "httpcore",
         "google",
         "openai",
@@ -53,6 +54,7 @@ def setup_logging() -> None:
 
     structlog.configure(
         processors=[
+            structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
             structlog.dev.ConsoleRenderer(),
