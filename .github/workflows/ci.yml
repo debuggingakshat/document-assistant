@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          enable-cache: false
+      - name: Install locked development and ingestion dependencies
+        run: |
+          uv python install "$(cat .python-version)"
+          uv sync --locked --group ingest
+          uv pip check
+      - name: Lint and run offline tests
+        run: |
+          .venv/bin/ruff check .
+          .venv/bin/python -m pytest -m "not integration"
+          .venv/bin/python -m unittest discover -s ../data
+      - name: Check wheel and license
+        run: |
+          cmp LICENSE ../LICENSE
+          uv build --wheel
+          .venv/bin/python -m zipfile -l dist/*.whl | grep '^ingest/embedder.py'
+          git diff --exit-code -- uv.lock
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.node-version
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+          run_install: false
+      - name: Install frozen dependencies
+        run: |
+          test "$(pnpm config get --location project minimumReleaseAge)" = 10080
+          pnpm install --frozen-lockfile
+      - name: Check TypeScript, lint and protocol
+        run: |
+          pnpm exec tsc -b
+          pnpm lint
+          node --experimental-strip-types --test tests/chatProtocol.test.mjs
+      - name: Build and check notices
+        run: |
+          pnpm build
+          test -s dist/third-party-licenses.md
+          test -s dist/stylesheet-licenses.txt
+          cmp public/react-remove-scroll-bar-LICENSE.txt dist/react-remove-scroll-bar-LICENSE.txt
+          git diff --exit-code -- pnpm-lock.yaml
+
+  documentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/check_links.py

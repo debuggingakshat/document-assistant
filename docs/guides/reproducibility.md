@@ -33,3 +33,11 @@ The wheel includes the app, system instructions and ingest package because retri
 The [declared policy](../../AGENTS.md) specifies Railway and OpenAI. The current implementation uses Render, Vercel and Google Gemini with Supabase. This discrepancy awaits an owner decision. These instructions document the existing implementation without changing that policy.
 
 For a running service, use the [backend](../../backend/.env.example) and [frontend](../../frontend/.env.example) examples. Use explicit CORS origins. The API requires a supported model and a Gemini key. Both chat and embeddings prefer the comma-separated GEMINI_API_KEY list and accept GOOGLE_API_KEY when the first list is empty. The indexed corpus requires gemini-embedding-001 at 768 dimensions. Keep provider keys, service role and database URL on the server. VITE_ values are public at build time.
+
+## Continuous integration
+
+[CI](../../.github/workflows/ci.yml) runs on pushes to main, pull requests targeting main and manual dispatch. The [run history](https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml) shows separate backend, frontend and documentation results. A push to main starts checks after publication. CI does not gate deployment or run migrations.
+
+The jobs use standard Ubuntu runners with read-only repository contents, no persisted checkout credentials, no production secrets and no uploaded artifacts. [GitHub's billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions) covers free standard runners for public repositories. Recheck costs before changing visibility or runner class.
+
+From the repository root, run `python3 .github/check_links.py` to check tracked Markdown inline links, local HTML image paths and heading anchors. The checker skips external URLs and fenced examples. Keep the manual browser pass for UI changes. Check desktop and narrow layouts, light and dark themes, success and failure states, keyboard focus and citation navigation. Live provider and database exercises remain separate.
