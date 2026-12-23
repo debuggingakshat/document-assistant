@@ -179,6 +179,10 @@ uv run --locked --group ingest python -m scripts.smoke_test_client_brief --live 
 - [Backend](backend/README.md) and [frontend](frontend/README.md)
 - [Filing preparation](data/README.md), [retrieval](backend/app/retrieval/README.md) and [citation checks](backend/app/grounding/README.md)
 
+## Contributing and reporting
+
+See the [contribution guide](CONTRIBUTING.md) for bug reports and proposed changes. Follow the [security policy](SECURITY.md) for sensitive reports. See [release notes](CHANGELOG.md) for changes on main.
+
 ## License
 
 See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
