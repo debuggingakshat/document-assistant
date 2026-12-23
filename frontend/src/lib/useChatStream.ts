@@ -1,3 +1,4 @@
+import { readChatStream, createSubmission } from "@/lib/chatProtocol"
 import { selectedModelId } from "@/lib/models"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useOutletContext } from "react-router-dom"
@@ -5,7 +6,6 @@ import type { ChatLayoutContext } from "@/components/chat/ChatLayout"
 import {
   createThread,
   listMessages,
-  type Citation,
   type Message,
   type PipelineStatus,
 } from "@/lib/api"
@@ -16,11 +16,7 @@ interface UseChatStreamOptions {
   threadId: string | undefined
 }
 
-interface Submission {
-  content: string
-  model: string
-  options: { parentUserMessageId?: string; editMessageId?: string; requestId: string }
-}
+type Submission = ReturnType<typeof createSubmission>
 
 export function useChatStream({ threadId }: UseChatStreamOptions) {
   const { threadMessagesCache } = useOutletContext<ChatLayoutContext>()
@@ -54,6 +50,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
   // Universal reset listener: when user clicks "New Research Thread", clear all session state
   useEffect(() => {
     function handleResetToDraft() {
+      historyGeneration.current++
       activeRequest.current?.abort()
       activeRequest.current = null
       setMessages([])
@@ -77,16 +74,20 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
   // Load message history when threadId changes
   useEffect(() => {
+    if (threadId && justCreatedThreadIdRef.current === threadId) {
+      justCreatedThreadIdRef.current = null
+      return
+    }
+    activeRequest.current?.abort()
+    activeRequest.current = null
+    justCreatedThreadIdRef.current = null
+    setFailed(null)
+    setPipelineStatus(null)
+    setIsStreaming(false)
+    setError(null)
     if (!threadId) {
       setMessages([])
       setIsLoading(false)
-      setError(null)
-      return
-    }
-
-    // If this thread was just created on the fly in draft mode, do not wipe/refetch
-    if (justCreatedThreadIdRef.current === threadId) {
-      justCreatedThreadIdRef.current = null
       return
     }
 
@@ -96,6 +97,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       setMessages(cached)
       setIsLoading(false)
     } else {
+      setMessages([])
       setIsLoading(true)
     }
 
@@ -153,9 +155,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         message: "Searching SEC 10-K filings with hybrid keyword & vector retrieval...",
       })
 
-      const requestId = options?.requestId ?? crypto.randomUUID()
-      const model = modelOverride || selectedModelId()
-      const submission = { content: trimmed, model, options: { ...options, requestId } }
+      const submission = createSubmission(trimmed, modelOverride || selectedModelId(), options)
+      const { model, options: { requestId } } = submission
       const parentUserMessageId = options?.parentUserMessageId
       const editMessageId = options?.editMessageId
       const userMessageId = parentUserMessageId || editMessageId || `user-${Date.now()}`
@@ -249,7 +250,6 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
       let fusionAlgorithm: string | undefined
       let committed = false
-      let finished = false
       let retryable = true
       try {
         const token = await getAccessToken()
@@ -288,153 +288,103 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           throw new Error("No response body received from server")
         }
 
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ""
         let accumulatedAssistantText = ""
         let currentAssistantId = assistantMessageId
 
-        while (true) {
-          const { done, value } = await reader.read()
+        for await (const item of readChatStream(response.body, request.signal)) {
           if (request.signal.aborted) return
-          if (done) break
-
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split("\n")
-          buffer = lines.pop() ?? ""
-
-          for (const line of lines) {
-            if (!line) continue
-
-            if (line.startsWith("d:")) {
-              finished = JSON.parse(line.slice(2)).finishReason === "stop"
-            }
-
-            if (line.startsWith("3:")) {
-              const message: unknown = JSON.parse(line.slice(2))
-              throw new Error(typeof message === "string" ? message : "Unable to complete the answer")
-            }
-
-            // 0: Text chunks
-            if (line.startsWith("0:")) {
-              try {
-                const textChunk = JSON.parse(line.slice(2)) as string
-                accumulatedAssistantText += textChunk
-
-                // Update assistant message content in state
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    (m.id === assistantMessageId || m.id === currentAssistantId)
-                      ? { ...m, content: accumulatedAssistantText }
-                      : m
-                  )
-                )
-              } catch {
-                // Ignore parse failures
+          if (typeof item === "string") {
+            accumulatedAssistantText += item
+            const content = accumulatedAssistantText
+            setMessages((prev) => prev.map((m) =>
+              m.id === assistantMessageId || m.id === currentAssistantId ? { ...m, content } : m
+            ))
+            continue
+          }
+          if (item.type === "user_message" && typeof item.messageId === "string") {
+            committed = true
+            setMessages((prev) => prev.map((m) => {
+              if (m.id === userMessageId) return { ...m, id: item.messageId }
+              if (m.id !== assistantMessageId) return m
+              return {
+                ...m,
+                ai_sdk_metadata: { ...m.ai_sdk_metadata, parent_user_message_id: item.messageId },
               }
+            }))
+          } else if (item.type === "status") {
+            // Fusion and reasoning can arrive in the same render batch.
+            if (item.stage === "fusion" && typeof item.technical_details?.algorithm === "string") {
+              fusionAlgorithm = item.technical_details.algorithm
             }
-
-            // 2: Structured metadata events (status, citations)
-            else if (line.startsWith("2:")) {
-              try {
-                const dataArr = JSON.parse(line.slice(2))
-                if (Array.isArray(dataArr)) {
-                  for (const item of dataArr) {
-                    if (item.type === "user_message" && typeof item.messageId === "string") {
-                      committed = true
-                      setMessages((prev) => prev.map((m) => {
-                        if (m.id === userMessageId) return { ...m, id: item.messageId }
-                        if (m.id !== assistantMessageId) return m
-                        return {
-                          ...m,
-                          ai_sdk_metadata: { ...m.ai_sdk_metadata, parent_user_message_id: item.messageId },
-                        }
-                      }))
-                    } else if (item.type === "status") {
-                      // Fusion and reasoning can arrive in the same render batch.
-                      if (item.stage === "fusion" && typeof item.technical_details?.algorithm === "string") {
-                        fusionAlgorithm = item.technical_details.algorithm
-                      }
-                      setPipelineStatus({
-                        stage: item.stage,
-                        title: item.title,
-                        message: item.message,
-                        technical_details: fusionAlgorithm
-                          ? { algorithm: fusionAlgorithm, ...item.technical_details }
-                          : item.technical_details,
-                      })
-                      if (item.stage === "complete") {
-                        setTimeout(() => setPipelineStatus(null), 800)
-                      }
-                    } else if (item.type === "thread_title") {
-                      if (typeof window !== "undefined") {
-                        window.dispatchEvent(
-                          new CustomEvent("thread_title_updated", {
-                            detail: {
-                              threadId: item.threadId,
-                              title: item.title,
-                            },
-                          })
-                        )
-                      }
-                    } else if (item.type === "citations") {
-                      const cits = item.citations as Citation[]
-                      if (item.messageId) currentAssistantId = item.messageId
-                      setMessages((prev) =>
-                        prev.map((m) =>
-                          (m.id === assistantMessageId || m.id === currentAssistantId)
-                            ? {
-                                ...m,
-                                id: item.messageId || m.id,
-                                citations: cits,
-                              }
-                            : m
-                        )
-                      )
-                    } else if (item.type === "model_resolved") {
-                      if (item.messageId) currentAssistantId = item.messageId
-                      setMessages((prev) =>
-                        prev.map((m) =>
-                          (m.id === assistantMessageId || m.id === currentAssistantId)
-                            ? {
-                                ...m,
-                                id: item.messageId || m.id,
-                                ai_sdk_metadata: {
-                                  ...m.ai_sdk_metadata,
-                                  model: item.actualModel,
-                                  requested_model: item.requestedModel,
-                                  was_switched: item.wasSwitched,
-                                  grounding_failed: item.groundingFailed === true,
-                                },
-                              }
-                            : m
-                        )
-                      )
-                    } else if (item.type === "suggested_followups") {
-                      const suggestions = (item.suggestions as string[]) || []
-                      if (item.messageId) currentAssistantId = item.messageId
-                      setMessages((prev) =>
-                        prev.map((m) =>
-                          (m.id === assistantMessageId || m.id === currentAssistantId)
-                            ? {
-                                ...m,
-                                id: item.messageId || m.id,
-                                suggested_followups: suggestions,
-                              }
-                            : m
-                        )
-                      )
+            setPipelineStatus({
+              stage: item.stage,
+              title: item.title,
+              message: item.message,
+              technical_details: fusionAlgorithm
+                ? { algorithm: fusionAlgorithm, ...item.technical_details }
+                : item.technical_details,
+            })
+          } else if (item.type === "thread_title") {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(
+                new CustomEvent("thread_title_updated", {
+                  detail: {
+                    threadId: item.threadId,
+                    title: item.title,
+                  },
+                })
+              )
+            }
+          } else if (item.type === "citations") {
+            const cits = item.citations
+            currentAssistantId = item.messageId
+            setMessages((prev) =>
+              prev.map((m) =>
+                (m.id === assistantMessageId || m.id === currentAssistantId)
+                  ? {
+                      ...m,
+                      id: item.messageId,
+                      citations: cits,
                     }
-                  }
-                }
-              } catch {
-                // Ignore parse failures
-              }
-            }
+                  : m
+              )
+            )
+          } else if (item.type === "model_resolved") {
+            currentAssistantId = item.messageId
+            setMessages((prev) =>
+              prev.map((m) =>
+                (m.id === assistantMessageId || m.id === currentAssistantId)
+                  ? {
+                      ...m,
+                      id: item.messageId,
+                      ai_sdk_metadata: {
+                        ...m.ai_sdk_metadata,
+                        model: item.actualModel,
+                        requested_model: item.requestedModel,
+                        was_switched: item.wasSwitched,
+                        grounding_failed: item.groundingFailed === true,
+                      },
+                    }
+                  : m
+              )
+            )
+          } else if (item.type === "suggested_followups") {
+            const suggestions = item.suggestions
+            currentAssistantId = item.messageId
+            setMessages((prev) =>
+              prev.map((m) =>
+                (m.id === assistantMessageId || m.id === currentAssistantId)
+                  ? {
+                      ...m,
+                      id: item.messageId,
+                      suggested_followups: suggestions,
+                    }
+                  : m
+              )
+            )
           }
         }
-
-        if (!finished || !committed) throw new Error("The answer stream ended early.")
+        if (request.signal.aborted) return
 
         // Inform application that stream finished to trigger title & thread synchronization
         if (typeof window !== "undefined") {
