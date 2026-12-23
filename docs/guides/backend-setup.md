@@ -87,8 +87,8 @@ from app.config import settings
 
 ## Sample SEC data
 
-From the repo root (stdlib-only script, no backend env needed):
+Set `SEC_USER_AGENT` to your name and contact email in your shell. Run the [pinned downloader](../../data/README.md) from the repository root.
 
 ```bash
-uv run data/download.py
+uv run data/download.py --user-agent "${SEC_USER_AGENT:?Set your name and contact email}"
 ```

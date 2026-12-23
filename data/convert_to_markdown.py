@@ -44,7 +44,7 @@ def convert_all(
     if ticker:
         filings = [f for f in filings if f.get("ticker", "").upper() == ticker.upper()]
     if year:
-        filings = [f for f in filings if str(year) in f.get("local_path", "") or f.get("filing_date", "").startswith(str(year))]
+        filings = [f for f in filings if f["report_date"][:4] == str(year)]
     if limit:
         filings = filings[:limit]
 
@@ -133,7 +133,7 @@ def convert_all(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Convert SEC HTML filings to clean Markdown")
     parser.add_argument("--ticker", type=str, help="Convert only for a specific ticker (e.g. AAPL)")
-    parser.add_argument("--year", type=int, help="Convert only for a specific year (e.g. 2024)")
+    parser.add_argument("--year", type=int, help="Convert only for a specific fiscal period end year (e.g. 2024)")
     parser.add_argument("--limit", type=int, help="Convert at most N filings")
     parser.add_argument("--no-overwrite", action="store_true", help="Skip already converted files")
     args = parser.parse_args()
