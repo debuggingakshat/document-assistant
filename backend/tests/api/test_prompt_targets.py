@@ -40,7 +40,10 @@ def turn(monkeypatch):
     monkeypatch.setattr(chat.chats, "update_thread", title)
 
     async def stream(**kwargs):
+        yield '2:[{"type":"user_message","messageId":"u"}]\n'
+        yield '2:[{"type":"model_resolved","messageId":"a","actualModel":"test","requestedModel":"test","wasSwitched":false,"groundingFailed":false}]\n'
         yield '0:"ok"\n'
+        yield 'd:{"finishReason":"stop"}\n'
 
     call = Mock(side_effect=stream)
     monkeypatch.setattr(chat, "stream_orchestrated_turn", call)

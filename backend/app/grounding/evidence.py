@@ -263,6 +263,8 @@ def evidence_errors(
     passages: dict[uuid.UUID, RetrievedPassage],
 ) -> list[str]:
     errors = []
+    if not answer.answer.strip():
+        errors.append("An answer cannot be blank.")
     if any(_ADVICE.search(q) for q in answer.suggested_followups):
         errors.append("Trading recommendations are outside the permitted scope.")
     sources = {c.citation_label: c.ticker.upper() for c in verified}

@@ -2,7 +2,7 @@
 
 The `app.assistant` package contains the core AI reasoning and synthesis engine for **Meridian Research's Document Assistant**.
 
-It orchestrates between **hybrid document retrieval**, **PydanticAI agent reasoning with Gemini Flash**, **grounding safety verification**, and **database persistence with real-time SSE streaming**.
+It orchestrates between **hybrid document retrieval**, **PydanticAI agent reasoning with Gemini Flash**, **grounding safety verification**, and **database persistence with line-delimited response streaming**.
 
 ---
 
@@ -135,11 +135,14 @@ Every generated response passes through a fail-closed 4-gate validation pipeline
 1. **Database Writes**:
    - Assistant response is stored in `messages`.
    - Verified citations are stored in `message_citations` linked to their respective `chunk_id`s.
-2. **Vercel AI SDK SSE Stream**:
-   - Streams chunks to the frontend:
-     - `0:"text"` — incremental words and markdown formatting.
-     - `2:[{...}]` — structured citation metadata for interactive citation sidebars and badges.
-     - `d:{"finishReason": "stop"}` — stream completion event.
+2. **Chat stream protocol**
+
+   The API sends UTF-8 `text/plain` with `x-vercel-ai-data-stream: v1`. Each record ends with a newline and contains one prefix followed by JSON. Transport chunks can split a character or contain multiple records.
+
+   - `2:` carries an array of events. Status updates report work in progress. After validation and persistence, `user_message` and `model_resolved` identify the saved prompt and answer. A complete status alone does not signal success.
+   - `0:` carries a text string. These are pieces of the already validated answer. Citations and follow-up events reference the saved answer ID. A thread title can also arrive here as a metadata event.
+   - `d:{"finishReason":"stop"}` ends a successful response. The server may include usage placeholders. The [browser parser](../../../frontend/src/lib/chatProtocol.ts) requires both IDs, nonblank text, one stop and clean EOF.
+   - On server failure `3:` carries a safe JSON error string followed by a single `d:` with reason `error`. The client stops on the error. Invalid or interrupted responses trigger a history reload before offering a retry with the same request ID. Switching threads cancels pending reads.
 
 ---
 

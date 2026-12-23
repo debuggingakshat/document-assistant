@@ -400,6 +400,8 @@ def test_chat_stream_success_emits_ai_sdk_stream():
     mock_thread = {"id": str(thread_id), "user_id": str(_USER_A_ID), "updated_at": _NOW}
 
     async def mock_stream(*args, **kwargs):
+        yield '2:[{"type":"user_message","messageId":"u"}]\n'
+        yield '2:[{"type":"model_resolved","messageId":"a","actualModel":"test","requestedModel":"test","wasSwitched":false,"groundingFailed":false}]\n'
         yield '0:"I received your question."\n'
         yield 'd:{"finishReason": "stop", "usage": {"promptTokens": 0, "completionTokens": 0}}\n'
 

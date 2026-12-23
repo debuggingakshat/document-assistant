@@ -267,9 +267,43 @@ def _stream_error(exc: Exception) -> str:
 
 async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
     # Once headers are sent, failures have to travel in the data stream.
+    finish = None
+    has_text = False
+    prompt_id = answer_id = None
     try:
         async for part in parts:
+            if finish is not None:
+                raise ValueError("Unexpected data after finish")
+            if part.startswith("d:"):
+                if json.loads(part[2:]).get("finishReason") != "stop":
+                    raise ValueError("Invalid finish")
+                finish = part
+                continue
+            if part.startswith("0:"):
+                delta = json.loads(part[2:])
+                if not answer_id or not isinstance(delta, str):
+                    raise ValueError("Invalid text delta")
+                has_text |= bool(delta.strip())
+            elif part.startswith("2:"):
+                events = json.loads(part[2:])
+                if not isinstance(events, list):
+                    raise ValueError("Invalid metadata")
+                for event in events:
+                    if event["type"] == "user_message":
+                        if prompt_id or not event.get("messageId"):
+                            raise ValueError("Invalid prompt ID")
+                        prompt_id = event["messageId"]
+                    elif event["type"] == "model_resolved":
+                        if not prompt_id or answer_id or not event.get("messageId") or event["messageId"] == prompt_id:
+                            raise ValueError("Invalid answer ID")
+                        answer_id = event["messageId"]
+            else:
+                raise ValueError("Unexpected stream part")
             yield part
+        if not finish or not has_text:
+            raise ValueError("Incomplete stream")
+        # Delay success until producer cleanup has also succeeded.
+        yield finish
     except TurnConflict:
         yield '3:"Conversation changed or already saved. Reload before continuing."\n'
         yield format_ai_sdk_finish_part("error")
