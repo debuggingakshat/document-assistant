@@ -46,7 +46,7 @@ data/
    ```
    The cleaner uses row and column spans to align values with their headers before removing spacers. Empty financial cells stay empty. Split currency symbols, percentages and parentheses are joined within a column. Docling converts the normalized HTML into Markdown.
 
-3. **Ingest separately** only after validating the converted corpus. Forced re-indexing can delete chunks referenced by saved citations. Keep it out of routine download checks.
+3. **Ingest separately** only after validating the converted corpus. The importer preserves existing chunk IDs. It rejects conflicting text or positions to protect saved citations.
 
 ## Table chunks
 
@@ -55,3 +55,11 @@ The ingestion pipeline sets an 800-token budget using tiktoken calibrated for `t
 Each financial cell is written as `row, column = value.` so a value keeps its row label and period. The first column heading carries explicit units from the table or its immediately preceding caption. Docling repeats that heading when splitting a multirow table. Rows that exceed the budget are separated into individual cells. A single cell or heading longer than the budget may still split.
 
 There is no configured sliding overlap. The repeated heading provides context without copying a fixed number of tokens or data rows. Identical table chunks retain their positions. Chunk indices start at zero within each filing. Rebuilding chunks can change those positions, so validate existing citation references before replacing stored data.
+
+## Resuming an import
+
+From `backend/`, run `uv run --group ingest python -m ingest.load_source_documents` to validate the manifest and refresh catalog metadata in one transaction. Empty inputs, duplicate accessions and mismatched manifest counts stop the load. An indexed filing with different text or identity requires separate replacement.
+
+Run `uv run --group ingest python -m ingest.pipeline --ticker AAPL` to verify and fill gaps for Apple, or omit the filter to process all filings. The optional `--test-one` writes or verifies only position zero of the first matching filing. Run again without that option to finish. Existing matching chunks keep their IDs. Missing positions and null vectors consume embedding quota. Each filing commits separately, so a failure leaves previously completed filings intact.
+
+A conflict in position, text or recorded embedding model stops the import. Legacy vectors without model metadata cannot establish their original model. Review provenance before combining them with new vectors. The destructive `--force` operation has been removed. Never delete chunks to fix a count mismatch because saved citations reference their IDs.

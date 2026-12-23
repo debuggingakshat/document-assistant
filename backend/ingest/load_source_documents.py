@@ -1,12 +1,14 @@
 """Load normalized Markdown SEC filings into Supabase source_documents table."""
 
 import json
-import time
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-from app.database.supabase import get_service_role_client
+from sqlalchemy import insert, select, update
+
+from app.database.engine import get_default_engine
+from app.database.models import DocumentChunk, SourceDocument
 
 # Map of supported tickers to full corporate names
 COMPANY_NAMES: dict[str, str] = {
@@ -23,42 +25,28 @@ MARKDOWN_DIR = ROOT_DIR / "data" / "markdown"
 MANIFEST_PATH = MARKDOWN_DIR / "manifest.json"
 
 
-def load_source_documents() -> list[dict[str, Any]]:
-    """Read data/markdown/manifest.json and upsert each filing into source_documents."""
-    if not MANIFEST_PATH.exists():
-        msg = f"Markdown manifest not found at: {MANIFEST_PATH}"
-        raise FileNotFoundError(msg)
-
-    with open(MANIFEST_PATH, encoding="utf-8") as f:
-        manifest = json.load(f)
-
-    filings = manifest.get("filings", [])
-    total = len(filings)
-    print(f"Loading {total} filings from {MARKDOWN_DIR} into Supabase source_documents...")
-
-    client = get_service_role_client()
-    loaded_records: list[dict[str, Any]] = []
-    start_time = time.time()
-
-    for idx, filing in enumerate(filings, start=1):
-        rel_path = filing.get("local_path")
-        if not rel_path:
-            continue
-
-        file_path = MARKDOWN_DIR / rel_path
-        if not file_path.exists():
-            print(f"[{idx}/{total}] WARNING: File not found: {file_path}")
-            continue
-
-        with open(file_path, encoding="utf-8") as f_md:
-            content_md = f_md.read()
-
-        ticker = filing.get("ticker", "UNKNOWN")
+def read_filings() -> list[dict[str, Any]]:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    filings = manifest["filings"]
+    if not filings or any(
+        manifest.get(key, len(filings)) != len(filings)
+        for key in ("converted_count", "downloaded_count")
+    ):
+        raise ValueError("Empty or incomplete Markdown manifest")
+    seen = set()
+    payloads = []
+    for filing in filings:
+        accession_number = filing["accession_number"].strip()
+        if not accession_number or accession_number in seen:
+            raise ValueError(f"Missing or duplicate accession: {accession_number}")
+        seen.add(accession_number)
+        rel_path = filing["local_path"]
+        content_md = read_markdown(rel_path)
+        ticker = filing["ticker"]
         company_name = COMPANY_NAMES.get(ticker, ticker)
         filing_type = filing["form"]
         filing_date = filing.get("filing_date", "")
         report_date = filing["report_date"]
-        accession_number = filing.get("accession_number", "")
         source_url = filing.get("source_url", "")
 
         fiscal_year = date.fromisoformat(report_date).year
@@ -84,36 +72,61 @@ def load_source_documents() -> list[dict[str, Any]]:
             "metadata": metadata,
         }
 
-        t0 = time.time()
-        print(
-            f"[{idx}/{total}] Upserting {ticker} ({fiscal_year} {filing_type}) "
-            f"[{accession_number}] ({len(content_md):,} chars)...",
-            end="",
-            flush=True,
-        )
+        payloads.append(payload)
+    return payloads
 
-        response = (
-            client.table("source_documents")
-            .upsert(payload, on_conflict="accession_number")
-            .execute()
-        )
 
-        elapsed = time.time() - t0
-        if response.data:
-            loaded_records.append(response.data[0])
-            print(f" Done in {elapsed:.2f}s (ID: {response.data[0].get('id')})")
-        else:
-            print(f" Done in {elapsed:.2f}s")
+def read_markdown(relative_path: str) -> str:
+    path = (MARKDOWN_DIR / relative_path).resolve()
+    if not path.is_relative_to(MARKDOWN_DIR.resolve()) or path.suffix != ".md":
+        raise ValueError(f"Invalid Markdown path: {relative_path}")
+    content = path.read_text(encoding="utf-8")
+    if not content.strip():
+        raise ValueError(f"Empty filing: {relative_path}")
+    return content
 
-    total_time = time.time() - start_time
-    print(f"\nSuccessfully loaded {len(loaded_records)}/{total} source documents in {total_time:.1f}s.")
 
-    # Verification query
-    count_response = client.table("source_documents").select("id", count="exact").execute()
-    print(f"Total rows in source_documents table: {count_response.count}")
-
-    return loaded_records
+def load_source_documents() -> list[dict[str, Any]]:
+    """Refresh the catalog atomically, keeping indexed source text stable."""
+    payloads = read_filings()
+    sources = SourceDocument.__table__
+    loaded = []
+    with get_default_engine().begin() as conn:
+        for payload in payloads:
+            accession = payload["accession_number"]
+            prior = (
+                conn.execute(
+                    select(sources)
+                    .where(sources.c.accession_number == accession)
+                    .with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if prior is None:
+                stmt = insert(sources)
+            else:
+                changed = any(
+                    prior[key] != payload[key]
+                    for key in ("content_md", "ticker", "fiscal_year", "filing_type")
+                )
+                if changed and conn.scalar(
+                    select(DocumentChunk.id)
+                    .where(DocumentChunk.document_id == prior["id"])
+                    .limit(1)
+                ):
+                    raise ValueError(
+                        f"Indexed filing {accession} needs safe replacement"
+                    )
+                payload["metadata"] = {
+                    **(prior["metadata"] or {}),
+                    **payload["metadata"],
+                }
+                stmt = update(sources).where(sources.c.id == prior["id"])
+            row = conn.execute(stmt.values(payload).returning(sources)).mappings().one()
+            loaded.append(dict(row))
+    return loaded
 
 
 if __name__ == "__main__":
-    load_source_documents()
+    print(f"Loaded {len(load_source_documents())} filings")

@@ -45,7 +45,7 @@ Start with the [client brief](docs/client-brief.md) for the research questions a
 | **[`backend/app/grounding/README.md`](backend/app/grounding/README.md)** | **4-Gate Grounding Safety Engine** | Gate 1 (UUID Provenance), Gate 2 (Ticker Integrity), Gate 3 (Footnote Sync), and Gate 4 (Verbatim Substring Matching). |
 | **[`backend/README.md`](backend/README.md)** | **FastAPI Backend Service** | Async ASGI streaming protocol, SSE data-stream event format, Alembic database migrations, and Supabase service-role authentication. |
 | **[`frontend/README.md`](frontend/README.md)** | **React 19 + TypeScript Client** | Zero-latency draft pattern, 4px subtle table micro-scrollbar, real-time pipeline status stepper, rotating starter library, and citation inspection sheets. |
-| **[`data/README.md`](data/README.md)** | **SEC EDGAR Ingestion Pipeline** | SEC EDGAR automated retrieval, HTML table normalization, Docling conversion, and 2,793 vector chunk generation. |
+| **[`data/README.md`](data/README.md)** | **SEC EDGAR Ingestion Pipeline** | SEC EDGAR automated retrieval, HTML table normalization, Docling conversion, and resumable chunk ingestion. |
 | **[`docs/architecture.md`](docs/architecture.md)** | **System Architectural Specification** | Topological request-response flow diagrams, database schemas, and streaming contracts. |
 | **[`docs/client-brief.md`](docs/client-brief.md)** | **Meridian Research Client Brief** | Target user personas (buy-side/sell-side equity analysts), operational requirements, and the 10 representative smoke-test questions. |
 | **[`docs/guides/supabase-setup.md`](docs/guides/supabase-setup.md)** | **Supabase & Postgres Setup** | Hosted Postgres configuration, `pgvector` & `pg_trgm` extensions, HNSW indexing, and Row-Level Security (RLS) policies. |
@@ -159,20 +159,18 @@ ALLOWED_ORIGINS="http://localhost:5173,https://document-assistant-black.vercel.a
 ```bash
 alembic upgrade head
 ```
-This executes the migration chain in `backend/alembic/versions/` (`0c80fe9acb32_initial_schema.py` and `a2a304490b43_update_embedding_to_768_dim.py`), provisioning `source_documents`, `document_chunks`, `threads`, `messages`, and `message_citations` with vector `<=>` cosine distance and `tsvector` FTS indices.
+Alembic applies the migration chain in `backend/alembic/versions/`. Migration `71b8e504c327` requires a unique chunk position within each filing. Resolve any existing conflicts with a citation-preserving replacement plan before retrying a failed migration.
 
-#### Corpus Verification & Ingestion (2,793 Chunks across 25 Filings):
-The pre-processed SEC 10-K filings for Apple, Amazon, Alphabet, Microsoft, and NVIDIA (FY2021–FY2025) are already stored as normalized GFM Markdown in `data/markdown/`.
-- If your database is fresh, populate the catalog and run ingestion:
-  ```bash
-  python ingest/load_source_documents.py
-  python ingest/pipeline.py
-  ```
-- Verify the corpus scale in your Supabase SQL Editor:
-  ```sql
-  SELECT count(*) FROM source_documents; -- Returns exactly 25
-  SELECT count(*) FROM document_chunks;  -- Returns exactly 2,793
-  ```
+#### Corpus verification and ingestion
+
+Prepare the [local Markdown corpus](data/README.md) first. From `backend/`, use the ingestion dependencies and verify the destination in `DATABASE_URL`. The catalog command writes to PostgreSQL. The pipeline also uses Gemini quota for missing embeddings.
+
+```bash
+uv run --group ingest python -m ingest.load_source_documents
+uv run --group ingest python -m ingest.pipeline
+```
+
+The pipeline checks the generated chunk positions and text against stored rows per filing. Use the [recovery guide](data/README.md#resuming-an-import) after an interrupted import.
 
 #### Start the FastAPI Server:
 ```bash
@@ -314,7 +312,7 @@ npm run build
 │ STAGE 1: CONCURRENT HYBRID RETRIEVAL     │  │ STAGE 2: RRF FUSION & EXPANSION          │
 │ • Dense: Gemini-Embedding-001 (768-d)    │  │ • Reciprocal Rank Fusion ($k=40$)        │
 │ • Sparse: Postgres `ts_rank_cd` FTS      │  │ • $\pm 1$ Neighbor Chunk Graph Expansion │
-│ • Target: 2,793 Chunks across 25 Filings │  │ • Produces Top 5 high-density passages   │
+│ • Original index: 2,793 chunks, 25 files │  │ • Produces Top 5 high-density passages   │
 └──────────────────────────────────────────┘  └──────────────────────────────────────────┘
                                                                │
                                                                ▼
@@ -365,8 +363,7 @@ Document Assistant is engineered to operate 100% within free-tier cloud quotas w
    - In Python 3, `except Exception as primary_exc:` deletes the local name variable upon block exit.
    - Preserved `last_exc = primary_exc` *inside* the exception block in `backend/app/chat/orchestrator.py` to prevent `UnboundLocalError` from breaking the waterfall failover cascade.
 2. **Database Chunk Count Verification**:
-   - Ensure `document_chunks` contains exactly **2,793 chunks** across 25 source filings (not 6,739).
-   - If chunk count is off, re-run `python backend/ingest/pipeline.py --force`.
+   - The original index had 2,793 chunks. Table serialization changes can alter that count. Check each filing against its current Markdown and chunker. Rerun compatible imports with `uv run --group ingest python -m ingest.pipeline` from `backend/`.
 3. **Supabase Connection Pooling**:
    - For Alembic migrations, use port `5432` (Direct connection).
    - For high-concurrency production ASGI workers, use port `6543` (Transaction Pooler).
