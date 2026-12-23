@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.test import TestModel as FakeModel
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
@@ -32,7 +33,7 @@ def save(monkeypatch):
 @pytest.mark.anyio
 async def test_generate_title_with_fallback(title_model) -> None:
     title_model.side_effect = [
-        RuntimeError("unavailable"),
+        ModelHTTPError(404, "missing"),
         FakeModel(custom_output_text='"Apple Services Revenue."'),
     ]
 

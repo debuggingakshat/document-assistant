@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     google_api_key: str = Field(default="")
     openai_api_key: str = Field(default="")
     llm_provider: str = Field(default="gemini")
-    llm_model: str = Field(default="gemini-3-flash-preview")
+    llm_model: str = Field(default="gemini-3.5-flash-lite")
 
     # Embedding configuration: Google AI Studio 768-dim model (100% free, <90MB RAM)
     embedding_provider: str = "google"
@@ -88,5 +88,5 @@ if settings.openai_api_key:
 def get_gemini_api_keys() -> list[str]:
     """Return all valid, non-empty Gemini API keys for failover and rotation."""
     raw = settings.gemini_api_key or settings.google_api_key or os.environ.get("GEMINI_API_KEY", "")
-    return [k.strip() for k in raw.split(",") if k.strip()]
+    return list(dict.fromkeys(k.strip() for k in raw.split(",") if k.strip()))
 

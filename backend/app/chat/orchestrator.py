@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
@@ -31,7 +31,7 @@ from app.chat.streaming import (
     format_ai_sdk_status_part,
     format_ai_sdk_text_part,
 )
-from app.config import get_gemini_api_keys
+from app.config import get_gemini_api_keys, settings
 from app.database.chats import list_messages
 from app.database.turns import TurnWrite, save_turn
 from app.grounding.validator import GroundingValidator, ValidationResult
@@ -325,6 +325,30 @@ class _LocalRefusal:
 _POLICY = "Meridian Research policy"
 
 
+MODEL_DEADLINE = 75.0
+
+
+def _retry_delay(exc: ModelHTTPError, default: float | None = None) -> float | None:
+    """Only retry short explicit quota waits. Leave longer cooldowns to the user."""
+    headers = {k.lower(): v for k, v in (exc.headers or {}).items()}
+    delay = headers.get("retry-after")
+    if delay is None and isinstance(exc.body, dict):
+        error = exc.body.get("error", exc.body)
+        details = error.get("details") if isinstance(error, dict) else None
+        if isinstance(details, list):
+            for detail in details:
+                if isinstance(detail, dict) and "retryDelay" in detail:
+                    delay = str(detail["retryDelay"]).removesuffix("s")
+                    break
+    if delay is None:
+        return default
+    try:
+        seconds = float(delay)
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds <= 5 else None
+
+
 async def _run_agent_with_failover(
     agent: Agent[DocumentAgentDeps, GroundedAnswer],
     user_content: str,
@@ -351,70 +375,45 @@ async def _run_agent_with_failover(
     elif isinstance(requested_model_name, str):
         primary_model_name = requested_model_name
     else:
-        primary_model_name = "gemini-3-flash-preview"
+        primary_model_name = settings.llm_model
     target_primary_model = str(MODEL_ALIASES.get(primary_model_name, primary_model_name))
 
-    keys = get_gemini_api_keys()
-    if not keys:
-        keys = [None]
-
-    last_exc: Exception | None = None
-
-    # Share a single turn budget across all models and keys.
     usage = RunUsage()
     limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=TURN_TOOL_LIMIT)
-
-    async def run(candidate: Agent[DocumentAgentDeps, GroundedAnswer]):
-        return await asyncio.wait_for(
-            candidate.run(user_content, deps=deps, usage=usage, usage_limits=limits),
-            timeout=75.0,
-        )
-
-    # 1. Try provided agent first (handles agent_override in tests)
-    try:
-        res = await run(agent)
-        return res, target_primary_model
-    except UsageLimitExceeded:
-        raise
-    except Exception as primary_exc:
-        last_exc = primary_exc
-        logger.warning(
-            "primary_model_failed",
-            error_type=type(primary_exc).__name__,
-            status_code=primary_exc.status_code if isinstance(primary_exc, ModelHTTPError) else None,
-        )
-
-    # 2. Build waterfall candidate list (target model first, then remaining fallbacks)
-    candidate_models: list[str] = [target_primary_model]
-    for m in FALLBACK_MODELS:
-        if m not in candidate_models:
-            candidate_models.append(m)
-    # 3. 2D Waterfall: Model x Key matrix
-    for model_candidate in candidate_models:
-        for key_idx, key in enumerate(keys):
-            if model_candidate == target_primary_model and key_idx == 0:
-                continue
+    model = target_primary_model
+    async with asyncio.timeout(MODEL_DEADLINE):
+        for attempt in range(2):
             try:
-                logger.info("trying_fallback_model", model=model_candidate)
-                model_inst = get_llm_model(model_candidate, api_key=key)
-                fallback_agent = create_document_agent(model=model_inst)
-                res = await run(fallback_agent)
-                logger.info("fallback_succeeded", model=model_candidate)
-                return res, model_candidate
-            except UsageLimitExceeded:
-                raise
-            except Exception as loop_exc:
-                last_exc = loop_exc
-                logger.warning(
-                    "fallback_failed",
-                    error_type=type(loop_exc).__name__,
-                    status_code=loop_exc.status_code if isinstance(loop_exc, ModelHTTPError) else None,
+                result = await agent.run(user_content, deps=deps, usage=usage, usage_limits=limits)
+                reported = getattr(getattr(result, "response", None), "model_name", None)
+                if isinstance(reported, str) and reported.startswith("gemini-"):
+                    model = reported
+                return result, model
+            except ModelHTTPError as exc:
+                if attempt or usage.requests >= TURN_REQUEST_LIMIT:
+                    raise
+                if exc.status_code == 429:
+                    delay = _retry_delay(exc)
+                    if delay is None:
+                        raise
+                    await asyncio.sleep(delay)
+                    continue
+                if exc.status_code not in {404, 500, 502, 503, 504}:
+                    raise
+                alternative = next((m for m in FALLBACK_MODELS if m != model), None)
+                if not alternative:
+                    raise
+                delay = _retry_delay(exc, default=0 if exc.status_code == 404 else 1)
+                if delay is None:
+                    raise
+                if delay:
+                    await asyncio.sleep(delay)
+                keys = get_gemini_api_keys()
+                model = alternative
+                agent = create_document_agent(
+                    model=get_llm_model(model, api_key=keys[-1] if keys else None)
                 )
-                await asyncio.sleep(0.5)
-
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("All models and keys exhausted in failover waterfall")
+    raise AssertionError("Unreachable model attempt")
 
 
 async def _execute_retrieval(
@@ -583,7 +582,7 @@ async def orchestrate_turn(
 
     # 5. Persist assistant message with model & parent linkage
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
-    req_model_name = model_name or "gemini-3-flash-preview"
+    req_model_name = model_name or settings.llm_model
     asst_metadata: dict[str, Any] = {
         "model": actual_model_used,
         "requested_model": req_model_name,
@@ -673,7 +672,7 @@ async def maybe_generate_thread_title(
             topic = definition[1].title().replace("Capex", "CapEx")
             return f"{topic} Definition"
 
-        title_candidates = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
+        title_candidates = FALLBACK_MODELS
         clean_title = None
 
         for candidate_name in title_candidates:
@@ -695,7 +694,7 @@ async def maybe_generate_thread_title(
                         "4. Output ONLY the 3-5 word title or UNTITLED."
                     ),
                 )
-                res = await asyncio.wait_for(title_agent.run(user_content), timeout=5.0)
+                res = await asyncio.wait_for(title_agent.run(user_content, usage_limits=UsageLimits(request_limit=1)), timeout=2.0)
                 raw = res.output.strip().strip('"').strip("'").strip()
                 extracted = (raw.splitlines()[0] if raw.splitlines() else raw).strip(".").strip()[:80]
 
@@ -706,9 +705,9 @@ async def maybe_generate_thread_title(
 
                 clean_title = extracted
                 break
-            except Exception as candidate_err:
-                logger.warning("title_model_failed", error_type=type(candidate_err).__name__)
-                continue
+            except ModelHTTPError as candidate_err:
+                if candidate_err.status_code != 404:
+                    return None
 
         if not clean_title:
             return None
@@ -760,7 +759,7 @@ async def stream_orchestrated_turn(
             maybe_generate_thread_title(None if retitle else current_title, user_content)
         )
 
-    active_llm_name = model_name or "gemini-3-flash-preview"
+    active_llm_name = model_name or settings.llm_model
     target_primary_name = MODEL_ALIASES.get(active_llm_name, active_llm_name)
     llm_display_label = MODEL_DISPLAY_NAMES.get(target_primary_name, target_primary_name)
 
@@ -875,10 +874,10 @@ async def stream_orchestrated_turn(
     if was_switched:
         failover_label = MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used)
         requested_label = MODEL_DISPLAY_NAMES.get(active_llm_name, active_llm_name)
-        if actual_model_used != target_primary_name:
+        if actual_model_used != target_primary_name and not target_primary_name.endswith("-latest"):
             reason = f"Switched from {requested_label} to {failover_label}."
         else:
-            reason = f"{requested_label} endpoint routed to high-capacity {failover_label}..."
+            reason = f"{requested_label} resolved to {failover_label}."
 
         yield format_ai_sdk_status_part(
             stage="reasoning",
@@ -920,7 +919,7 @@ async def stream_orchestrated_turn(
 
     # 5. Persist assistant message with model & parent linkage
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
-    req_model_name = model_name or "gemini-3-flash-preview"
+    req_model_name = model_name or settings.llm_model
     asst_metadata: dict[str, Any] = {
         "model": actual_model_used,
         "requested_model": req_model_name,

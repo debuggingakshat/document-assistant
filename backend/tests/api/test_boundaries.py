@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 
 from app.api.chat import ChatStreamRequest, CreateThreadRequest
 from app.auth.dependencies import AuthenticatedUser, get_current_user
@@ -169,7 +169,7 @@ def emit_logs():
 
 @pytest.mark.anyio
 async def test_fallback_reuses_turn_budget_and_hides_error(capfd):
-    failure = RuntimeError(f"Bearer {secret} /shared/{secret}")
+    failure = ModelHTTPError(503, "primary", f"Bearer {secret} /shared/{secret}", headers={"retry-after": "0"})
     primary = Mock(run=AsyncMock(side_effect=failure))
     fallback = Mock(run=AsyncMock(return_value="answer"))
     with (

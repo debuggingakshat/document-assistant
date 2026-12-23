@@ -10,10 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 from supabase import Client
 
-from app.assistant.model import MODEL_ALIASES
+from app.assistant.model import MODEL_ALIASES, ModelConfigurationError
 from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.chat.orchestrator import stream_orchestrated_turn
 from app.chat.streaming import format_ai_sdk_finish_part
@@ -245,6 +245,26 @@ async def list_message_citations(
     return citations
 
 
+def _stream_error(exc: Exception) -> str:
+    if isinstance(exc, UsageLimitExceeded):
+        return "This question reached the research limit. Try a narrower question."
+    if isinstance(exc, TimeoutError):
+        return "The answer timed out. Try a narrower question."
+    if isinstance(exc, ModelConfigurationError):
+        return "The model configuration needs attention."
+    if isinstance(exc, ModelHTTPError):
+        if exc.status_code == 429:
+            return "The model reached a rate or quota limit. Please try again later."
+        if exc.status_code in {401, 403}:
+            return "The provider denied model access. Check the API configuration."
+        if exc.status_code == 404:
+            return "The requested model is unavailable. Select another model."
+        if exc.status_code >= 500:
+            return "The model provider is temporarily unavailable. Please try again later."
+        return "The model provider rejected the request."
+    return "Unable to complete the answer. Please try again shortly."
+
+
 async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
     # Once headers are sent, failures have to travel in the data stream.
     try:
@@ -255,11 +275,7 @@ async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
         yield format_ai_sdk_finish_part("error")
     except Exception as exc:  # noqa: BLE001
         logger.error("chat_stream_failed", error_type=type(exc).__name__)
-        message = (
-            "This question reached the research limit. Try a narrower question."
-            if isinstance(exc, UsageLimitExceeded)
-            else "Unable to complete the answer. Please try again shortly."
-        )
+        message = _stream_error(exc)
         yield f"3:{json.dumps(message)}\n"
         yield format_ai_sdk_finish_part("error")
 

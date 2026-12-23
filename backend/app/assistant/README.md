@@ -103,6 +103,12 @@ When an analyst submits a query:
 ### 2. Concurrent Hybrid Retrieval Engine (`app.retrieval`)
 [Hybrid search](../retrieval/README.md) runs keyword and embedding searches in parallel. Fusion and heuristic reranking select the evidence. Neighboring text is for display only.
 
+### Model selection and failure handling
+
+The picker defaults to Gemini 3.5 Flash Lite. Requests without an explicit selection use the backend setting. Historical badges preserve the recorded model. Old 2.0 and 2.5 Flash selections resolve to 3.5 Flash Lite for new questions.
+
+Answer generation has one 75-second deadline across at most two attempts. A 429 requires a provider delay of at most five seconds to retry the same endpoint. Missing models and transient server errors can use one alternative, respecting short cooldowns and stopping on longer waits. Configuration errors and research limits stop immediately. Optional titles have separate two-second attempts and only try an alternative on a missing model. Initial retrieval is outside the generation deadline.
+
 ### 3. Agent Reasoning with PydanticAI (`app.assistant`)
 1. **System Prompt & Instructions**:
    - Loads Meridian Research compliance directives from [`instructions.md`](instructions.md): strict corpus grounding, refusal to infer causation without explicit filing attribution, and refusal of stock tips or price targets.
@@ -144,7 +150,7 @@ Every generated response passes through a fail-closed 4-gate validation pipeline
 | **[`agent.py`](agent.py)** | PydanticAI agent definition, dynamic prompt injection, and tool functions (`search_filings`, `read_chunk`). |
 | **[`instructions.md`](instructions.md)** | Core compliance prompt enforcing strict grounding, refusal directives, and citation guidelines. |
 | **[`instructions.py`](instructions.py)** | Cached system instructions loader with LRU caching. |
-| **[`model.py`](model.py)** | Google AI Studio Gemini model factory (`gemini-3-flash-preview`). |
+| **[`model.py`](model.py)** | Gemini model factory and legacy selection aliases. |
 | **[`schemas.py`](schemas.py)** | Pydantic output schemas (`GroundedAnswer`, `CitationItem`). |
 
 ---

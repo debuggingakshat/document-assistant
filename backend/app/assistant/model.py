@@ -1,24 +1,18 @@
 """LLM model provider initialization for PydanticAI."""
 
-import logging
-import os
-
+from google.genai.types import HttpRetryOptions
 from pydantic_ai.models import Model
 from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.providers.google import GoogleProvider
 
-from app.config import settings
+from app.config import get_gemini_api_keys, settings
 
-logger = logging.getLogger(__name__)
-
-# Map requested UI model names & aliases to verified live Google AI Studio endpoints
-# Option A: 1-to-1 Model Fidelity - each user selection routes directly to its exact endpoint
+# Current endpoints and stored legacy preferences.
 MODEL_ALIASES: dict[str, str] = {
     "gemini-3-flash-preview": "gemini-3-flash-preview",
     "gemini-3-flash": "gemini-3-flash-preview",
     "gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
     "gemini-flash-lite-latest": "gemini-flash-lite-latest",
-    # Backward compatibility mappings: map legacy flash aliases to high-quota 1,500 RPD endpoints
     "gemini-2.0-flash": "gemini-3.5-flash-lite",
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "gemini-2.0-flash-lite": "gemini-flash-lite-latest",
@@ -30,14 +24,7 @@ MODEL_ALIASES: dict[str, str] = {
     "gemini-flash-latest": "gemini-flash-latest",
 }
 
-# Dynamic fallback sequence unlocking 2,160+ RPD free capacity across dual keys (high quota first)
-FALLBACK_MODELS: list[str] = [
-    "gemini-3.5-flash-lite",
-    "gemini-flash-lite-latest",
-    "gemini-3-flash-preview",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-]
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 # Display labels for UI and streaming telemetry
 MODEL_DISPLAY_NAMES: dict[str, str] = {
@@ -57,14 +44,18 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def get_llm_model(model_name: str | None = None, api_key: str | None = None) -> Model:
-    """Return configured PydanticAI model instance with explicit key or provider.
+class ModelConfigurationError(ValueError):
+    """The selected provider cannot be initialized."""
 
-    Defaults to Google AI Studio Gemini Flash Preview / Flash Lite (100% free tier, $0.00 cost).
-    """
-    raw_model = model_name or settings.llm_model or "gemini-3-flash-preview"
-    target_model = MODEL_ALIASES.get(raw_model, raw_model)
-    logger.info("Initializing Google Gemini model: %s (mapped from %s)", target_model, raw_model)
-    if api_key:
-        return GoogleModel(target_model, provider=GoogleProvider(api_key=api_key))
-    return GoogleModel(target_model)
+
+def get_llm_model(model_name: str | None = None, api_key: str | None = None) -> Model:
+    requested = model_name or settings.llm_model
+    keys = get_gemini_api_keys()
+    if requested not in MODEL_ALIASES or not (api_key or keys):
+        raise ModelConfigurationError(
+            "Check the Gemini model and API key configuration."
+        )
+    provider = GoogleProvider(
+        api_key=api_key or keys[0], retry_options=HttpRetryOptions(attempts=1)
+    )
+    return GoogleModel(MODEL_ALIASES[requested], provider=provider)
