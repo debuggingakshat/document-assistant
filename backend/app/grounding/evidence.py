@@ -6,8 +6,15 @@ from app.assistant.schemas import CitationItem, GroundedAnswer
 
 _ISSUERS = {
     "AAPL": re.compile(r"\b(?:apple|aapl)\b", re.IGNORECASE),
-    "AMZN": re.compile(r"\b(?:amazon|amzn)\b", re.IGNORECASE),
-    "GOOGL": re.compile(r"\b(?:alphabet|google|googl?)\b", re.IGNORECASE),
+    # Product names alone also occur in unrelated support questions.
+    "AMZN": re.compile(
+        r"\b(?:amazon|amzn|aws(?:['’]s)?\s+(?:net sales|revenues?|operating income|margins?))\b",
+        re.IGNORECASE,
+    ),
+    "GOOGL": re.compile(
+        r"\b(?:alphabet|google|googl?|youtube(?:['’]s)?\s+(?:ads?|advertising)\s+revenues?)\b",
+        re.IGNORECASE,
+    ),
     "MSFT": re.compile(r"\b(?:microsoft|msft)\b", re.IGNORECASE),
     "NVDA": re.compile(r"\b(?:nvidia|nvda)\b", re.IGNORECASE),
 }
