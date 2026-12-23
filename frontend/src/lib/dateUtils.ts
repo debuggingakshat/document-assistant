@@ -93,3 +93,20 @@ export function isDifferentDay(dateStr1?: string, dateStr2?: string): boolean {
     return false
   }
 }
+
+export function formatRelativeTime(dateStr?: string): string {
+  if (!dateStr) return ""
+  const d = new Date(dateStr)
+  if (isNaN(d.getTime())) return ""
+  const now = new Date()
+  const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000)
+  if (diffSec < 60) return "now"
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHours = Math.floor(diffMin / 60)
+  if (diffHours < 24) return `${diffHours}h`
+  const diffDays = Math.floor(diffHours / 24)
+  if (diffDays === 1) return "1d"
+  if (diffDays < 7) return `${diffDays}d`
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}

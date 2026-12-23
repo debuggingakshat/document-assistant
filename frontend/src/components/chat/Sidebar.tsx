@@ -1,3 +1,5 @@
+import { byActivity, filterThreads, groupThreads } from "@/lib/threadList"
+import { formatRelativeTime } from "@/lib/dateUtils"
 import { useEffect, useMemo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
@@ -57,30 +59,6 @@ interface SidebarProps {
   isCollapsed?: boolean
   onSelectThread?: () => void
   onToggleCollapse?: () => void
-}
-
-
-function formatRelativeTime(dateStr?: string): string {
-  if (!dateStr) return ""
-  const d = new Date(dateStr)
-  if (isNaN(d.getTime())) return ""
-  const now = new Date()
-  const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000)
-  if (diffSec < 60) return "now"
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin}m`
-  const diffHours = Math.floor(diffMin / 60)
-  if (diffHours < 24) return `${diffHours}h`
-  const diffDays = Math.floor(diffHours / 24)
-  if (diffDays === 1) return "1d"
-  if (diffDays < 7) return `${diffDays}d`
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-}
-
-function byActivity(a: Thread, b: Thread) {
-  return Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned))
-    || Date.parse(b.updated_at) - Date.parse(a.updated_at)
-    || a.id.localeCompare(b.id)
 }
 
 export function Sidebar({
@@ -158,10 +136,7 @@ export function Sidebar({
   // Filtered threads for collapsed rail popovers
   const railSearchResults = useMemo(() => {
     if (!railSearchQuery.trim()) return threads.slice(0, 10)
-    const q = railSearchQuery.trim().toLowerCase()
-    return threads.filter((t) =>
-      (t.title || "Untitled Analysis").toLowerCase().includes(q)
-    )
+    return filterThreads(threads, railSearchQuery)
   }, [threads, railSearchQuery])
 
   const recentTenThreads = useMemo(() => threads.slice(0, 10), [threads])
@@ -319,48 +294,11 @@ export function Sidebar({
     }
   }, [])
 
-  // Filter & bucket threads by timeframe
-  const filteredThreads = useMemo(() => {
-    if (!searchQuery.trim()) return threads
-    const q = searchQuery.trim().toLowerCase()
-    return threads.filter((t) =>
-      (t.title || "Untitled Analysis").toLowerCase().includes(q)
-    )
-  }, [threads, searchQuery])
-
-  const { pinnedThreads, todayThreads, weekThreads, olderThreads } = useMemo(() => {
-    const now = new Date()
-    const pinned: Thread[] = []
-    const today: Thread[] = []
-    const week: Thread[] = []
-    const older: Thread[] = []
-
-    for (const t of filteredThreads) {
-      if (t.is_pinned) {
-        pinned.push(t)
-        continue
-      }
-
-      const d = new Date(t.updated_at || t.created_at)
-      const diffMs = now.getTime() - d.getTime()
-      const diffDays = diffMs / (1000 * 60 * 60 * 24)
-
-      if (diffDays < 1 && d.getDate() === now.getDate()) {
-        today.push(t)
-      } else if (diffDays < 7) {
-        week.push(t)
-      } else {
-        older.push(t)
-      }
-    }
-
-    return {
-      pinnedThreads: pinned,
-      todayThreads: today,
-      weekThreads: week,
-      olderThreads: older,
-    }
-  }, [filteredThreads])
+  const filteredThreads = useMemo(() => filterThreads(threads, searchQuery), [threads, searchQuery])
+  const { pinnedThreads, todayThreads, weekThreads, olderThreads } = useMemo(
+    () => groupThreads(filteredThreads),
+    [filteredThreads]
+  )
 
   function handleNewChat() {
     onSelectThread?.()

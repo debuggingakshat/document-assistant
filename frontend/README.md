@@ -61,13 +61,13 @@ frontend/src/
 │   │   ├── MessageItem.tsx              # Message bubble with citation chips
 │   │   ├── PipelineStatusIndicator.tsx  # Retrieval/Grounding status indicator
 │   │   ├── Sidebar.tsx                  # Thread drawer, search, and session info
-│   │   ├── SourcePassageDrawer.tsx      # Slide-out citation excerpt drawer
+│   │   ├── AnswerContent.tsx            # Answer formatting, tables, math and citation chips
 │   │   ├── SourcePassageSheet.tsx       # Detailed filing passage modal
 │   │   └── ThemeToggle.tsx              # Dark/light mode switcher
 │   ├── ui/                              # Shared Tailwind UI primitives
 │   └── ProtectedRoute.tsx               # Supabase Auth session gate
 ├── lib/                                 # API clients, auth context, Supabase client
-├── pages/                               # Route views (HomePage, ChatPage, LoginPage, SignUpPage)
+├── pages/                               # Route views (SharedThreadPage, ChatPage, LoginPage, SignUpPage)
 ├── index.css                            # Core CSS variables, typography, and theme tokens
 └── main.tsx                             # Application entrypoint
 ```
