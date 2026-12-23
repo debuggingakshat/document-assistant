@@ -6,22 +6,15 @@ manifest.json in data/markdown/.
 
 import argparse
 import json
-import sys
 import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from docling.document_converter import DocumentConverter
-
-# Add backend directory to path to import sec_table_cleaner
-DATA_DIR = Path(__file__).resolve().parent
-ROOT_DIR = DATA_DIR.parent
-BACKEND_DIR = ROOT_DIR / "backend"
-sys.path.insert(0, str(BACKEND_DIR))
-
 from ingest.sec_table_cleaner import clean_sec_html
 
+DATA_DIR = Path(__file__).resolve().parent
 DOWNLOADS_DIR = DATA_DIR / "downloads"
 MARKDOWN_DIR = DATA_DIR / "markdown"
 INPUT_MANIFEST = DOWNLOADS_DIR / "manifest.json"

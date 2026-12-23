@@ -70,3 +70,26 @@ def test_unhandled_failure_has_safe_body_and_id():
     assert response.status_code == 500
     assert "private-canary" not in response.text
     assert response.headers["x-request-id"]
+
+
+def test_example_embedding_dimension_and_key_precedence():
+    config = Settings(
+        _env_file=None,
+        embedding_dimensions="768",
+        gemini_api_key=" first, ,second, first",
+        google_api_key="other",
+    )
+    assert config.embedding_dimensions == 768
+    assert config.gemini_keys() == ["first", "second"]
+    assert Settings(gemini_api_key=" , ", google_api_key="backup").gemini_keys() == ["backup"]
+
+
+@pytest.mark.parametrize("override", [
+    {"embedding_dimensions": 1536},
+    {"embedding_model": "different-space"},
+    {"embedding_provider": "unsupported"},
+    {"llm_provider": "unsupported"},
+])
+def test_reject_unsupported_runtime_config(override):
+    with pytest.raises(ValidationError):
+        Settings(**override)

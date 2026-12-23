@@ -15,10 +15,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.contextvars import bound_contextvars
 
 from app.api.chat import router as chat_router
+from app.assistant.model import MODEL_ALIASES
 from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.config import settings
 from app.database.engine import get_default_engine
 from app.logging import get_logger, setup_logging
+
+if not settings.gemini_keys() or settings.llm_model not in MODEL_ALIASES:
+    raise ValueError("Configure a Gemini key and a supported LLM_MODEL before starting the API.")
 
 setup_logging()
 logger = get_logger("app.main")

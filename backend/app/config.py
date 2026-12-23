@@ -1,7 +1,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
@@ -26,15 +26,13 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(default="")
     google_api_key: str = Field(default="")
     openai_api_key: str = Field(default="")
-    llm_provider: str = Field(default="gemini")
+    llm_provider: Literal["gemini"] = "gemini"
     llm_model: str = Field(default="gemini-3.5-flash-lite")
 
-    # Embedding configuration: Google AI Studio 768-dim model (100% free, <90MB RAM)
-    embedding_provider: str = "google"
-    embedding_model: str = "gemini-embedding-001"
-    embedding_dimensions: int = 768
-    openai_embedding_model: str = "gemini-embedding-001"
-    openai_embedding_dimensions: int = 768
+    # The deployed vector column and corpus require this exact embedding space.
+    embedding_provider: Literal["google"] = "google"
+    embedding_model: Literal["gemini-embedding-001"] = "gemini-embedding-001"
+    embedding_dimensions: int = Field(default=768, ge=768, le=768)
 
     allowed_origins: Annotated[list[str], NoDecode] = Field(min_length=1)
 
@@ -65,21 +63,25 @@ class Settings(BaseSettings):
                 raise ValueError("CORS requires explicit HTTP or HTTPS origins")
         return origins
 
+    def gemini_keys(self) -> list[str]:
+        for raw in (self.gemini_api_key, self.google_api_key):
+            keys = list(dict.fromkeys(k.strip() for k in raw.split(",") if k.strip()))
+            if keys:
+                return keys
+        return []
+
 
 settings = Settings()
 
-# Sync API keys with environment for Google & OpenAI libraries
-effective_gemini_key = settings.gemini_api_key or settings.google_api_key
-if effective_gemini_key:
-    primary_key = effective_gemini_key.split(",")[0].strip()
-    os.environ["GOOGLE_API_KEY"] = primary_key
-    os.environ["GEMINI_API_KEY"] = primary_key
+
+def get_gemini_api_keys() -> list[str]:
+    return settings.gemini_keys()
+
+
+# Only mirror the first key to SDKs that expect a single credential.
+if keys := get_gemini_api_keys():
+    os.environ["GOOGLE_API_KEY"] = keys[0]
+    os.environ["GEMINI_API_KEY"] = keys[0]
 
 if settings.openai_api_key:
     os.environ["OPENAI_API_KEY"] = settings.openai_api_key
-
-def get_gemini_api_keys() -> list[str]:
-    """Return all valid, non-empty Gemini API keys for failover and rotation."""
-    raw = settings.gemini_api_key or settings.google_api_key or os.environ.get("GEMINI_API_KEY", "")
-    return list(dict.fromkeys(k.strip() for k in raw.split(",") if k.strip()))
-

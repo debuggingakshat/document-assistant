@@ -9,7 +9,7 @@ from google.genai import types
 from google.genai.errors import APIError
 from httpx import TransportError
 
-from app.config import settings
+from app.config import get_gemini_api_keys, settings
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +29,12 @@ class GoogleEmbedder:
         self.model_name = model_name or settings.embedding_model or DEFAULT_MODEL_NAME
         self.dimensions = dimensions or settings.embedding_dimensions or EXPECTED_DIMENSIONS
 
-        raw_keys = api_key or settings.google_api_key or settings.gemini_api_key
-        if not raw_keys:
-            raise ValueError(
-                "No Google API key found. Please set GOOGLE_API_KEY or GEMINI_API_KEY."
-            )
-        self.all_keys = [k.strip() for k in raw_keys.split(",") if k.strip()]
+        self.all_keys = (
+            [key.strip() for key in api_key.split(",") if key.strip()]
+            if api_key is not None else get_gemini_api_keys()
+        )
+        if not self.all_keys:
+            raise ValueError("Set GOOGLE_API_KEY or GEMINI_API_KEY.")
         # List of active keys that have not hit daily quota
         self.active_keys = list(self.all_keys)
         self.current_idx = 0
