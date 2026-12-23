@@ -535,6 +535,36 @@ def _conversation_history(route: ChatRetrieval, history: list[dict[str, Any]]) -
     return "\n".join(lines)
 
 
+def _prepare_answer(
+    grounded_answer: GroundedAnswer,
+    validator: GroundingValidator,
+    deps: DocumentAgentDeps,
+    is_filing_query: bool,
+    actual_model_used: str,
+    model_name: str | None,
+) -> tuple[GroundedAnswer, ValidationResult, dict[str, Any]]:
+    """Apply the same publication gate and metadata policy to both delivery paths."""
+    val_result: ValidationResult = validator.validate(
+        answer=grounded_answer,
+        retrieved_passages=deps.all_retrieved_passages,
+        requires_evidence=is_filing_query,
+    )
+
+    grounded_answer = _publishable_answer(grounded_answer, val_result)
+
+    followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
+    req_model_name = model_name or settings.llm_model
+    asst_metadata: dict[str, Any] = {
+        "model": actual_model_used,
+        "requested_model": req_model_name,
+        "was_switched": actual_model_used not in {_POLICY, req_model_name},
+        "suggested_followups": followup_suggestions,
+    }
+    if not val_result.is_valid:
+        asst_metadata["grounding_failed"] = True
+    return grounded_answer, val_result, asst_metadata
+
+
 async def orchestrate_turn(
     client: Client,
     thread_id: uuid.UUID,
@@ -546,7 +576,7 @@ async def orchestrate_turn(
     model_name: str | None = None,
     parent_user_message_id: uuid.UUID | None = None,
 ) -> TurnResult:
-    """Execute a single complete turn synchronously with database persistence."""
+    """Execute a non-streaming turn with database persistence."""
     retriever = retriever or Retriever()
     validator = validator or GroundingValidator(strict=True)
     agent = agent_override or create_document_agent(
@@ -574,27 +604,10 @@ async def orchestrate_turn(
     )
     grounded_answer: GroundedAnswer = agent_result.output
 
-    # 4. Enforce grounding verification
-    val_result: ValidationResult = validator.validate(
-        answer=grounded_answer,
-        retrieved_passages=deps.all_retrieved_passages,
-        requires_evidence=is_filing_query,
+    grounded_answer, val_result, asst_metadata = _prepare_answer(
+        grounded_answer, validator, deps, is_filing_query, actual_model_used, model_name
     )
-
-    grounded_answer = _publishable_answer(grounded_answer, val_result)
     final_answer_text = grounded_answer.answer
-
-    # 5. Persist assistant message with model & parent linkage
-    followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
-    req_model_name = model_name or settings.llm_model
-    asst_metadata: dict[str, Any] = {
-        "model": actual_model_used,
-        "requested_model": req_model_name,
-        "was_switched": actual_model_used not in {_POLICY, req_model_name},
-        "suggested_followups": followup_suggestions,
-    }
-    if not val_result.is_valid:
-        asst_metadata["grounding_failed"] = True
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
     citation_payloads = _citation_rows(grounded_answer, passage_by_id)
     user_msg_id, asst_msg_id, saved_citations = await asyncio.to_thread(
@@ -636,10 +649,7 @@ def _is_low_information_greeting(text: str) -> bool:
         "leave", "bud", "buddy", "bro", "dude", "mate", "friend", "man", "sir", "yes", "yeah", "yep"
     }
     filler_words = {"i", "to", "have", "a", "the", "you", "how", "are", "is", "doing", "it", "me", "my", "we"}
-    if len(words) <= 8 and all(w in casual_words or w in filler_words for w in words):
-        return True
-
-    return False
+    return len(words) <= 8 and all(w in casual_words or w in filler_words for w in words)
 
 
 async def maybe_generate_thread_title(
@@ -911,27 +921,10 @@ async def stream_orchestrated_turn(
         },
     )
 
-    # 4. Enforce grounding verification
-    val_result: ValidationResult = validator.validate(
-        answer=grounded_answer,
-        retrieved_passages=deps.all_retrieved_passages,
-        requires_evidence=is_filing_query,
+    grounded_answer, val_result, asst_metadata = _prepare_answer(
+        grounded_answer, validator, deps, is_filing_query, actual_model_used, model_name
     )
-
-    grounded_answer = _publishable_answer(grounded_answer, val_result)
     final_answer_text = grounded_answer.answer
-
-    # 5. Persist assistant message with model & parent linkage
-    followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
-    req_model_name = model_name or settings.llm_model
-    asst_metadata: dict[str, Any] = {
-        "model": actual_model_used,
-        "requested_model": req_model_name,
-        "was_switched": actual_model_used not in {_POLICY, req_model_name},
-        "suggested_followups": followup_suggestions,
-    }
-    if not val_result.is_valid:
-        asst_metadata["grounding_failed"] = True
     passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
     citation_payloads = _citation_rows(grounded_answer, passage_by_id)
     generated_title = None
@@ -1064,6 +1057,7 @@ async def stream_orchestrated_turn(
         yield f"2:[{json.dumps(title_payload)}]\n"
 
     # 9.5 Yield suggested follow-up prompts
+    followup_suggestions = asst_metadata["suggested_followups"]
     if followup_suggestions:
         followup_payload = {
             "type": "suggested_followups",

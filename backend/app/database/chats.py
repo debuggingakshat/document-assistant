@@ -213,65 +213,6 @@ def list_messages(
     return [visible_message(row) for row in data]
 
 
-def save_message(
-    client: Client,
-    thread_id: uuid.UUID,
-    role: str,
-    content: str,
-    ai_sdk_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Insert a message and update thread's updated_at timestamp."""
-    payload: dict[str, Any] = {
-        "thread_id": str(thread_id),
-        "role": role,
-        "content": content,
-    }
-    if ai_sdk_metadata is not None:
-        payload["ai_sdk_metadata"] = ai_sdk_metadata
-
-    response = client.table("chat_messages").insert(payload).execute()
-    data = response.data
-    if not data or len(data) == 0:
-        msg = "Failed to save message"
-        raise RuntimeError(msg)
-
-    # Touch thread updated_at
-    client.table("chat_threads").update(
-        {"updated_at": datetime.now(UTC).isoformat()}
-    ).eq("id", str(thread_id)).execute()
-
-    return data[0]
-
-
-def save_citations(
-    client: Client,
-    message_id: uuid.UUID,
-    citations: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Insert normalized citation rows for an assistant message."""
-    if not citations:
-        return []
-
-    rows: list[dict[str, Any]] = []
-    for c in citations:
-        rows.append(
-            {
-                "message_id": str(message_id),
-                "chunk_id": str(c["chunk_id"]),
-                "citation_index": c["citation_index"],
-                "ticker": c.get("ticker"),
-                "filing_type": c.get("filing_type"),
-                "filing_date": c.get("filing_date"),
-                "section": c.get("section"),
-                "page": c.get("page"),
-                "excerpt": c.get("snippet") or c.get("excerpt"),
-            }
-        )
-
-    response = client.table("message_citations").insert(rows).execute()
-    return response.data if response else None or []
-
-
 def list_citations(
     client: Client, message_id: uuid.UUID, user_id: uuid.UUID
 ) -> list[dict[str, Any]] | None:

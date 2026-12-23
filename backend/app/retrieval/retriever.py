@@ -14,7 +14,7 @@ from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
 from app.retrieval.queries import fetch_neighbor_chunks, search_keyword, search_semantic
 from app.retrieval.reranker import FinancialCrossEncoderReranker
 from app.retrieval.table_units import table_units
-from ingest.embedder import LocalEmbedder
+from ingest.embedder import GoogleEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -66,12 +66,12 @@ class Retriever:
 
     def __init__(
         self,
-        embedder: LocalEmbedder | None = None,
+        embedder: GoogleEmbedder | None = None,
         engine: Engine | None = None,
         max_workers: int = 2,
         reranker: FinancialCrossEncoderReranker | None = None,
     ) -> None:
-        self.embedder = embedder or LocalEmbedder()
+        self.embedder = embedder or GoogleEmbedder()
         self.engine = engine or get_default_engine()
         self.max_workers = max_workers
         self.reranker = reranker or FinancialCrossEncoderReranker()

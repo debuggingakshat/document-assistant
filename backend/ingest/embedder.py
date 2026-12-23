@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Sequence
+from collections.abc import Sequence
 
 from google import genai
 from google.genai import types
@@ -151,9 +151,3 @@ class GoogleEmbedder:
         raise RuntimeError(
             f"Failed to embed batch of {len(batch)} texts after {max_retries} attempts"
         )
-
-
-# Backward compatibility aliases
-LocalEmbedder = GoogleEmbedder
-DocumentEmbedder = GoogleEmbedder
-OpenAIEmbedder = GoogleEmbedder
