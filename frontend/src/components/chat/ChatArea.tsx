@@ -291,7 +291,7 @@ const PROMPTS_PER_SET = 3
 const TOTAL_PROMPT_SETS = 12
 
 export function ChatArea({ threadId }: ChatAreaProps) {
-  const { messages, isLoading, historyFailed, isStreaming, pipelineStatus, error, retry, sendMessage } =
+  const { messages, isLoading, historyFailed, historyLoaded, isStreaming, pipelineStatus, error, retry, sendMessage } =
     useChatStream({ threadId })
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [activeVersionMap, setActiveVersionMap] = useState<Record<string, number>>({})
@@ -473,6 +473,9 @@ export function ChatArea({ threadId }: ChatAreaProps) {
         className="flex-1 overflow-y-auto px-4 py-6 md:px-8"
       >
         <div className="mx-auto max-w-3xl">
+          <div role="status" className="sr-only">
+            {historyLoaded && "Conversation history loaded."}
+          </div>
           {isLoading ? (
             <div role="status" className="flex h-64 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />

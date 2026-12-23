@@ -27,6 +27,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(Boolean(threadId))
+  const [historyLoaded, setHistoryLoaded] = useState(false)
   const [historyFailed, setHistoryFailed] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null)
@@ -53,6 +54,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
               : []),
         }))
         setMessages(enrichedHistory)
+        setHistoryLoaded(true)
         setIsLoading(false)
         setError(null)
       })
@@ -366,6 +368,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     messages,
     isLoading,
     historyFailed,
+    historyLoaded,
     isStreaming,
     pipelineStatus,
     error,
