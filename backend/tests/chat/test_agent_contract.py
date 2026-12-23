@@ -216,3 +216,89 @@ def test_rating_definition_is_distinct_from_recommendation():
         orchestrator.plan_retrieval("What is your price target for NVDA?", []).intent
         == "trading_advice_refusal"
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("repair", [False, True])
+async def test_comparison_needs_relevant_evidence_per_issuer(repair):
+    query = (
+        "Compare capital expenditures and purchase commitments for Apple and NVIDIA."
+    )
+    apple = source("Apple reported capital expenditures and purchase commitments.")
+    wrong = source("NVIDIA completed the acquisition of Mellanox.")
+    right = source("NVIDIA reported capex and purchase obligations.")
+    for passage in (wrong, right):
+        passage.ticker = "NVDA"
+        passage.company_name = "NVIDIA"
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[apple, wrong, right])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        second = right if repair and len(calls) > 1 else wrong
+        draft = GroundedAnswer(
+            answer=" ".join(
+                f"{p.text[:-1]} [^{i}]." for i, p in enumerate([apple, second], 1)
+            ),
+            citations=[
+                CitationItem(
+                    chunk_id=p.chunk_id,
+                    ticker=p.ticker,
+                    fiscal_year=2024,
+                    citation_label=f"[^{i}]",
+                    snippet=p.text,
+                )
+                for i, p in enumerate([apple, second], 1)
+            ],
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+            ]
+        )
+
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), query, deps
+    )
+    answer, validation, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert validation.is_valid
+    assert len(calls) == 2
+    assert "NVDA" in deps.correction_prompt
+    assert answer.has_sufficient_evidence is repair
+    assert len(answer.citations) == 2
+    assert ("Partial coverage" in answer.answer) is not repair
+
+
+def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
+    from app.assistant.coverage import comparison_gaps
+
+    answer = GroundedAnswer(
+        answer="Apple reported capex [^1]. NVIDIA reported capex [^2].",
+        citations=[
+            CitationItem(
+                chunk_id=uuid4(),
+                ticker=ticker,
+                fiscal_year=2024,
+                citation_label=f"[^{index}]",
+                snippet=snippet,
+            )
+            for index, ticker, snippet in [
+                (1, "AAPL", "Purchases of property, plant and equipment"),
+                (2, "NVDA", "Acquisition of Mellanox"),
+            ]
+        ],
+    )
+    assert comparison_gaps("Compare Apple, NVIDIA and Amazon capex", answer) == [
+        "AMZN (capital expenditures)",
+        "NVDA (capital expenditures)",
+    ]
+    assert comparison_gaps("Compare Apple and Amazon revenue", answer) == [
+        "AMZN (filing evidence)"
+    ]
+    assert not comparison_gaps("Apple capex?", answer)
+    assert not comparison_gaps(
+        "Compare Apple and NVIDIA capex",
+        GroundedAnswer(answer="Insufficient evidence.", has_sufficient_evidence=False),
+    )

@@ -14,6 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 
+from app.assistant.coverage import comparison_gaps
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
@@ -34,6 +35,7 @@ class DocumentAgentDeps:
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
     correction_prompt: str = ""
+    question: str = ""
     followup_searches: int = 0
     intent: str = "sec_filing_rag"
 
@@ -144,7 +146,16 @@ def create_document_agent(
             draft, deps.all_retrieved_passages, requires_evidence=True
         )
         if result.is_valid:
-            return draft
+            gaps = comparison_gaps(deps.question, draft)
+            if not gaps or not draft.has_sufficient_evidence:
+                return draft
+            deps.correction_prompt = (
+                "Missing comparison evidence for " + ", ".join(gaps) + ". "
+                "Use only supplied passages. Cite each requested measure separately. "
+                "Replace unrelated acquisition costs with relevant evidence. "
+                "If unavailable, omit irrelevant facts, name the gaps and set has_sufficient_evidence=false."
+            )
+            raise ModelRetry(deps.correction_prompt)
         # Only include fixed validation messages, never model-supplied ticker or label text.
         reasons = dict.fromkeys(
             error
@@ -171,7 +182,7 @@ def create_document_agent(
             "Return just the requested facts, with one marker per sentence. "
             "Use one exact cell per citation, with its own chunk ID. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
-            "Only if the user explicitly requested a calculation, use the specified format. Otherwise omit comparisons and arithmetic. "
+            "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
 

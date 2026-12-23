@@ -105,3 +105,61 @@ async def test_provider_retry_info_and_actual_endpoint(monkeypatch):
     _, actual = await chat._run_agent_with_failover(primary, "test", Mock())
     assert actual == "gemini-3.5-flash-lite"
     sleep.assert_awaited_once_with(1.5)
+
+
+@pytest.mark.anyio
+async def test_stalled_primary_leaves_time_for_backup(monkeypatch):
+    monkeypatch.setattr(chat, "PRIMARY_DEADLINE", 0.02)
+    monkeypatch.setattr(chat, "MODEL_DEADLINE", 0.3)
+    primary, backup = agent(), agent("recovered")
+    monkeypatch.setattr(chat, "create_document_agent", Mock(return_value=backup))
+    monkeypatch.setattr(chat, "get_llm_model", Mock())
+    monkeypatch.setattr(chat, "get_gemini_api_keys", lambda: ["first", "second"])
+
+    async def stall(*args, **kwargs):
+        kwargs["usage"].requests += 1
+        await asyncio.sleep(1)
+
+    primary.run.side_effect = stall
+    result, actual = await chat._run_agent_with_failover(primary, "test", Mock())
+    assert result == "recovered"
+    assert actual == "gemini-3.5-flash-lite"
+    assert backup.run.call_args.kwargs["usage"] is primary.run.call_args.kwargs["usage"]
+    assert backup.run.call_args.kwargs["usage"].requests == 1
+    assert primary.run.await_count == backup.run.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_backup_cannot_outlive_turn_or_retry_again(monkeypatch):
+    monkeypatch.setattr(chat, "PRIMARY_DEADLINE", 0.01)
+    monkeypatch.setattr(chat, "MODEL_DEADLINE", 0.08)
+    primary, backup = agent(), agent()
+    build = Mock(return_value=backup)
+    monkeypatch.setattr(chat, "create_document_agent", build)
+    monkeypatch.setattr(chat, "get_llm_model", Mock())
+    monkeypatch.setattr(chat, "get_gemini_api_keys", lambda: ["first", "second"])
+
+    async def stall(*args, **kwargs):
+        await asyncio.sleep(1)
+
+    primary.run.side_effect = backup.run.side_effect = stall
+    with pytest.raises(TimeoutError):
+        await chat._run_agent_with_failover(primary, "test", Mock())
+    assert build.call_count == primary.run.await_count == backup.run.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_no_timeout_retry_after_request_budget(monkeypatch):
+    monkeypatch.setattr(chat, "PRIMARY_DEADLINE", 0.01)
+    primary = agent()
+    build = Mock()
+    monkeypatch.setattr(chat, "create_document_agent", build)
+
+    async def stall(*args, **kwargs):
+        kwargs["usage"].requests = chat.TURN_REQUEST_LIMIT
+        await asyncio.sleep(1)
+
+    primary.run.side_effect = stall
+    with pytest.raises(TimeoutError):
+        await chat._run_agent_with_failover(primary, "test", Mock())
+    build.assert_not_called()

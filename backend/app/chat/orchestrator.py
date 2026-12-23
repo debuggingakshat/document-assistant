@@ -20,6 +20,7 @@ from app.assistant.agent import (
     DocumentAgentDeps,
     create_document_agent,
 )
+from app.assistant.coverage import comparison_gaps
 from app.assistant.model import (
     FALLBACK_MODELS,
     MODEL_ALIASES,
@@ -328,6 +329,7 @@ _POLICY = "Meridian Research policy"
 
 
 MODEL_DEADLINE = 75.0
+PRIMARY_DEADLINE = 50.0
 
 
 def _retry_delay(exc: ModelHTTPError, default: float | None = None) -> float | None:
@@ -380,17 +382,26 @@ async def _run_agent_with_failover(
         primary_model_name = settings.llm_model
     target_primary_model = str(MODEL_ALIASES.get(primary_model_name, primary_model_name))
 
+    deps.question = user_content
     usage = RunUsage()
     limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=TURN_TOOL_LIMIT)
     model = target_primary_model
     async with asyncio.timeout(MODEL_DEADLINE):
         for attempt in range(2):
+            alternative = next((m for m in FALLBACK_MODELS if m != model), None)
+            # Leave time for one replacement without resetting the shared deadline.
+            primary = asyncio.timeout(PRIMARY_DEADLINE if not attempt and alternative else None)
             try:
-                result = await agent.run(user_content, deps=deps, usage=usage, usage_limits=limits)
+                async with primary:
+                    result = await agent.run(user_content, deps=deps, usage=usage, usage_limits=limits)
                 reported = getattr(getattr(result, "response", None), "model_name", None)
                 if isinstance(reported, str) and reported.startswith("gemini-"):
                     model = reported
                 return result, model
+            except TimeoutError:
+                if not primary.expired() or usage.requests >= TURN_REQUEST_LIMIT:
+                    raise
+                logger.warning("primary_model_deadline", model=model, requests=usage.requests)
             except ModelHTTPError as exc:
                 logger.warning(
                     "model_request_failed", model=model, status=exc.status_code,
@@ -406,7 +417,6 @@ async def _run_agent_with_failover(
                     continue
                 if exc.status_code not in {404, 500, 502, 503, 504}:
                     raise
-                alternative = next((m for m in FALLBACK_MODELS if m != model), None)
                 if not alternative:
                     raise
                 delay = _retry_delay(exc, default=0 if exc.status_code == 404 else 1)
@@ -414,11 +424,11 @@ async def _run_agent_with_failover(
                     raise
                 if delay:
                     await asyncio.sleep(delay)
-                keys = get_gemini_api_keys()
-                model = alternative
-                agent = create_document_agent(
-                    model=get_llm_model(model, api_key=keys[-1] if keys else None)
-                )
+            keys = get_gemini_api_keys()
+            model = alternative
+            agent = create_document_agent(
+                model=get_llm_model(model, api_key=keys[-1] if keys else None)
+            )
     raise AssertionError("Unreachable model attempt")
 
 
@@ -554,6 +564,15 @@ def _prepare_answer(
     )
 
     grounded_answer = _publishable_answer(grounded_answer, val_result)
+
+    if is_filing_query and val_result.is_valid:
+        gaps = comparison_gaps(deps.question, grounded_answer)
+        if gaps:
+            grounded_answer = grounded_answer.model_copy(update={
+                "has_sufficient_evidence": False,
+                "answer": grounded_answer.answer + "\n\n**Partial coverage** — Missing cited support for "
+                + ", ".join(gaps) + ".",
+            })
 
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
     req_model_name = model_name or settings.llm_model

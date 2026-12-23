@@ -14,7 +14,9 @@ The [orchestrator](../chat/orchestrator.py) routes each turn before generation. 
 
 The [Gemini factory](model.py) resolves a configured model alias. The orchestrator shares usage across at most two agent attempts under a 75-second model deadline. The limits are eight model requests and six tool calls. An attempt can involve multiple requests. Embeddings and title generation have separate paths. These bounds do not predict end-to-end latency or daily capacity.
 
-A first HTTP 429 can retry the same model when the provider specifies a wait of zero to five seconds. For 404, 500, 502, 503 or 504 the orchestrator can try another configured model with the last configured key if the delay and remaining budget allow. Provider errors can still end a turn.
+A first HTTP 429 can retry the same model when the provider specifies a wait of zero to five seconds. For 404, 500, 502, 503 or 504 the orchestrator can try another configured model with the last configured key if the delay and remaining budget allow. When a replacement is configured, a stalled first attempt gets 50 seconds. The replacement uses only the time left within the original deadline. Provider errors can still end a turn.
+
+For comparisons naming multiple covered issuers, the agent checks cited issuer coverage. Capital expenditure and purchase commitment questions also require matching terminology in the claim and cited excerpt for each issuer. This heuristic can miss paraphrases or table labels. A missing item can trigger the existing single correction. The chat publication step labels remaining gaps as partial in the answer text so they survive reload. Citation validation still runs independently.
 
 ## Persistence and streaming
 
