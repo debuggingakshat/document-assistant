@@ -7,18 +7,11 @@ and senior equity research analyst readability.
 
 import re
 import warnings
-from typing import Any
+from typing import NamedTuple
+
 from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-
-# Regex to detect tabular financial data (numbers with commas, percentages, currency)
-FINANCIAL_DATA_PATTERN = re.compile(
-    r"\b\d{1,3}(,\d{3})+\b|"  # e.g. 201,183 or 1,234,567
-    r"\$\s*\d+|"              # e.g. $201 or $ 201
-    r"\b\d+\.?\d*%\b|"        # e.g. 13% or 13.5%
-    r"\(\d{1,3}(,\d{3})*\)"   # e.g. (2,847) negative numbers
-)
 
 CURRENCY_SYMBOLS = ("$", "€", "£", "¥")
 
@@ -40,6 +33,11 @@ def _merge_split_cells(raw_cells: list[str]) -> list[str]:
 
     while i < n:
         val = raw_cells[i]
+
+        if val == "(" and i + 1 < n and re.match(r"^[\d.]", raw_cells[i + 1]):
+            merged.append(val + raw_cells[i + 1])
+            i += 2
+            continue
 
         # 1. Currency symbol followed by number
         if val in CURRENCY_SYMBOLS and i + 1 < n:
@@ -64,7 +62,11 @@ def _merge_split_cells(raw_cells: list[str]) -> list[str]:
             merged[-1] = merged[-1] + " " + val
 
         # 5. Up / Down directional indicator followed by number or percentage
-        elif val in ("Up", "Down") and i + 1 < n and re.match(r"^[\d\.\+\-\(]", raw_cells[i + 1]):
+        elif (
+            val in ("Up", "Down")
+            and i + 1 < n
+            and re.match(r"^[\d\.\+\-\(]", raw_cells[i + 1])
+        ):
             merged.append(f"{val} {raw_cells[i + 1]}")
             i += 2
             continue
@@ -77,73 +79,134 @@ def _merge_split_cells(raw_cells: list[str]) -> list[str]:
     return merged
 
 
+class Cell(NamedTuple):
+    start: int
+    end: int
+    text: str
+
+
+def _grid(table: Tag) -> list[list[Cell]]:
+    """Keep physical SEC column coordinates until header groups are resolved."""
+    rows = []
+    active: dict[int, tuple[int, Cell]] = {}
+    for index, tr in enumerate(table.find_all("tr")):
+        active = {k: v for k, v in active.items() if v[0] > index}
+        row = [cell for _, cell in active.values()]
+        position = 0
+        for tag in tr.find_all(["th", "td"], recursive=False):
+            while position in active:
+                position = active[position][1].end
+            end = position + int(tag.get("colspan", 1))
+            cell = Cell(position, end, _clean_cell_text(tag.get_text()))
+            row.append(cell)
+            span = int(tag.get("rowspan", 1))
+            if span > 1:
+                active[position] = (index + span, cell)
+            position = end
+        if any(c.text for c in row):
+            rows.append(sorted(row))
+    return rows
+
+
+def _header_index(rows: list[list[Cell]]) -> int:
+    for index, row in enumerate(rows[:4]):
+        if any(re.search(r"\b(?:19|20)\d{2}\b", c.text) for c in row[1:]):
+            return index
+        if any(re.match(r"^[$(]?\d", c.text) for c in row[1:]):
+            break
+    return 0
+
+
+def _column_text(group: list[Cell]) -> str:
+    return " ".join(_merge_split_cells([c.text for c in group if c.text]))
+
+
 def clean_sec_table(table_tag: Tag, soup: BeautifulSoup) -> Tag | None:
-    """Normalize an individual SEC table element.
-
-    Returns:
-        - Clean semantic <table> tag if table contains financial data
-        - Clean <p> tag if table is a non-tabular narrative block
-        - None if table is empty layout or visual spacing
-    """
-    rows = table_tag.find_all("tr")
-    if not rows or len(rows) < 2:
+    rows = _grid(table_tag)
+    if not rows:
         return None
+    if len(rows) == 1 or not any(
+        re.search(r"\d", c.text) for row in rows for c in row[1:]
+    ):
+        plain = " ".join(c.text for row in rows for c in row if c.text)
+        if len(plain) <= 30 or plain.startswith("Table of Contents"):
+            return None
+        paragraph = soup.new_tag("p")
+        paragraph.string = plain
+        return paragraph
 
-    all_text = table_tag.get_text()
-    has_numbers = bool(FINANCIAL_DATA_PATTERN.search(all_text))
-
-    # If table has no numbers, check if it is meaningful text (e.g. signature or note)
-    if not has_numbers:
-        plain_text = _clean_cell_text(all_text)
-        if len(plain_text) > 30 and not plain_text.startswith("Table of Contents"):
-            p_tag = soup.new_tag("p")
-            p_tag.string = plain_text
-            return p_tag
+    idx = _header_index(rows)
+    leaf = rows[idx]
+    body = rows[idx + 1 :]
+    # Drop layout spacers only if unused across the entire table.
+    columns = [
+        c
+        for c in leaf
+        if c.text
+        or any(v.text and c.start <= v.start < c.end for row in body for v in row)
+    ]
+    if not columns or not body:
         return None
+    header = []
+    for col in columns:
+        labels = [
+            c.text
+            for row in rows[:idx]
+            for c in row
+            if c.text and c.start <= col.start < c.end
+        ]
+        header.append(" ".join(dict.fromkeys(filter(None, [*labels, col.text]))))
+    if not header[0]:
+        header[0] = "Description"
 
-    cleaned_rows: list[list[str]] = []
+    preceding = table_tag.find_previous(string=lambda value: value.strip())
+    if preceding and not preceding.find_parent("table"):
+        caption = re.search(
+            r"\((?:dollars )?in (?:thousands|millions|billions|trillions)\b[^()]*\):?\s*$",
+            str(preceding),
+            re.IGNORECASE,
+        )
+        if caption and not re.search(
+            r"\bin (?:thousands|millions|billions|trillions)\b",
+            header[0],
+            re.IGNORECASE,
+        ):
+            header[0] += " " + caption[0].strip().rstrip(":")
 
-    for r in rows:
-        cells = r.find_all(["td", "th"])
-        raw_cell_texts = []
-        for c in cells:
-            t = _clean_cell_text(c.get_text())
-            if t:
-                raw_cell_texts.append(t)
-
-        if not raw_cell_texts:
+    cleaned_rows = []
+    for row in body:
+        values = [c.text for c in row if c.text]
+        if (
+            not cleaned_rows
+            and len(values) == 1
+            and re.search(
+                r"\bin (?:thousands|millions|billions)\b", values[0], re.IGNORECASE
+            )
+        ):
+            header[0] += " " + values[0]
             continue
-
-        merged_row = _merge_split_cells(raw_cell_texts)
-        if merged_row:
-            cleaned_rows.append(merged_row)
-
-    if len(cleaned_rows) < 2:
-        return None
-
-    data_row_lengths = [len(r) for r in cleaned_rows if len(r) > 1]
-    if not data_row_lengths:
-        return None
-    max_cols = max(data_row_lengths)
-    if max_cols < 2:
-        return None
+        if row[-1].end != leaf[-1].end or len(columns) == 1:
+            # Some sources add currency cells without a corresponding colspan.
+            result = _merge_split_cells([c.text for c in row])
+        else:
+            result = [
+                _column_text([v for v in row if c.start <= v.start < c.end])
+                for c in columns
+            ]
+        cleaned_rows.append(result)
+    max_cols = max([len(header), *map(len, cleaned_rows)])
 
     clean_table = soup.new_tag("table")
     clean_table["border"] = "1"
     thead = soup.new_tag("thead")
     clean_table.append(thead)
 
-    header = cleaned_rows[0]
-
-    header_idx = 0
-    if len(header) < 3 and len(cleaned_rows) > 2 and len(cleaned_rows[1]) >= 2:
-        r1_text = " ".join(cleaned_rows[1])
-        if re.search(r"\b202[0-5]\b|\bJan|\bFeb|\bMar|\bSep|\bDec", r1_text):
-            header = cleaned_rows[1]
-            header_idx = 1
-
     header_row_tag = soup.new_tag("tr")
-    if len(header) < max_cols:
+    if (
+        len(header) < max_cols
+        and header[0] != "Description"
+        and re.search(r"\b(?:19|20)\d{2}\b", header[0])
+    ):
         header = ["Description"] + header + [""] * (max_cols - len(header) - 1)
     else:
         header = header + [""] * (max_cols - len(header))
@@ -157,7 +220,7 @@ def clean_sec_table(table_tag: Tag, soup: BeautifulSoup) -> Tag | None:
     tbody = soup.new_tag("tbody")
     clean_table.append(tbody)
 
-    for r in cleaned_rows[header_idx + 1:]:
+    for r in cleaned_rows:
         tr = soup.new_tag("tr")
         if len(r) == 1:
             td = soup.new_tag("td")
@@ -189,13 +252,15 @@ def clean_sec_html(html_content: str) -> str:
     soup = BeautifulSoup(html_content, "lxml")
 
     # 1. Fix letter-spacing kerning artifacts (e.g. "INC OME STATEMENTS")
-    for span in soup.find_all("span", style=re.compile(r"letter-spacing", re.IGNORECASE)):
+    for span in soup.find_all(
+        "span", style=re.compile(r"letter-spacing", re.IGNORECASE)
+    ):
         txt = span.get_text()
         if txt and re.match(r"^([A-Za-z]\s+)+[A-Za-z]$", txt.strip()):
             span.string = txt.replace(" ", "")
 
     # 2. Process all table tags
-    tables = soup.find_all("table")
+    tables = reversed(soup.find_all("table"))
     for t in tables:
         cleaned = clean_sec_table(t, soup)
         if cleaned is not None:

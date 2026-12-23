@@ -131,3 +131,59 @@ def test_live_embedding_dimensions() -> None:
         768,
         768,
     ]
+
+
+def test_split_table_keeps_units_and_complete_rows(tmp_path, local_encoding):
+    source = tmp_path / "filing.md"
+    source.write_text(
+        "| In millions | 2025 | 2024 |\n|---|---|---|\n"
+        + "".join(f"| Segment {i} | | ({100 + i}) |\n" for i in range(80))
+    )
+    chunks = DocumentChunker().chunk_file(source)
+    assert len(chunks) > 1
+    for index, chunk in enumerate(chunks):
+        assert chunk["chunk_index"] == index
+        assert chunk["metadata"]["is_table"]
+        assert chunk["token_count"] <= 800
+        assert "In millions" in chunk["chunk_text"]
+    for i in range(80):
+        row = f"Segment {i}, 2025 = . Segment {i}, 2024 = ({100 + i})"
+        assert sum(chunk["chunk_text"].count(row) for chunk in chunks) == 1
+
+
+def test_wide_table_splits_between_cells(tmp_path, local_encoding):
+    source = tmp_path / "wide.md"
+    source.write_text(
+        "| In millions | 2025 | 2024 | 2023 | 2022 |\n|---|---|---|---|---|\n"
+        "| Operating expenses | 1,222 | 2,333 | 3,444 | 4,555 |\n"
+    )
+    chunks = DocumentChunker(max_tokens=68).chunk_file(source)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert chunk["token_count"] <= 68
+        assert chunk["chunk_text"].startswith("In millions")
+    for year, amount in enumerate(["4,555", "3,444", "2,333", "1,222"], 2022):
+        assert any(
+            f"Operating expenses, {year} = {amount}." in c["chunk_text"] for c in chunks
+        )
+
+
+def test_filing_to_chunk_keeps_missing_period_and_footnote(tmp_path, local_encoding):
+    from docling.datamodel.base_models import InputFormat
+
+    from ingest.sec_table_cleaner import clean_sec_html
+
+    source = tmp_path / "statement.md"
+    html = """<p>Income (in millions):</p><table>
+    <tr><td></td><td>2025</td><td>2024</td></tr>
+    <tr><td>Services<sup>(1)</sup></td><td></td><td>(1,234)</td></tr>
+    <tr><td>Total</td><td>456</td><td>1,000</td></tr></table>"""
+    chunker = DocumentChunker()
+    doc = chunker.converter.convert_string(
+        clean_sec_html(html), format=InputFormat.HTML
+    )
+    source.write_text(doc.document.export_to_markdown())
+    text = "\n".join(c["chunk_text"] for c in chunker.chunk_file(source))
+    assert "Description (in millions)" in text
+    assert "Services(1), 2025 = . Services(1), 2024 = (1,234)." in text
+    assert "Total, 2025 = 456. Total, 2024 = 1,000." in text

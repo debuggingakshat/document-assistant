@@ -63,3 +63,39 @@ def test_clean_sec_html_full_integration():
     cleaned_html = clean_sec_html(html)
     assert "Layout Spacer" in cleaned_html or "table" in cleaned_html
     assert "$201,183" in cleaned_html
+
+
+def test_period_groups_blanks_units_and_footnotes():
+    html = """
+    <table>
+      <tr><th rowspan="2">In millions</th><th colspan="2">US</th><th colspan="2">EU</th></tr>
+      <tr><th>2025</th><th>2024</th><th>2025</th><th>2024</th></tr>
+      <tr><td>Income<sup>(1)</sup></td><td></td><td>(1,234)</td><td>—</td><td>25</td></tr>
+      <tr><td>Margin</td><td>10%</td><td></td><td>2.5%</td><td></td></tr>
+      <tr><td>Total</td><td>1,000</td><td>300</td><td>20</td><td>10</td></tr>
+    </table>"""
+    soup = BeautifulSoup(clean_sec_html(html), "lxml")
+    assert [
+        [c.text for c in row.find_all(["th", "td"])] for row in soup.find_all("tr")
+    ] == [
+        ["In millions", "US 2025", "US 2024", "EU 2025", "EU 2024"],
+        ["Income(1)", "", "(1,234)", "—", "25"],
+        ["Margin", "10%", "", "2.5%", ""],
+        ["Total", "1,000", "300", "20", "10"],
+    ]
+
+
+def test_percentage_table_with_split_negative_and_no_currency():
+    html = """<table><tr><td>Margin</td><td colspan="4">2025</td><td>2024</td></tr>
+    <tr><td>Total</td><td>(</td><td>12.5</td><td>)</td><td>%</td><td>4%</td></tr></table>"""
+    soup = BeautifulSoup(clean_sec_html(html), "lxml")
+    assert [c.text for c in soup.select("tbody td")] == ["Total", "(12.5)%", "4%"]
+
+
+def test_caption_units_follow_only_the_immediate_table():
+    table = """<table><tr><td></td><td>2025</td><td>2024</td></tr>
+    <tr><td>Revenue</td><td>1,000</td><td>234</td></tr></table>"""
+    html = "<p>Net sales (in millions, except percentages):</p>" + table + table
+    tables = BeautifulSoup(clean_sec_html(html), "lxml").select("table")
+    assert tables[0].th.text == "Description (in millions, except percentages)"
+    assert tables[1].th.text == "Description"

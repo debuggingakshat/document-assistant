@@ -44,7 +44,14 @@ data/
    ```bash
    uv run python data/convert_to_markdown.py
    ```
-   - Applies `sec_table_cleaner.py` to strip 20–35 spacer layout columns and merge split currency signs, percentages, and negative parentheses into unified numeric cells.
-   - Passes clean semantic HTML tables into Docling to produce high-density, pristine Markdown pipe tables.
+   The cleaner uses row and column spans to align values with their headers before removing spacers. Empty financial cells stay empty. Split currency symbols, percentages and parentheses are joined within a column. Docling converts the normalized HTML into Markdown.
 
 3. **Ingest separately** only after validating the converted corpus. Forced re-indexing can delete chunks referenced by saved citations. Keep it out of routine download checks.
+
+## Table chunks
+
+The ingestion pipeline sets an 800-token budget using tiktoken calibrated for `text-embedding-3-small`. Counts describe that vocabulary. Gemini can count the same text differently.
+
+Each financial cell is written as `row, column = value.` so a value keeps its row label and period. The first column heading carries explicit units from the table or its immediately preceding caption. Docling repeats that heading when splitting a multirow table. Rows that exceed the budget are separated into individual cells. A single cell or heading longer than the budget may still split.
+
+There is no configured sliding overlap. The repeated heading provides context without copying a fixed number of tokens or data rows. Identical table chunks retain their positions. Chunk indices start at zero within each filing. Rebuilding chunks can change those positions, so validate existing citation references before replacing stored data.
