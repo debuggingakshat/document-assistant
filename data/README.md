@@ -38,7 +38,7 @@ data/
 
    Add `--output-dir PATH` for a separate destination. Rerun the same command after an interruption. Verified files are reused, and the script replaces the output manifest only after all 25 files pass. A checksum mismatch stops the run. Compare the local file and SEC response in scratch storage before changing any pins. Refresh the corpus deliberately by reviewing the filing metadata and HTML hashes together.
 
-   Run the offline tests from the repository root with `python3.12 -m unittest discover -s data` or a newer Python.
+   Run the offline tests from the repository root with `uv run --project backend --locked --group ingest python -m unittest discover -s data`.
 
 2. **Clean & Convert to Markdown**:
    ```bash
@@ -58,9 +58,9 @@ There is no configured sliding overlap. The repeated heading provides context wi
 
 ## Resuming an import
 
-From `backend/`, run `uv run --group ingest python -m ingest.load_source_documents` to validate the manifest and refresh catalog metadata in one transaction. Empty inputs, duplicate accessions and mismatched manifest counts stop the load. An indexed filing with different text or identity requires separate replacement.
+From `backend/`, run `uv run --locked --group ingest python -m ingest.load_source_documents` to validate the manifest and refresh catalog metadata in one transaction. Empty inputs, duplicate accessions and mismatched manifest counts stop the load. An indexed filing with different text or identity requires separate replacement.
 
-Run `uv run --group ingest python -m ingest.pipeline --ticker AAPL` to verify and fill gaps for Apple, or omit the filter to process all filings. The optional `--test-one` writes or verifies only position zero of the first matching filing. Run again without that option to finish. Existing matching chunks keep their IDs. Missing positions and null vectors consume embedding quota. Each filing commits separately, so a failure leaves previously completed filings intact.
+Run `uv run --locked --group ingest python -m ingest.pipeline --ticker AAPL` to verify and fill gaps for Apple, or omit the filter to process all filings. The optional `--test-one` writes or verifies only position zero of the first matching filing. Run again without that option to finish. Existing matching chunks keep their IDs. Missing positions and null vectors consume embedding quota. Each filing commits separately, so a failure leaves previously completed filings intact.
 
 A conflict in position, text or recorded embedding model stops the import. Legacy vectors without model metadata cannot establish their original model. Review provenance before combining them with new vectors. The destructive `--force` operation has been removed. Never delete chunks to fix a count mismatch because saved citations reference their IDs.
 
@@ -72,7 +72,7 @@ Use this workflow when regenerated Markdown or a new chunker changes existing pa
 2. From `backend/`, prepare one candidate using the current document UUID and expected count. This step consumes Gemini quota for the entire replacement filing. If legacy rows lack a model tag, supply `--legacy-model` only when the original model is independently confirmed. Stop if its identity is unknown.
 
    ```bash
-   uv run --group ingest python -m ingest.replacement prepare "$CURRENT_ID" --expected-count "$EXPECTED_COUNT"
+   uv run --locked --group ingest python -m ingest.replacement prepare "$CURRENT_ID" --expected-count "$EXPECTED_COUNT"
    ```
 
 3. Save the returned UUID as `TARGET_ID`. The candidate is hidden from search. Compare its content, row positions, totals, units and vector count with the intended input. Verify existing citations still open the original text. Avoid editing filing metadata during review. Use this read-only query with the two IDs in your SQL client.
@@ -89,13 +89,13 @@ Use this workflow when regenerated Markdown or a new chunker changes existing pa
 4. Switch only after review. The command locks both versions, verifies their saved fingerprints, model, dimensions and positions, then changes visibility in one transaction. Search uses the active version. Historical citations resolve through their original chunk IDs.
 
    ```bash
-   uv run --group ingest python -m ingest.replacement activate "$CURRENT_ID" "$TARGET_ID"
+   uv run --locked --group ingest python -m ingest.replacement activate "$CURRENT_ID" "$TARGET_ID"
    ```
 
 5. Check dense and keyword search, an older saved answer and a new citation. If recovery is needed, reverse the two IDs. Restore matching local inputs before resuming ordinary imports.
 
    ```bash
-   uv run --group ingest python -m ingest.replacement activate "$TARGET_ID" "$CURRENT_ID"
+   uv run --locked --group ingest python -m ingest.replacement activate "$TARGET_ID" "$CURRENT_ID"
    ```
 
 A stale or modified version fails verification. Inspect the discrepancy before retrying. Neither activation nor recovery calls the embedding provider. Keep both versions and version-aware readers in place. The migration blocks downgrade while retained versions exist.

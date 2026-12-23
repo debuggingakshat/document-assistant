@@ -10,10 +10,10 @@ This file is the source of truth for any coding agent (Claude Code, Cursor, Code
 - **Migrations:** SQLAlchemy models + Alembic from the backend
 - **Retrieval:** Supabase `pgvector` + Postgres full-text search
 - **Auth:** Supabase Auth
-- **Hosting:** Railway (backend service + frontend service)
-- **LLM + embeddings:** OpenAI
+- **Hosting:** Render (FastAPI) and Vercel (Vite build)
+- **LLM + embeddings:** Google Gemini via PydanticAI and Google Gen AI
 
-Stack is locked unless explicitly changed. Don't propose alternatives without a stated reason.
+The original Railway and OpenAI plan is historical. See the [architecture](docs/architecture.md) and [deployment guide](docs/guides/deployment.md) for the current implementation. Stack is locked unless explicitly changed. Don't propose alternatives without a stated reason.
 
 ## Repo layout
 
@@ -34,7 +34,7 @@ document-assistant/
 OK to depend on:
 
 - Things that are genuinely hard to get right (HTTP clients, ASGI servers, SQL drivers, parsers, LLM SDKs, ORM, migrations, auth SDKs).
-- The declared stack (FastAPI, React, Vite, Supabase clients, OpenAI SDK, etc.).
+- The declared stack (FastAPI, React, Vite, Supabase clients, Google Gen AI SDK, etc.).
 
 Not OK:
 
@@ -52,7 +52,7 @@ Per-stack specifics live in `backend/AGENTS.md` and `frontend/AGENTS.md`.
 
 ## Configuration
 
-A single settings module is the source of truth for environment per service (`backend/app/config.py`, `frontend/lib/env.ts`). Do not call `os.getenv` / read `process.env` directly in app code. Do not call `load_dotenv` anywhere. If a third-party SDK reads env vars directly, mirror them in the settings module — don't sprinkle `setdefault` elsewhere.
+A single settings module is the source of truth for environment per service (`backend/app/config.py`, `frontend/src/lib/env.ts`). Do not call `os.getenv` / read `process.env` directly in app code. Do not call `load_dotenv` anywhere. If a third-party SDK reads env vars directly, mirror them in the settings module — don't sprinkle `setdefault` elsewhere.
 
 Fail fast on startup if required config is missing. No silent fallbacks that hide real config errors.
 

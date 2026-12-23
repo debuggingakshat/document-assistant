@@ -11,12 +11,12 @@ uv run --locked --offline --group ingest ruff check
 uv run --locked --offline --group ingest pytest -m "not integration"
 uv build --wheel
 cd ..
-backend/.venv/bin/python -m unittest discover -s data
+uv run --project backend --locked --group ingest python -m unittest discover -s data
 uv run --project backend --locked --group ingest python data/convert_to_markdown.py --help
 cd frontend
 pnpm config get --location project minimumReleaseAge
 pnpm install --frozen-lockfile
-pnpm exec tsc --noEmit
+pnpm exec tsc -b
 pnpm lint
 pnpm build
 node --experimental-strip-types --test tests/chatProtocol.test.mjs
@@ -30,9 +30,7 @@ The wheel includes the app, system instructions and ingest package because retri
 
 ## Runtime configuration
 
-The [declared policy](../../AGENTS.md) specifies Railway and OpenAI. The current implementation uses Render, Vercel and Google Gemini with Supabase. This discrepancy awaits an owner decision. These instructions document the existing implementation without changing that policy.
-
-For a running service, use the [backend](../../backend/.env.example) and [frontend](../../frontend/.env.example) examples. Use explicit CORS origins. The API requires a supported model and a Gemini key. Both chat and embeddings prefer the comma-separated GEMINI_API_KEY list and accept GOOGLE_API_KEY when the first list is empty. The indexed corpus requires gemini-embedding-001 at 768 dimensions. Keep provider keys, service role and database URL on the server. VITE_ values are public at build time.
+The [architecture](../architecture.md) and [deployment guide](deployment.md) describe the current Gemini, Vercel, Render and Supabase services. For a running service, use the [backend](../../backend/.env.example) and [frontend](../../frontend/.env.example) examples. Use explicit CORS origins. The API requires a supported model and a Gemini key. Both chat and embeddings prefer the comma-separated GEMINI_API_KEY list and accept GOOGLE_API_KEY when the first list is empty. The indexed corpus requires gemini-embedding-001 at 768 dimensions. Keep provider keys, service role and database URL on the server. VITE_ values are public at build time.
 
 ## Continuous integration
 

@@ -9,7 +9,7 @@ Web client for **Document Assistant**, the AI equity research copilot for **Meri
 - **Analyst Chat Interface**: Progress updates followed by answer text in chunks after validation and storage.
 - **Citation Badges & Trust Drawer**: Open a citation to inspect the filing excerpt and available source details. Check the original filing before relying on a figure.
 - **Financial Table Renderer**: Native Markdown table parser rendering crisp, rectangular balance sheets and revenue breakdowns with currency formatting.
-- **Multi-Thread Management**: Complete thread history, conversation switching, and auto-generated titles persisted to Supabase Postgres.
+- **Multi-Thread Management**: Conversation history, thread switching, and auto-generated titles persisted to Supabase Postgres.
 - **Auth & Session Management**: Supabase Auth integration with protected route guards, login, and registration flows.
 - **Theme Support**: Seamless Dark Mode and Light Mode toggling with custom financial-palette styling.
 
@@ -49,8 +49,11 @@ frontend/src/
 
 ```bash
 # Type check and production build
-pnpm run build
+pnpm build
+
+# Protocol tests
+node --experimental-strip-types --test tests/chatProtocol.test.mjs
 
 # Linting
-pnpm run lint
+pnpm lint
 ```

@@ -8,7 +8,7 @@ FastAPI service for **Document Assistant**, providing grounded SEC 10-K search, 
 
 The backend is organized into specialized engines with dedicated documentation:
 
-- [Assistant Reasoning Engine (`app/assistant/README.md`)](app/assistant/README.md): PydanticAI agent orchestrator, system prompt contract, tool definitions, and SSE streaming pipeline.
+- [Assistant Reasoning Engine (`app/assistant/README.md`)](app/assistant/README.md): PydanticAI agent orchestrator, system prompt contract, tool definitions, and newline-delimited chat stream.
 - [Grounding Safety Engine (`app/grounding/README.md`)](app/grounding/README.md): Citation checks that withhold drafts when validation fails.
 - [Retrieval Engine (`app/retrieval/README.md`)](app/retrieval/README.md): Google embeddings with pgvector, full-text Postgres search, Reciprocal Rank Fusion (RRF), and context window expansion.
 
@@ -61,7 +61,7 @@ uv run --locked --offline --group ingest pytest -m "not integration"
 
 No local `.env` or provider key is needed. The suite uses a small local tokenizer vocabulary, a test title model and simulated Google embedding responses. Unexpected Python socket connections or lookups fail the offline tests, including attempts caught by fallback logic.
 
-For transaction checks use a disposable PostgreSQL instance with a private Unix socket, database `postgres` and a `localtest` role allowed to create schemas. Set `TEST_POSTGRES_SOCKET` to the full socket file path and run `uv run pytest tests/chat/test_turn_transactions.py --run-integration`. The tests create and drop isolated schemas. They never use the application database URL.
+For transaction checks use a disposable PostgreSQL instance with a private Unix socket, database `postgres` and a `localtest` role allowed to create schemas. Set `TEST_POSTGRES_SOCKET` to the full socket file path and run `uv run --locked --group ingest pytest tests/chat/test_turn_transactions.py --run-integration`. The tests create and drop isolated schemas. They never use the application database URL.
 
 For chat requests reuse the same `requestId` UUID when retrying a submission. Send a new UUID for an intentional regeneration. Edits also require `confirmEdit: true` and `lastMessageId` from the confirmed conversation. A successful edit permanently replaces the selected answer versions and subsequent turns. A failed transaction keeps the old conversation intact. Reload history if the stream ends without a completion event.
 
@@ -75,8 +75,8 @@ The following standalone scripts also use live services. Run them only with a co
 
 ```bash
 # Run questions 1, 2 and 10. Omit --quick for all ten.
-uv run python -m scripts.smoke_test_client_brief --live --quick
+uv run --locked python -m scripts.smoke_test_client_brief --live --quick
 
 # Run retrieval verification
-uv run python scripts/verify_retrieval.py
+uv run --locked python -m scripts.verify_retrieval
 ```

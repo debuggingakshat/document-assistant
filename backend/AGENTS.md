@@ -11,7 +11,7 @@ This is the FastAPI service for Document Assistant. Read [../AGENTS.md](../AGENT
 - `pytest` for tests
 - Supabase Python client (DB + auth)
 - SQLAlchemy models + Alembic migrations for database schema changes
-- OpenAI SDK for LLM & embeddings
+- PydanticAI with Gemini for generation and Google Gen AI for embeddings (768 dimensions)
 - Supabase `pgvector` for semantic search and Postgres full-text search for keyword retrieval. Hybrid search should run vector and full-text queries separately, then fuse ranked results in Python with Reciprocal Rank Fusion.
 - `structlog` for logging
 - `uv` for dependency + project management
@@ -24,7 +24,7 @@ See universal policy in [../AGENTS.md](../AGENTS.md). Backend-specific:
 - **Not OK without justification:** `python-dateutil`, `toolz`, `funcy`, `more-itertools`, small JSON/string micro-libs, "ergonomic" wrappers on top of declared SDKs.
 - Dev deps (test/lint/build) have a looser bar but still pick widely-used, low-footprint tools (`pytest`, `ruff`, `httpx`).
 
-## Layout (to be created during build)
+## Layout
 
 ```text
 backend/
@@ -35,14 +35,13 @@ backend/
 ├── app/
 │   ├── main.py          # FastAPI entrypoint
 │   ├── config.py        # Pydantic settings — single source of truth for env
-│   ├── api/             # FastAPI routers (chat, ingest, auth)
+│   ├── api/             # Thread, message, streaming and share routes
 │   ├── auth/            # Supabase JWT verification + current user dependency
-│   ├── chat/            # turn orchestration, AI SDK message conversion, streaming
+│   ├── chat/            # turn orchestration, line-delimited stream records
 │   ├── assistant/       # PydanticAI agent, deps, outputs, instructions
 │   ├── retrieval/       # pgvector/full-text queries, RRF fusion, source passage lookup
 │   ├── grounding/       # citation validation and answer grounding checks
-│   ├── database/        # SQLAlchemy models, Supabase client wrapper, typed query helpers
-│   └── prompts/         # prompt/instruction templates if not colocated with assistant
+│   └── database/        # SQLAlchemy models, Supabase client wrapper, typed query helpers
 ├── ingest/              # one-off ingestion scripts (Markdown extraction, chunking, embedding, Supabase writes)
 ├── tests/
 └── pyproject.toml
@@ -67,14 +66,16 @@ backend/
 - SQLAlchemy models describe normal tables and columns. Alembic autogenerate creates candidate migrations, but every generated migration must be reviewed before applying.
 - Supabase/Postgres-specific features belong in explicit migration operations: `create extension vector`, generated `tsvector` columns, HNSW/GIN indexes, RLS enablement, and RLS policies.
 - Alembic must use the direct/session database connection, not the Supabase transaction pooler URL.
-- Run migrations from `backend/` with `uv run alembic upgrade head`.
+- Run migrations from `backend/` with `uv run --locked alembic upgrade head`.
 
 ## Tests
 
+The [filing catalog](../data/filings.json) is tracked. Downloaded HTML, converted Markdown and generated manifests are local inputs. Use fixtures for offline tests and the [data guide](../data/README.md) for ingestion.
+
 - **Prefer unit over integration.** Mock at the service boundary.
-- Fast suite (`pytest -m "not integration"`) must stay green and hit no network / no DB.
-- Integration tests go behind `@pytest.mark.integration` and may require live OpenAI / Supabase credentials.
-- Tests live next to what they test (`retrieval/retriever.py` → `tests/retrieval/test_retriever.py`).
+- Fast suite from `backend/` (`uv run --locked --group ingest pytest -m "not integration"`) must stay green and hit no network / no DB.
+- Integration tests go behind `@pytest.mark.integration` and require explicit opt-in. See [test prerequisites](README.md#verification--testing).
+- Tests mirror subsystem paths (`retrieval/retriever.py` → `tests/retrieval/test_retriever.py`).
 - Required test coverage: ingestion logic, retrieval, citation extraction, grounding enforcement.
 
 ## Anti-patterns (rejected)

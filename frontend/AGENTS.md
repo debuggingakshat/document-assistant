@@ -22,7 +22,7 @@ If a fresh package is genuinely required (e.g. urgent security fix in a dep we a
 
 See universal policy in [../AGENTS.md](../AGENTS.md). Frontend-specific:
 
-- **HTTP:** use the native `fetch` API through a thin client in `src/lib/http.ts` and the `api` singleton in `src/lib/api.ts`. **No axios, ky, got, superagent, redaxios.**
+- **HTTP:** use the native `fetch` API through a thin client in `src/lib/http.ts` and product functions in `src/lib/api.ts`. **No axios, ky, got, superagent, redaxios.**
 - **Dates:** use native `Date` and `Intl.DateTimeFormat`. No moment, dayjs, date-fns unless genuinely needed.
 - **Utilities:** use native `Array` / `Object` / `Map` methods. No lodash, ramda.
 - **State:** `useState` / `useReducer` / `useContext` first. Only reach for external state libraries when the pain is real.
@@ -38,7 +38,7 @@ Before adding a package, check:
 
 If yes to (3), add it — but flag the decision in the commit message.
 
-## Layout (to be created during build)
+## Layout
 
 ```text
 frontend/
@@ -71,13 +71,13 @@ Keep imports consistent with the `@/*` alias (e.g. `@/lib/api`, `@/components/ui
 
 ## Backend integration
 
-- Talks to a separate Python backend over JSON. URL comes from `VITE_API_BASE_URL`.
-- Always use `api.get/post/put/patch/delete` from `@/lib/api` — it handles base URL, JSON, Supabase bearer token, timeouts, and typed `ApiError`s (including the `isNetworkError` flag that distinguishes CORS/network from HTTP errors).
-- Auth is Supabase email. The bearer token is injected automatically via the `api` client; never thread tokens through component props.
+- Use `src/lib/api.ts` and its `http.ts` client for JSON requests. Keep the API origin in `VITE_API_BASE_URL`.
+- Chat uses a streaming POST in `src/lib/useChatStream.ts`. Decode newline-delimited records with `chatProtocol.ts`. Network chunks can split a record or contain several.
+- Keep Supabase bearer tokens out of component props. The JSON client and streaming hook handle authentication.
 
 ## Testing
 
-**No frontend tests.** Do not write `*.test.ts` / `*.test.tsx` files or introduce a test runner. We verify the frontend manually in the browser plus `pnpm tsc --noEmit` and `pnpm lint`. If you find yourself reaching for vitest, Playwright, or Cypress — stop. That's not what this project does. Correctness for shared logic comes from keeping it simple and well-typed, not from a test suite.
+Run `pnpm lint`, `pnpm build` and `node --experimental-strip-types --test tests/chatProtocol.test.mjs` from `frontend/`. Use the existing Node test runner for protocol cases. Verify UI changes manually in the browser. Do not add a test framework, Vitest, Playwright, Cypress or `*.test.ts` / `*.test.tsx` files.
 
 ## Anti-patterns (rejected)
 
