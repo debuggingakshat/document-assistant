@@ -286,7 +286,9 @@ async def test_stream_educational_concept_query(save, monkeypatch, mode) -> None
     assert save.call_args.kwargs["parent"] == parent
     assert save.call_args.kwargs["title"] == (None if mode == "retry" else "Understanding Capital Budgeting")
     assert '0:"**Capital' in full_stream
-    assert '0:"Capital ' in full_stream and '0:"Expenditures ' in full_stream
+    parts = [json.loads(part[2:]) for part in chunks if part.startswith("0:")]
+    assert "".join(parts) == save.call_args.kwargs["content"]
+    assert len(parts) == (len("".join(parts)) + 255) // 256
     assert 'd:{"finishReason": "stop"' in full_stream
     # No citations data part should be emitted when citations list is empty
     assert '2:[{"type": "citations"' not in full_stream
@@ -487,7 +489,9 @@ async def test_clean_transition_from_company_to_general_finance(save) -> None:
     # 3. Stream should finish cleanly without citations event
     assert '2:[{"type": "citations"' not in full_stream
     assert 'd:{"finishReason": "stop"' in full_stream
-    assert '0:"Troubled ' in full_stream and '0:"(TARP)' in full_stream
+    parts = [json.loads(part[2:]) for part in chunks if part.startswith("0:")]
+    assert "".join(parts) == save.call_args.kwargs["content"]
+    assert len(parts) == (len("".join(parts)) + 255) // 256
 
 
 @pytest.mark.anyio

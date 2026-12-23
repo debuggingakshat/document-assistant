@@ -4,7 +4,7 @@
  * Responsibilities:
  *   - Prefixes every request with VITE_API_BASE_URL
  *   - Injects `Authorization: Bearer <token>` from the Supabase session
- *   - Sets a default timeout (10 s)
+ *   - Allows extra time for backend startup after inactivity
  *   - Converts non-2xx responses into a typed ApiError
  *   - Distinguishes network/CORS failures from HTTP failures via isNetworkError
  *
@@ -40,6 +40,9 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TIMEOUT_MS = 10_000
+const STARTUP_TIMEOUT_MS = 60_000
+const IDLE_MS = 10 * 60_000
+let lastResponseAt = 0
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
@@ -48,7 +51,7 @@ export interface RequestOptions {
   headers?: Record<string, string>
   /** Request body. Objects are JSON-serialised automatically. */
   body?: unknown
-  /** Override the default 10 s timeout. */
+  /** Override the timeout, including during startup. */
   timeoutMs?: number
 }
 
@@ -68,7 +71,7 @@ async function request<T>(
   const controller = new AbortController()
   const timeoutId = setTimeout(
     () => controller.abort(),
-    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    options.timeoutMs ?? (Date.now() - lastResponseAt >= IDLE_MS ? STARTUP_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
   )
 
   let response: Response
@@ -79,6 +82,7 @@ async function request<T>(
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
     })
+    lastResponseAt = Date.now()
   } catch (err) {
     // AbortError from timeout, or CORS / network failure before a response.
     const message =

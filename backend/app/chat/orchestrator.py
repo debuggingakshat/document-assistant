@@ -1011,12 +1011,10 @@ async def stream_orchestrated_turn(
     }
     yield f"2:[{json.dumps(model_resolved_payload)}]\n"
 
-    # 7. Stream text response tokens with accelerated fluid sweep (sub-second delivery)
-    words = final_answer_text.split(" ")
-    for i, word in enumerate(words):
-        chunk = word + (" " if i < len(words) - 1 else "")
-        yield format_ai_sdk_text_part(chunk)
-        await asyncio.sleep(0.002)
+    # The answer is already validated and saved. Avoid a timer per word.
+    chunk_size = 256
+    for start in range(0, len(final_answer_text), chunk_size):
+        yield format_ai_sdk_text_part(final_answer_text[start : start + chunk_size])
 
     # 8. Yield enriched citation metadata part for UI drawer & badges
     if saved_citations:

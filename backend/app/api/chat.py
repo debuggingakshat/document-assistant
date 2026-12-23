@@ -197,7 +197,8 @@ async def update_thread(
     if body.is_archived is not None:
         kwargs["is_archived"] = body.is_archived
 
-    return chats.update_thread(
+    return await run_in_threadpool(
+        chats.update_thread,
         client=client,
         thread_id=thread_id,
         **kwargs,
@@ -213,7 +214,7 @@ async def delete_thread(
     client = get_service_role_client()
     await _owned_thread(client, thread_id, user.id)
 
-    chats.delete_thread(client=client, thread_id=thread_id)
+    await run_in_threadpool(chats.delete_thread, client=client, thread_id=thread_id)
 
 
 @router.get("/threads/{thread_id}/messages", response_model=list[MessageResponse])
