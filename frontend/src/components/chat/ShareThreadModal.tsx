@@ -62,7 +62,7 @@ export function ShareThreadModal({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      // Fallback
+      window.alert("Copy failed. Select the link and copy it manually.")
     }
   }
 

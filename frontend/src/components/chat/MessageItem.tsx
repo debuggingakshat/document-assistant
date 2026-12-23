@@ -43,7 +43,6 @@ interface MessageItemProps {
   onRegenerate?: () => void
   onRetryPrompt?: () => void
   onEditPrompt?: (messageId: string, newContent: string) => void
-  hasResponse?: boolean
   pipelineStatus?: PipelineStatus | null
   onSelectCitation?: (citation: Citation) => void
   threadId?: string
@@ -61,7 +60,6 @@ export const MessageItem = memo(function MessageItem({
   onRegenerate,
   onRetryPrompt,
   onEditPrompt,
-  hasResponse: _hasResponse = true,
   pipelineStatus,
   onSelectCitation,
   threadId,
@@ -116,7 +114,7 @@ export const MessageItem = memo(function MessageItem({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      // Clipboard failed or denied
+      window.alert("Copy failed. Select the text and copy it manually.")
     }
   }
 
@@ -239,7 +237,7 @@ export const MessageItem = memo(function MessageItem({
     const filledBars = Math.min(10, Math.max(1, Math.ceil(percent / 10)))
 
     const stage = pipelineStatus?.stage
-    let label = "Step 1 of 4: Hybrid Retrieval"
+    let label: string
 
     if (stage === "searching") {
       label = "Step 1 of 4: Hybrid Retrieval"
@@ -620,8 +618,8 @@ export const MessageItem = memo(function MessageItem({
       }
 
       // List Item: - item, * item, • item, or numbered list
-      if (/^([•\-\*]|\d+\.)\s+/.test(trimmed) && !trimmed.startsWith("*¹") && !trimmed.startsWith("*²")) {
-        listBuffer.push(trimmed.replace(/^([•\-\*]|\d+\.)\s+/, ""))
+      if (/^([•*-]|\d+\.)\s+/.test(trimmed) && !trimmed.startsWith("*¹") && !trimmed.startsWith("*²")) {
+        listBuffer.push(trimmed.replace(/^([•*-]|\d+\.)\s+/, ""))
         continue
       }
 

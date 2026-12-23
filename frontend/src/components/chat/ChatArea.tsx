@@ -383,6 +383,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
   )
 
   function handleSelectVersion(turnId: string, index: number) {
+    setSelectedCitation(null)
     setActiveVersionMap((prev) => ({
       ...prev,
       [turnId]: index,
@@ -430,7 +431,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
 
 
   return (
-    <div className="relative flex h-screen flex-1 flex-col overflow-hidden bg-background">
+    <div className="relative flex h-dvh flex-1 flex-col overflow-hidden bg-background">
       {/* Top Header Bar */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 px-4 select-none">
         <div className="flex items-center gap-3">
@@ -579,7 +580,6 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                         message={turn.userMessage}
                         onRetryPrompt={() => handleRegenerate(turn)}
                         onEditPrompt={handleEditPrompt}
-                        hasResponse={hasAssistantResponse}
                         isStreaming={isStreaming}
                       />
                     )}
@@ -602,6 +602,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
                     {/* Assistant Response with Version Branching */}
                     {activeAssistantMsg && (
                       <MessageItem
+                        key={activeAssistantMsg.id}
                         message={activeAssistantMsg}
                         versions={turn.assistantVersions}
                         currentVersionIndex={activeVersionIdx}

@@ -71,9 +71,10 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      handleSubmit()
+      if (!e.repeat) handleSubmit()
     }
   }
 

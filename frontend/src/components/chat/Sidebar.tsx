@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useEffect, useMemo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   Archive,
@@ -55,6 +55,7 @@ import { cn } from "@/lib/utils"
 interface SidebarProps {
   activeThreadId?: string
   isCollapsed?: boolean
+  onSelectThread?: () => void
   onToggleCollapse?: () => void
 }
 
@@ -85,6 +86,7 @@ function byActivity(a: Thread, b: Thread) {
 export function Sidebar({
   activeThreadId,
   isCollapsed = false,
+  onSelectThread,
   onToggleCollapse,
 }: SidebarProps) {
   const navigate = useNavigate()
@@ -110,7 +112,29 @@ export function Sidebar({
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState("")
   const [savingEdit, setSavingEdit] = useState(false)
-  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null)
+  const pending = useRef(new Set<string>())
+  const currentThread = useRef(activeThreadId)
+  useLayoutEffect(() => {
+    currentThread.current = activeThreadId
+    return () => { currentThread.current = undefined }
+  }, [activeThreadId])
+
+  async function changeThread(id: string, action: () => Promise<void>) {
+    if (pending.current.has(id)) {
+      window.alert("A change to this conversation is still saving.")
+      return
+    }
+    pending.current.add(id)
+    listGeneration.current++
+    try {
+      await action()
+    } catch {
+      window.alert("Could not confirm the change. Refresh before trying again.")
+    } finally {
+      pending.current.delete(id)
+      listGeneration.current++
+    }
+  }
   // Delete confirmation states (Big Tech pattern: ask every time vs never ask again)
   const [threadPendingDelete, setThreadPendingDelete] = useState<Thread | null>(null)
   const [dontAskAgainDelete, setDontAskAgainDelete] = useState<boolean>(false)
@@ -128,7 +152,7 @@ export function Sidebar({
   // Filtered threads for collapsed rail popovers
   const railSearchResults = useMemo(() => {
     if (!railSearchQuery.trim()) return threads.slice(0, 10)
-    const q = railSearchQuery.toLowerCase()
+    const q = railSearchQuery.trim().toLowerCase()
     return threads.filter((t) =>
       (t.title || "Untitled Analysis").toLowerCase().includes(q)
     )
@@ -136,7 +160,7 @@ export function Sidebar({
 
   const recentTenThreads = useMemo(() => threads.slice(0, 10), [threads])
 
-  // Resizable sidebar width with localStorage persistence (clamped 240px - 500px, default 280px)
+  // Resizable sidebar width with localStorage persistence (clamped 200px - 500px, default 280px)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("sidebar_width")
@@ -149,6 +173,7 @@ export function Sidebar({
     }
     return 280
   })
+  const dragOffset = useRef(0)
   const [isResizing, setIsResizing] = useState(false)
 
   // Drag-to-resize listener with snap-to-collapse
@@ -157,7 +182,7 @@ export function Sidebar({
 
     function handleMouseMove(e: globalThis.MouseEvent) {
       // If user drags much slimmer (< 150px), snap-close the sidebar
-      if (e.clientX < 150) {
+      if (e.clientX - dragOffset.current < 150) {
         setIsResizing(false)
         if (onToggleCollapse) {
           onToggleCollapse()
@@ -166,18 +191,18 @@ export function Sidebar({
       }
 
       // Otherwise clamp width between 200px and 500px
-      const newWidth = Math.min(Math.max(e.clientX, 200), 500)
+      const newWidth = Math.min(Math.max(e.clientX - dragOffset.current, 200), 500)
       setSidebarWidth(newWidth)
     }
 
     function handleMouseUp(e: globalThis.MouseEvent) {
       setIsResizing(false)
-      if (e.clientX < 150) {
+      if (e.clientX - dragOffset.current < 150) {
         if (onToggleCollapse) {
           onToggleCollapse()
         }
       } else {
-        const finalWidth = Math.min(Math.max(e.clientX, 200), 500)
+        const finalWidth = Math.min(Math.max(e.clientX - dragOffset.current, 200), 500)
         setSidebarWidth(finalWidth)
         localStorage.setItem("sidebar_width", String(finalWidth))
       }
@@ -186,19 +211,23 @@ export function Sidebar({
     document.body.style.cursor = "col-resize"
     document.body.style.userSelect = "none"
 
+    function stopResize() { setIsResizing(false) }
+    window.addEventListener("blur", stopResize)
     window.addEventListener("mousemove", handleMouseMove)
     window.addEventListener("mouseup", handleMouseUp)
 
     return () => {
       document.body.style.cursor = ""
       document.body.style.userSelect = ""
+      window.removeEventListener("blur", stopResize)
       window.removeEventListener("mousemove", handleMouseMove)
       window.removeEventListener("mouseup", handleMouseUp)
     }
   }, [isResizing, onToggleCollapse])
 
   function handleStartResize(e: MouseEvent) {
-    e.preventDefault()
+    if (e.button !== 0) return
+    dragOffset.current = e.clientX - sidebarWidth
     setIsResizing(true)
   }
 
@@ -287,7 +316,7 @@ export function Sidebar({
   // Filter & bucket threads by timeframe
   const filteredThreads = useMemo(() => {
     if (!searchQuery.trim()) return threads
-    const q = searchQuery.toLowerCase()
+    const q = searchQuery.trim().toLowerCase()
     return threads.filter((t) =>
       (t.title || "Untitled Analysis").toLowerCase().includes(q)
     )
@@ -328,12 +357,15 @@ export function Sidebar({
   }, [filteredThreads])
 
   function handleNewChat() {
+    onSelectThread?.()
+    setSearchQuery("")
     navigate("/", { replace: true })
   }
 
   function handleStartRename(e: MouseEvent, thread: Thread) {
     e.preventDefault()
     e.stopPropagation()
+    if (savingEdit) return
     setEditingThreadId(thread.id)
     setEditTitle(thread.title || "")
   }
@@ -354,84 +386,45 @@ export function Sidebar({
     if (!trimmed || savingEdit) return
 
     setSavingEdit(true)
-    try {
+    await changeThread(threadId, async () => {
       const updated = await updateThread(threadId, { title: trimmed })
-      setThreads((prev) => prev.map((t) => (t.id === threadId ? updated : t)))
-      setArchivedThreads((prev) =>
-        prev.map((t) => (t.id === threadId ? updated : t))
-      )
+      setThreads((rows) => rows.map((row) => row.id === threadId ? updated : row))
       setEditingThreadId(null)
       setEditTitle("")
-    } catch {
-      // Failed to rename
-    } finally {
-      setSavingEdit(false)
-    }
+    })
+    setSavingEdit(false)
   }
 
   async function handleTogglePin(e: MouseEvent, thread: Thread) {
     e.preventDefault()
     e.stopPropagation()
-    const nextPinned = !thread.is_pinned
-
-    // Optimistic local update
-    setThreads((prev) =>
-      prev.map((t) => (t.id === thread.id ? { ...t, is_pinned: nextPinned } : t))
-    )
-
-    try {
-      const updated = await updateThread(thread.id, { is_pinned: nextPinned })
-      setThreads((prev) =>
-        prev.map((t) => (t.id === thread.id ? updated : t))
-      )
-    } catch {
-      // Revert on error
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === thread.id ? { ...t, is_pinned: thread.is_pinned } : t
-        )
-      )
-    }
+    await changeThread(thread.id, async () => {
+      const updated = await updateThread(thread.id, { is_pinned: !thread.is_pinned })
+      setThreads((rows) => rows.map((row) => row.id === thread.id ? updated : row))
+    })
   }
 
   async function handleToggleArchive(e: MouseEvent, thread: Thread) {
     e.preventDefault()
     e.stopPropagation()
-    const nextArchived = !thread.is_archived
-
-    if (nextArchived) {
-      // Moving from active to archived
-      setThreads((prev) => prev.filter((t) => t.id !== thread.id))
-      setArchivedThreads((prev) => [{ ...thread, is_archived: true }, ...prev])
-    } else {
-      // Restoring from archived to active
-      setArchivedThreads((prev) => prev.filter((t) => t.id !== thread.id))
-      setThreads((prev) => [{ ...thread, is_archived: false }, ...prev])
-    }
-
-    try {
-      const updated = await updateThread(thread.id, { is_archived: nextArchived })
-      const setDestination = nextArchived ? setArchivedThreads : setThreads
-      setDestination((prev) => prev.map((t) => (t.id === thread.id ? updated : t)))
-      if (nextArchived && activeThreadId === thread.id) {
-        navigate("/")
+    await changeThread(thread.id, async () => {
+      const updated = await updateThread(thread.id, { is_archived: !thread.is_archived })
+      const remove = updated.is_archived ? setThreads : setArchivedThreads
+      const add = updated.is_archived ? setArchivedThreads : setThreads
+      remove((rows) => rows.filter((row) => row.id !== thread.id))
+      add((rows) => [updated, ...rows.filter((row) => row.id !== thread.id)])
+      if (updated.is_archived && currentThread.current === thread.id) {
+        navigate("/", { replace: true })
       }
-    } catch {
-      const remove = nextArchived ? setArchivedThreads : setThreads
-      const restore = nextArchived ? setThreads : setArchivedThreads
-      remove((prev) => prev.filter((t) => t.id !== thread.id))
-      restore((prev) => [thread, ...prev.filter((t) => t.id !== thread.id)])
-      window.alert("Could not update the archive. Please try again.")
-    }
+    })
   }
 
   function handleRequestDelete(e: MouseEvent, thread: Thread) {
     e.preventDefault()
     e.stopPropagation()
 
-    // If user previously selected "Don't ask again", bypass modal and perform 0ms instant delete
     if (skipDeleteConfirm || localStorage.getItem(deletePreference) === "true") {
-      void executeOptimisticDelete(thread.id)
+      void executeDelete(thread.id)
       return
     }
 
@@ -439,46 +432,55 @@ export function Sidebar({
     setDontAskAgainDelete(false)
   }
 
-  async function executeOptimisticDelete(threadId: string) {
-    if (deletingThreadId) return
-
-    // 1. Snapshot previous state for instant rollback in case of network failure
-    const prevThreads = threads
-    const prevArchived = archivedThreads
-
-    // 2. 0ms Optimistic Eviction: Immediately remove from UI
-    setThreads((prev) => prev.filter((t) => t.id !== threadId))
-    setArchivedThreads((prev) => prev.filter((t) => t.id !== threadId))
-
-    // 3. If deleting currently active thread, immediately reset to fresh draft
-    if (activeThreadId === threadId) {
-      navigate("/")
-    }
-
-    // 4. Background Server Deletion (async non-blocking)
-    setDeletingThreadId(threadId)
-    try {
+  async function executeDelete(threadId: string, remember = false) {
+    await changeThread(threadId, async () => {
       await deleteThread(threadId)
-    } catch {
-      // Rollback on network failure
-      setThreads(prevThreads)
-      setArchivedThreads(prevArchived)
-    } finally {
-      setDeletingThreadId(null)
-    }
+      setThreads((rows) => rows.filter((row) => row.id !== threadId))
+      setArchivedThreads((rows) => rows.filter((row) => row.id !== threadId))
+      if (currentThread.current === threadId) navigate("/", { replace: true })
+      if (remember) {
+        localStorage.setItem(deletePreference, "true")
+        setSkipDeleteConfirm(true)
+      }
+    })
   }
 
   async function handleRefreshArchived() {
+    const generation = listGeneration.current
     setLoadingArchived(true)
     try {
       const list = await listThreads(true)
-      setArchivedThreads(list)
+      if (generation === listGeneration.current) setArchivedThreads(list)
     } catch {
       window.alert("Could not refresh archived chats.")
     } finally {
       setLoadingArchived(false)
     }
   }
+
+  const deleteSetting = (
+    <DropdownMenuItem
+      onClick={() => {
+        const current = localStorage.getItem(deletePreference) === "true"
+        if (current) {
+          localStorage.removeItem(deletePreference)
+          setSkipDeleteConfirm(false)
+        } else {
+          localStorage.setItem(deletePreference, "true")
+          setSkipDeleteConfirm(true)
+        }
+      }}
+      className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:text-[#ececec] dark:hover:bg-[#2c2c2c]"
+    >
+      <Trash2 className="size-3.5 opacity-80" />
+      <div className="flex flex-1 items-center justify-between">
+        <span>Confirm deletions</span>
+        <span className="text-[10px] text-muted-foreground font-mono">
+          {!skipDeleteConfirm ? "Always" : "Never"}
+        </span>
+      </div>
+    </DropdownMenuItem>
+  )
 
   const userInitials = user?.email ? user.email.slice(0, 2).toUpperCase() : "AN"
 
@@ -488,7 +490,7 @@ export function Sidebar({
   return (
     <>
       {isCollapsed ? (
-      <aside className="relative flex h-screen w-14 shrink-0 flex-col justify-between border-r border-border/80 bg-sidebar py-3 transition-all select-none">
+      <aside className="relative flex h-dvh w-14 shrink-0 flex-col justify-between border-r border-border/80 bg-sidebar py-3 transition-all select-none">
         {/* Edge hover/drag sensor: when user hovers mouse near the border to drag open */}
         <div
           onMouseEnter={() => setIsEdgeHovered(true)}
@@ -862,27 +864,7 @@ export function Sidebar({
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => {
-                  const current = localStorage.getItem(deletePreference) === "true"
-                  if (current) {
-                    localStorage.removeItem(deletePreference)
-                    setSkipDeleteConfirm(false)
-                  } else {
-                    localStorage.setItem(deletePreference, "true")
-                    setSkipDeleteConfirm(true)
-                  }
-                }}
-                className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:text-[#ececec] dark:hover:bg-[#2c2c2c]"
-              >
-                <Trash2 className="size-3.5 opacity-80" />
-                <div className="flex flex-1 items-center justify-between">
-                  <span>Confirm deletions</span>
-                  <span className="text-[10px] text-muted-foreground font-mono">
-                    {!skipDeleteConfirm ? "Always" : "Never"}
-                  </span>
-                </div>
-              </DropdownMenuItem>
+              {deleteSetting}
               <DropdownMenuSeparator className="my-1 -mx-1 h-px bg-zinc-200 dark:bg-[#333333]" />
               <DropdownMenuItem
                 onClick={() => void signOut()}
@@ -899,7 +881,7 @@ export function Sidebar({
       <aside
         style={{ width: `${sidebarWidth}px` }}
         className={cn(
-          "relative flex h-screen shrink-0 flex-col justify-between border-r border-border/80 bg-sidebar select-none",
+          "relative max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-[min(320px,90vw)]! flex h-dvh shrink-0 flex-col justify-between border-r border-border/80 bg-sidebar select-none",
           isResizing ? "transition-none" : "transition-[width] duration-150"
         )}
       >
@@ -907,11 +889,23 @@ export function Sidebar({
         <div
           role="separator"
           aria-orientation="vertical"
+          aria-label="Sidebar width"
+          tabIndex={0}
+          aria-valuemin={200}
+          aria-valuemax={500}
+          aria-valuenow={sidebarWidth}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+            event.preventDefault()
+            const width = Math.max(200, Math.min(500, sidebarWidth + (event.key === "ArrowLeft" ? -10 : 10)))
+            setSidebarWidth(width)
+            localStorage.setItem("sidebar_width", String(width))
+          }}
           onMouseDown={handleStartResize}
           onDoubleClick={handleResetResize}
           title="Drag to resize sidebar (double-click to reset)"
           className={cn(
-            "group/resizer absolute -right-1 top-0 z-30 h-full w-2 cursor-col-resize select-none",
+            "group/resizer max-md:hidden absolute -right-1 top-0 z-30 h-full w-2 cursor-col-resize select-none",
             "after:absolute after:inset-y-0 after:left-1 after:w-0.5 after:transition-colors",
             isResizing
               ? "after:bg-primary"
@@ -1114,6 +1108,7 @@ export function Sidebar({
                 </span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator className="my-1 -mx-1 h-px bg-zinc-200 dark:bg-[#333333]" />
+              {deleteSetting}
               <DropdownMenuItem
                 onClick={() => void signOut()}
                 className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-500/10 dark:text-[#ef4444] dark:hover:bg-red-500/15 dark:hover:text-[#f87171]"
@@ -1262,13 +1257,8 @@ export function Sidebar({
                 if (!threadPendingDelete) return
                 const targetId = threadPendingDelete.id
 
-                if (dontAskAgainDelete) {
-                  localStorage.setItem(deletePreference, "true")
-                  setSkipDeleteConfirm(true)
-                }
-
                 setThreadPendingDelete(null)
-                void executeOptimisticDelete(targetId)
+                void executeDelete(targetId, dontAskAgainDelete)
               }}
               className="text-xs rounded-xl bg-red-600 hover:bg-red-700 text-white font-medium"
             >
@@ -1295,10 +1285,11 @@ export function Sidebar({
         >
           <input
             type="text"
+            maxLength={500}
             value={editTitle}
             onChange={(e) => setEditTitle(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSaveRename(e, thread.id)
+              if (!e.nativeEvent.isComposing && e.key === "Enter") void handleSaveRename(e, thread.id)
               if (e.key === "Escape") handleCancelRename()
             }}
             autoFocus
@@ -1341,6 +1332,7 @@ export function Sidebar({
           to={`/chat/${thread.id}`}
           aria-current={isActive ? "page" : undefined}
           onClick={(event) => {
+            onSelectThread?.()
             if (isActive && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
               event.preventDefault()
             }
