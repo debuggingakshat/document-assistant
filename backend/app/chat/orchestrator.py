@@ -26,6 +26,7 @@ from app.assistant.model import (
     get_llm_model,
 )
 from app.assistant.schemas import GroundedAnswer
+from app.chat.periods import change_period, fiscal_filter, has_period, year_only
 from app.chat.streaming import (
     format_ai_sdk_finish_part,
     format_ai_sdk_status_part,
@@ -91,32 +92,22 @@ def _year_followup(
     prompt: str, history: list[dict[str, Any]], ticker: str | None
 ) -> str | None:
     """Carry the prior question's metrics into a year-only follow-up."""
-    match = re.fullmatch(r"(?:what about |how about |and )?(?:FY\s*)?(20\d\d)\??", prompt.strip(), re.IGNORECASE)
-    if not match or not ticker:
+    year = fiscal_filter(prompt)
+    if not ticker or not year or not year_only(prompt):
         return None
-    previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
-    if covered_tickers(previous) != {ticker}:
+    issuer, turns = _active_topic(history)
+    if issuer != ticker:
         return None
-    revised, count = re.subn(r"(?<!\d)20\d\d\b", match[1], previous)
-    return revised if count == 1 else None
+    for turn in reversed(turns):
+        if turn["role"] == "user" and not year_only(turn["content"]):
+            return change_period(turn["content"], year)
+    return None
 
 
 def _extract_ticker_and_fy(query: str) -> tuple[str | None, int | None]:
-    """Lightweight heuristic to detect company ticker and fiscal year in user queries.
-    
-    If multiple companies are mentioned (e.g. comparisons across AAPL, MSFT, etc.),
-    ticker is set to None so hybrid retrieval searches across the entire multi-company corpus.
-    """
-    detected_tickers = covered_tickers(query)
-
-    # Only filter by ticker if EXACTLY ONE company was referenced.
-    # For comparisons or multi-company queries, return None to search the full corpus.
-    ticker = detected_tickers.pop() if len(detected_tickers) == 1 else None
-
-    # If multiple years or a range (e.g. 2021-2025) are mentioned, do not restrict to a single fiscal year.
-    years = re.findall(r"\b(202[0-5])\b", query)
-    fiscal_year = int(years[0]) if len(years) == 1 else None
-
+    tickers = covered_tickers(query)
+    ticker = tickers.pop() if len(tickers) == 1 else None
+    fiscal_year = fiscal_filter(query)
     return ticker, fiscal_year
 
 
@@ -221,6 +212,37 @@ _DEFINITION = re.compile(
 )
 
 
+def _followup_signal(text: str) -> bool:
+    if any(re.search(pat, text) for pat in FINANCIAL_HISTORY_AND_MACRO_TRIGGERS):
+        return False
+    if re.match(r"^(?:what is|define|explain) ", text) and any(
+        term in text for term in GENERAL_FINANCE_KEYWORDS
+    ) and not re.search(r"\b(its|their)\b", text):
+        return False
+    if re.search(r"\b(inflation|deflation|gdp|recession|interest rates?)\b", text):
+        return False
+    return has_period(text) or any(re.search(p, text) for p in ELLIPTICAL_FOLLOWUP_INDICATORS)
+
+
+def _active_topic(history: list[dict[str, Any]]) -> tuple[str | None, list[dict[str, Any]]]:
+    """Only user questions establish an issuer. Stop at a new topic or comparison."""
+    for index in reversed(range(len(history))):
+        if history[index]["role"] != "user":
+            continue
+        question = history[index]["content"]
+        intent = _classify_query_intent(question, [])
+        tickers = covered_tickers(question)
+        if tickers:
+            if len(tickers) == 1 and intent == "sec_filing_rag":
+                return tickers.pop(), history[index:]
+            break
+        if intent not in {"sec_filing_rag", "out_of_domain_refusal", "general_finance"}:
+            break
+        if not _followup_signal(question.lower()) or _DEFINITION.fullmatch(question.strip()):
+            break
+    return None, []
+
+
 def _classify_query_intent(
     user_content: str,
     prior_messages: list[dict[str, Any]],
@@ -270,14 +292,8 @@ def _classify_query_intent(
     if _DEFINITION.fullmatch(lower_query):
         return "general_finance"
 
-    # 6. Check elliptical follow-up to prior filing conversation
-    # Crucial: NEVER inherit ticker if query is a general finance or unindexed topic!
-    if not is_gen_finance and prior_messages:
-        has_follow_up_signal = any(re.search(pat, lower_query) for pat in ELLIPTICAL_FOLLOWUP_INDICATORS)
-        if has_follow_up_signal:
-            for prev in reversed(prior_messages):
-                if covered_tickers(prev.get("content", "")):
-                    return "sec_filing_rag_inherited"
+    if prior_messages and _followup_signal(lower_query) and _active_topic(prior_messages)[0]:
+        return "sec_filing_rag_inherited"
 
     if is_gen_finance:
         return "general_finance"
@@ -447,17 +463,46 @@ def plan_retrieval(user_content: str, prior_messages: list[dict[str, Any]]) -> C
     if intent != "sec_filing_rag_inherited":
         return ChatRetrieval(intent, user_content, ticker, fiscal_year)
 
-    ticker = None
-    for message in reversed(prior_messages):
-        tickers = covered_tickers(message.get("content", ""))
-        if len(tickers) == 1:
-            ticker = next(iter(tickers))
-            break
+    ticker, turns = _active_topic(prior_messages)
+    if not has_period(user_content) and not re.search(
+        r"\b(previous|prior|last|latest|compare|trend|over time)\b", user_content, re.IGNORECASE
+    ):
+        for turn in reversed(turns):
+            if turn["role"] == "user" and has_period(turn["content"]):
+                fiscal_year = fiscal_filter(turn["content"])
+                break
     followup = _year_followup(user_content, prior_messages, ticker)
     query = followup or user_content
     if not followup and ticker and ticker not in user_content.upper():
         query = f"{user_content} ({ticker})"
     return ChatRetrieval(intent, query, ticker, fiscal_year, followup)
+
+
+def _conversation_history(route: ChatRetrieval, history: list[dict[str, Any]]) -> str:
+    if route.intent == "general_finance":
+        # Preserve adjacent finance discussion without bringing back filing answers.
+        start = len(history)
+        for index in reversed(range(len(history))):
+            turn = history[index]
+            if turn["role"] == "user":
+                if _classify_query_intent(turn["content"], []) != "general_finance":
+                    break
+                start = index
+        turns = history[start:]
+    else:
+        ticker, turns = _active_topic(history)
+        if not route.ticker or ticker != route.ticker:
+            return ""
+    lines = []
+    for turn in turns:
+        content = turn["content"].strip()
+        if turn["role"] == "assistant":
+            if covered_tickers(content) - {route.ticker}:
+                continue
+            if len(content) > 350:
+                content = content[:350] + "..."
+        lines.append(f"[{turn['role'].title()}]: {content}")
+    return "\n".join(lines)
 
 
 async def orchestrate_turn(
@@ -490,6 +535,7 @@ async def orchestrate_turn(
     deps = DocumentAgentDeps(
         retriever=retriever,
         initial_passages=initial_passages,
+        conversation_history=_conversation_history(route, prior_messages),
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
     agent_result, actual_model_used = await _run_agent_with_failover(
@@ -677,18 +723,7 @@ async def stream_orchestrated_turn(
     intent = route.intent
     is_filing_query = route.is_filing
 
-    # Build formatted conversation history for LLM prompt context
-    conversation_history_str = ""
-    if prior_messages:
-        formatted_turns = []
-        for m in prior_messages:
-            role = "User" if m.get("role") == "user" else "Assistant"
-            text_snippet = m.get("content", "").strip()
-            # Truncate older assistant turns to ~350 chars to conserve prompt token budget
-            if role == "Assistant" and len(text_snippet) > 350:
-                text_snippet = text_snippet[:350] + "..."
-            formatted_turns.append(f"[{role}]: {text_snippet}")
-        conversation_history_str = "\n".join(formatted_turns)
+    conversation_history_str = _conversation_history(route, prior_messages)
 
     # Kick off background title generation if thread is untitled
     title_task: asyncio.Task[str | None] | None = None

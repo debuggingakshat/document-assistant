@@ -98,7 +98,7 @@ flowchart TD
 ### 1. Ingestion & Pre-Retrieval Context Gathering
 When an analyst submits a query:
 1. **User Message Persistence**: The prompt is persisted in the Supabase `messages` table with role `user`.
-2. **Metadata Heuristics**: Lightweight regex in `_extract_ticker_and_fy()` checks for known company tickers (`AAPL`, `NVDA`, `MSFT`, `AMZN`, `GOOGL`) and fiscal years (`2020`–`2025`) to narrow candidate search filters.
+2. **Metadata Heuristics**: Lightweight regex in `_extract_ticker_and_fy()` checks for known company tickers (`AAPL`, `NVDA`, `MSFT`, `AMZN`, `GOOGL`) and fiscal periods. A single year such as `FY24`, `FY2024` or `2024` stays exact even outside coverage. Multiple years leave the year filter open. “Latest 10-K” targets FY2025, the final year of the sample corpus.
 
 ### 2. Concurrent Hybrid Retrieval Engine (`app.retrieval`)
 To minimize turnaround time while running zero paid APIs:
