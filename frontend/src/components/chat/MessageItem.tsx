@@ -1,3 +1,4 @@
+import { splitInline, unescapeInline } from "@/lib/inlineText"
 import { modelLabel } from "@/lib/models"
 import { promptError } from "@/lib/prompt"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
@@ -282,7 +283,7 @@ export const MessageItem = memo(function MessageItem({
           className={cn(
             displayMode
               ? "my-2.5 block overflow-x-auto py-2 px-3 text-center rounded-xl bg-muted/30 border border-border/50 text-[14px]"
-              : "inline-block px-1 align-baseline text-[13.5px]"
+              : "inline-block max-w-full overflow-x-auto px-1 align-middle text-[13.5px]"
           )}
           dangerouslySetInnerHTML={{ __html: html }}
         />
@@ -312,32 +313,25 @@ export const MessageItem = memo(function MessageItem({
 
   // Render inline formatting (citations, bold, italics, code, math, superscripts)
   function renderInlineSpans(inlineText: string): React.ReactNode {
-    const ESC_AST = "\uE000"
-    const ESC_UND = "\uE001"
-    const sanitized = inlineText.replace(/\\\*/g, ESC_AST).replace(/\\_/g, ESC_UND)
-
-    const inlineRegex = /(\[\^\d+\]|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\\\(.+?\\\)|\$(?!\d|\s)[^$\n]*?(?<!\s)\$)/g
-    const parts = sanitized.split(inlineRegex)
-
-    const unescape = (str: string) => str.replaceAll(ESC_AST, "*").replaceAll(ESC_UND, "_")
-
+    const parts = splitInline(inlineText)
     return parts.map((part, i) => {
       if (!part) return null
+      if (i % 2 === 0) return <span key={i}>{unescapeInline(part)}</span>
 
       // Inline LaTeX Math \( ... \)
       if (part.startsWith("\\(") && part.endsWith("\\)") && part.length >= 4) {
-        return <span key={i}>{renderMath(unescape(part.slice(2, -2)), false)}</span>
+        return <span key={i}>{renderMath(unescapeInline(part.slice(2, -2)), false)}</span>
       }
 
       // Inline Math $ ... $
       if (part.startsWith("$") && part.endsWith("$") && part.length >= 3) {
         const inner = part.slice(1, -1)
         if (isLikelyMath(inner)) {
-          return <span key={i}>{renderMath(unescape(inner), false)}</span>
+          return <span key={i}>{renderMath(unescapeInline(inner), false)}</span>
         }
         return (
           <span key={i}>
-            ${renderInlineSpans(unescape(inner))}$
+            ${renderInlineSpans(inner)}$
           </span>
         )
       }
@@ -409,7 +403,7 @@ export const MessageItem = memo(function MessageItem({
       if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
         return (
           <strong key={i} className="font-semibold text-foreground">
-            {unescape(part.slice(2, -2))}
+            {renderInlineSpans(part.slice(2, -2))}
           </strong>
         )
       }
@@ -418,7 +412,7 @@ export const MessageItem = memo(function MessageItem({
       if (part.startsWith("*") && part.endsWith("*") && part.length >= 2) {
         return (
           <em key={i} className="italic text-foreground/90">
-            {unescape(part.slice(1, -1))}
+            {renderInlineSpans(part.slice(1, -1))}
           </em>
         )
       }
@@ -430,12 +424,12 @@ export const MessageItem = memo(function MessageItem({
             key={i}
             className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground border border-border/60"
           >
-            {unescape(part.slice(1, -1))}
+            {unescapeInline(part.slice(1, -1))}
           </code>
         )
       }
 
-      return <span key={i}>{unescape(part)}</span>
+      return <span key={i}>{unescapeInline(part)}</span>
     })
   }
 
@@ -658,7 +652,7 @@ export const MessageItem = memo(function MessageItem({
   // Format content with interactive GFM tables, math blocks, HoverCards, and citation chips
   function renderFormattedContent(text: string) {
     // Match Markdown Tables OR Multi-line Display Math ($$...$$ or \[...\])
-    const blockRegex = /((?:^|\n)\|[^\n]+\|\r?\n\|[\s:|-]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)|(\$\$[\s\S]+?\${2,}|\\\[[\s\S]+?\\\])/g
+    const blockRegex = /(^[ \t]*\|[^\n]+\|[ \t]*\r?\n[ \t]*\|[ \t:|-]+\|[ \t]*(?:\r?\n[ \t]*\|[^\n]*\|[ \t]*(?=\r?$))+)|(\$\$[\s\S]+?\${2,}|\\\[[\s\S]+?\\\])/gm
     const blocks: Array<{ type: "text" | "table" | "math"; content: string }> = []
 
     let lastIndex = 0
@@ -736,7 +730,7 @@ export const MessageItem = memo(function MessageItem({
 
       <div
         className={cn(
-          "relative flex flex-col max-w-[85%]",
+          "relative flex min-w-0 flex-col max-w-[85%]",
           isUser ? "items-end" : "items-start"
         )}
       >

@@ -1,3 +1,4 @@
+import { parseFinancialTable, tableTsv, isFinancialNumber } from "@/lib/financialTable"
 import React, { useMemo, useState } from "react"
 import { Check, Copy, FileSpreadsheet } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -8,12 +9,6 @@ interface FinancialTableProps {
   tableIndex?: number
 }
 
-interface ParsedTable {
-  headers: string[]
-  alignments: Array<"left" | "center" | "right">
-  rows: string[][]
-}
-
 export function FinancialTable({
   rawMarkdownTable,
   renderInlineFormatted,
@@ -21,52 +16,9 @@ export function FinancialTable({
 }: FinancialTableProps) {
   const [copied, setCopied] = useState(false)
 
-  const parsed = useMemo<ParsedTable | null>(() => {
-    const lines = rawMarkdownTable
-      .trim()
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0)
+  const parsed = useMemo(() => parseFinancialTable(rawMarkdownTable), [rawMarkdownTable])
 
-    if (lines.length < 2) return null
-
-    const headerLine = lines[0]
-    const sepLine = lines[1]
-    const dataLines = lines.slice(2)
-
-    // Split by pipe and remove edge empty parts
-    const splitRow = (rowStr: string) => {
-      const trimmed = rowStr.replace(/^\|/, "").replace(/\|$/, "")
-      return trimmed.split("|").map((c) => c.trim())
-    }
-
-    const headers = splitRow(headerLine)
-    const seps = splitRow(sepLine)
-
-    const alignments: Array<"left" | "center" | "right"> = seps.map((s) => {
-      const hasLeftColon = s.startsWith(":")
-      const hasRightColon = s.endsWith(":")
-      if (hasLeftColon && hasRightColon) return "center"
-      if (hasRightColon) return "right"
-      return "left"
-    })
-
-    const rows: string[][] = []
-    for (const dl of dataLines) {
-      // Skip lines that look like separator duplicates
-      if (/^[\s:|-]+$/.test(dl.replace(/\|/g, ""))) continue
-      const cells = splitRow(dl)
-      // Pad or truncate to match headers length
-      while (cells.length < headers.length) {
-        cells.push("")
-      }
-      rows.push(cells.slice(0, headers.length))
-    }
-
-    return { headers, alignments, rows }
-  }, [rawMarkdownTable])
-
-  if (!parsed || parsed.headers.length === 0) {
+  if (!parsed) {
     return (
       <pre className="my-2 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs">
         {rawMarkdownTable}
@@ -79,34 +31,24 @@ export function FinancialTable({
   // Copy table as clean TSV (Tab-Separated Values) for direct paste into Excel / Sheets
   async function handleCopyTable() {
     try {
-      const headerRow = headers.join("\t")
-      const dataRows = rows.map((r) => r.join("\t")).join("\n")
-      const tsvContent = `${headerRow}\n${dataRows}`
-
-      await navigator.clipboard.writeText(tsvContent)
+      await navigator.clipboard.writeText(tableTsv([headers, ...rows]))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      // Fallback if clipboard API is restricted
+      window.alert("Could not copy the table. Select the cells and copy them manually.")
     }
   }
 
-  // Detect numeric / currency / percentage content to apply tabular numbers font
-  const isNumericValue = (val: string) => {
-    const clean = val.replace(/\*\*/g, "").replace(/\*/g, "").trim()
-    return /^[\+\-]?[\$€£¥]?\s*\d+(?:,\d{3})*(?:\.\d+)?%?$/.test(clean)
-  }
-
   return (
-    <div className="my-4 overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs transition-all group/table">
+    <div className="my-4 max-w-full overflow-hidden contrast-more:border-current forced-colors:border-current rounded-xl border border-border/80 bg-card shadow-xs transition-all group/table">
       {/* Top Table Utility Toolbar */}
-      <div className="flex items-center justify-between border-b border-border/60 bg-muted/50 px-3.5 py-2 text-xs">
-        <div className="flex items-center gap-2 text-muted-foreground">
+      <div className="flex flex-wrap gap-2 items-center justify-between border-b border-border/60 bg-muted/50 px-3.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-foreground">
           <FileSpreadsheet className="size-3.5 text-primary shrink-0" />
           <span className="font-semibold text-foreground text-[11.5px]">
             Financial Table {tableIndex > 1 ? `#${tableIndex}` : ""}
           </span>
-          <span className="font-mono text-[10px] text-muted-foreground/80">
+          <span className="font-mono text-[10px] text-muted-foreground">
             ({rows.length} rows · {headers.length} cols)
           </span>
         </div>
@@ -114,7 +56,7 @@ export function FinancialTable({
         <button
           type="button"
           onClick={handleCopyTable}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-all hover:bg-muted hover:text-foreground cursor-pointer shadow-2xs"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground contrast-more:text-foreground transition-all hover:bg-muted hover:text-foreground cursor-pointer shadow-2xs"
           title="Copy table formatted for Excel or Google Sheets"
         >
           {copied ? (
@@ -134,7 +76,7 @@ export function FinancialTable({
       </div>
 
       {/* Horizontal Scroll Table Wrapper */}
-      <div className="overflow-x-auto table-scrollbar pb-1.5">
+      <div role="region" aria-label={`Financial table ${tableIndex}`} tabIndex={0} className="overflow-x-auto table-scrollbar pb-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2">
         <table className="min-w-full divide-y divide-border/70 text-left text-[12.5px] border-collapse">
           <thead>
             <tr className="bg-muted/70 divide-x divide-border/40">
@@ -147,14 +89,14 @@ export function FinancialTable({
                     key={colIdx}
                     scope="col"
                     className={cn(
-                      "px-3.5 py-2.5 font-mono text-[11px] font-semibold text-foreground tracking-tight whitespace-nowrap",
+                      "px-3.5 py-2.5 font-mono text-[11px] font-semibold text-foreground tracking-tight contrast-more:border contrast-more:border-current forced-colors:border max-w-64 wrap-anywhere",
                       align === "right" && "text-right",
                       align === "center" && "text-center",
                       align === "left" && "text-left"
                     )}
                   >
                     {isFY ? (
-                      <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 font-bold">
+                      <span className="rounded bg-primary/10 text-primary contrast-more:text-foreground px-1.5 py-0.5 font-bold">
                         {renderInlineFormatted(header)}
                       </span>
                     ) : (
@@ -187,14 +129,14 @@ export function FinancialTable({
                 >
                   {row.map((cell, colIdx) => {
                     const align = alignments[colIdx] || "left"
-                    const isNum = isNumericValue(cell)
+                    const isNum = isFinancialNumber(cell.replace(/[*()]/g, ""))
 
                     return (
                       <td
                         key={colIdx}
                         className={cn(
-                          "px-3.5 py-2.5 whitespace-nowrap text-foreground/90",
-                          isNum && "font-mono tabular-nums text-[12px]",
+                          "px-3.5 py-2.5 text-foreground contrast-more:border contrast-more:border-current forced-colors:border",
+                          isNum ? "whitespace-nowrap font-mono tabular-nums text-[12px]" : "min-w-28 max-w-64 wrap-anywhere",
                           align === "right" && "text-right",
                           align === "center" && "text-center",
                           align === "left" && "text-left",

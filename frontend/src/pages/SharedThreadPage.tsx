@@ -10,16 +10,17 @@ import { ThemeToggle } from "@/components/chat/ThemeToggle"
 
 export function SharedThreadPage() {
   const { shareId } = useParams<{ shareId: string }>()
+  return shareId ? <Snapshot key={shareId} shareId={shareId} /> : null
+}
+
+function Snapshot({ shareId }: { shareId: string }) {
   const [snapshot, setSnapshot] = useState<SharedSnapshotResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
 
   useEffect(() => {
-    if (!shareId) return
     let isMounted = true
-    setLoading(true)
-    setError(null)
 
     getSharedSnapshot(shareId)
       .then((data) => {
@@ -68,9 +69,9 @@ export function SharedThreadPage() {
             />
           </Link>
 
-          <div className="h-4 w-px bg-border/60" />
+          <div className="hidden sm:block h-4 w-px bg-border/60" />
 
-          <Badge variant="secondary" className="text-[11px] font-mono gap-1.5 py-0.5">
+          <Badge variant="secondary" className="hidden sm:inline-flex text-[11px] font-mono gap-1.5 py-0.5">
             <Share2 className="size-3 text-primary" />
             <span>{isSingleTurn ? "Shared Response" : "Shared Research Thread"}</span>
           </Badge>
@@ -81,7 +82,7 @@ export function SharedThreadPage() {
 
           <Button asChild size="sm" className="h-8 gap-1.5 px-3 text-xs font-medium cursor-pointer shadow-xs">
             <Link to="/">
-              <span>New Research</span>
+              <span className="max-sm:sr-only">New Research</span>
               <ArrowUpRight className="size-3.5" />
             </Link>
           </Button>
