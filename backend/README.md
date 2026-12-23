@@ -9,7 +9,7 @@ FastAPI service for **Document Assistant**, providing grounded SEC 10-K search, 
 The backend is organized into specialized engines with dedicated documentation:
 
 - [Assistant Reasoning Engine (`app/assistant/README.md`)](app/assistant/README.md): PydanticAI agent orchestrator, system prompt contract, tool definitions, and SSE streaming pipeline.
-- [Grounding Safety Engine (`app/grounding/README.md`)](app/grounding/README.md): Automated citation validator enforcing fail-closed hallucination rejection and refusal boundaries.
+- [Grounding Safety Engine (`app/grounding/README.md`)](app/grounding/README.md): Citation checks that withhold drafts when validation fails.
 - [Retrieval Engine (`app/retrieval/README.md`)](app/retrieval/README.md): Google embeddings with pgvector, full-text Postgres search, Reciprocal Rank Fusion (RRF), and context window expansion.
 
 ---

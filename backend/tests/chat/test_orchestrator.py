@@ -482,8 +482,10 @@ async def test_clean_transition_from_company_to_general_finance(save) -> None:
     # 1. Retriever should NOT have been called with AAPL!
     assert mock_retriever.retrieve.call_count == 0, "Retriever should not be called for general finance questions"
 
-    # 2. Status message should transparently state Institutional Financial Synthesis (not 10-K hybrid retrieval)
-    assert "Institutional Financial Synthesis" in full_stream
+    assert "General finance question" in full_stream
+    assert "Checking citations" not in full_stream
+    assert "Response Verified" not in full_stream
+    assert "without searching filings" in full_stream
     assert "Concurrent Hybrid Retrieval" not in full_stream
 
     # 3. Stream should finish cleanly without citations event
@@ -559,8 +561,8 @@ async def test_stream_mixed_query_microsoft_and_inflation(save) -> None:
     call_kwargs = mock_retriever.retrieve.call_args.kwargs
     assert call_kwargs["ticker"] == "MSFT"
 
-    # 2. Status message should show 4-Gate Grounding
-    assert "4-Gate Fail-Closed Grounding Verification" in full_stream
+    assert "Checking citations" in full_stream
+    assert "Pipeline Verified" not in full_stream
 
     # 3. Verified citation for Microsoft should be streamed
     assert '2:[{"type": "citations"' in full_stream
@@ -695,7 +697,7 @@ async def test_quote_survives_or_is_withheld_before_publication(
     else:
         assert not save.call_args.kwargs["citations"]
         assert "could not verify" in saved["content"].lower()
-        assert "Grounding verified" not in output
+        assert "Citation checks passed" not in output
         assert '"type": "citations"' not in output
 
 
@@ -759,7 +761,7 @@ async def test_turn_evidence_policy(
             assert '"type": "citations"' not in output
         if refusal and allowed:
             assert "Insufficient evidence" in output
-            assert "Verified & Streaming" not in output
+            assert "Citation checks passed" not in output
         streamed = "".join(json.loads(p[2:]) for p in parts if p.startswith("0:"))
         assert streamed == save.call_args.kwargs["content"]
         assert any("Citation verification failed" in part for part in parts) == (

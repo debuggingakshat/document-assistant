@@ -85,10 +85,8 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
 
       setError(null)
       setFailed(null)
-      setPipelineStatus({
-        stage: "searching",
-        message: "Searching SEC 10-K filings with hybrid keyword & vector retrieval...",
-      })
+      // Only the server knows whether this turn needs filing retrieval.
+      setPipelineStatus(null)
 
       const submission = createSubmission(trimmed, modelOverride || selectedModelId(), options)
       const { model, options: { requestId } } = submission
@@ -100,7 +98,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       let targetThreadId = threadId ?? createdThread.current
       const placeholderThreadId = targetThreadId || `draft-${Date.now()}`
 
-      // 1. OPTIMISTIC MOUNT (0ms UI latency): Immediately show user prompt & assistant thinking state
+      // Show the draft while the server prepares the response.
       const initialAssistantMsg: Message = {
         id: assistantMessageId,
         thread_id: placeholderThreadId,

@@ -1170,7 +1170,7 @@ export function Sidebar({
               <span className="font-semibold text-foreground">
                 "{threadPendingDelete?.title || "Untitled Analysis"}"
               </span>
-              ? This conversation and its verified citations will be permanently removed.
+              ? This conversation and its citations will be permanently removed.
             </DialogDescription>
           </DialogHeader>
 

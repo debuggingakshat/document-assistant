@@ -502,7 +502,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
               </h2>
 
               <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-                Institutional SEC 10-K analysis across Apple, Amazon, Alphabet, Microsoft, and Nvidia with fail-closed grounding verification.
+                Explore FY2021–2025 annual filings for Apple, Amazon, Alphabet, Microsoft and Nvidia. Open citations to check figures against the source.
               </p>
 
               {/* Starter Question Header - Clean institutional typography */}

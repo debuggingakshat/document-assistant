@@ -19,21 +19,21 @@ flowchart TD
     subgraph Step1 ["1. Orchestration & Heuristics"]
         ORCH["orchestrate_turn()\n(app.chat.orchestrator)"]
         HEUR["Heuristic Extractor\nTicker: 'AAPL' | FY: 2024"]
-        USER_DB[("Save User Message\n(Supabase messages)")]
+        USER_DB[("Save User Message\n(Supabase chat_messages)")]
     end
 
-    subgraph Step2 ["2. Concurrent Hybrid Retrieval ($0.00)"]
+    subgraph Step2 ["2. Concurrent Hybrid Retrieval"]
         POOL{"ThreadPoolExecutor\n(max_workers=2)"}
         FTS["Worker 1: Full-Text Keyword Search\nPostgreSQL tsvector + ts_rank_cd"]
-        EMBED["Worker 2: Query Embedding\nLocal bge-base-en-v1.5 (MPS/CPU)"]
+        EMBED["Worker 2: Query Embedding\nGoogle gemini-embedding-001"]
         VEC["Worker 2: Semantic Vector Search\nPostgreSQL pgvector (<=>)"]
-        RRF["Reciprocal Rank Fusion (RRF)\nRRF_score = 1 / (60 + rank)"]
+        RRF["Reciprocal Rank Fusion (RRF)\nRank contributions with k=40"]
         EXPAND["Context Expansion\nFetch chunk-1 and chunk+1"]
     end
 
     subgraph Step3 ["3. PydanticAI Agent Reasoning"]
         PROMPT["System Prompt (instructions.md)\n+ Injected Retrieved Passages [^1]..[^5]"]
-        GEMINI["Gemini 2.0 / 3 Flash\n(Google AI Studio free tier)"]
+        GEMINI["Gemini\n(Google AI Studio)"]
         TOOL_CALL{"Context Sufficient?"}
         SEARCH_TOOL["Tool: search_filings()\nRetrieve more 10-K passages"]
         READ_TOOL["Tool: read_chunk()\nInspect specific chunk text"]
@@ -48,11 +48,11 @@ flowchart TD
         G4{"Gate 4: Lexical\nSnippet quote match?"}
         DECISION{"Fail-Closed Check"}
         PASS["Verified Citations"]
-        WARN["Append Grounding Alert\nFlag unverified claims"]
+        WARN["Withhold draft\nReturn a validation warning"]
     end
 
     subgraph Step5 ["5. Persistence & Delivery"]
-        ASST_DB[("Save Assistant Message\n(Supabase messages)")]
+        ASST_DB[("Save Assistant Message\n(Supabase chat_messages)")]
         CIT_DB[("Save Citations\n(Supabase message_citations)")]
     end
 
@@ -129,11 +129,11 @@ Every generated response passes through a fail-closed 4-gate validation pipeline
 - **Gate 3 (Footnote Synchronization)**: Verifies that every in-text marker (e.g., `[^1]`) has a corresponding citation object and vice-versa.
 - **Gate 4 (Lexical Snippet Verification)**: Checks that quoted supporting phrases exist inside the source passage text.
 
-*If any gate detects a violation in strict mode, the answer is flagged with a visible alert.*
+*If any gate detects a violation in strict mode, the draft is withheld and the reader sees a warning.*
 
 ### 5. Persistence & Streaming Delivery (`app.chat`)
 1. **Database Writes**:
-   - Assistant response is stored in `messages`.
+   - Assistant response is stored in `chat_messages`.
    - Verified citations are stored in `message_citations` linked to their respective `chunk_id`s.
 2. **Chat stream protocol**
 
@@ -158,9 +158,6 @@ Every generated response passes through a fail-closed 4-gate validation pipeline
 
 ---
 
-## Cost & Privacy Architecture
+## Provider use and privacy
 
-- **Embedding & Chunking**: 100% local (`BAAI/bge-base-en-v1.5` on MPS/CPU) — **$0.00**.
-- **Vector & Keyword Storage**: Self-hosted Supabase PostgreSQL (`pgvector` + `tsvector`) — **$0.00**.
-- **Agent Reasoning**: Google AI Studio free tier Gemini Flash preview — **$0.00**.
-- **Net Operational Cost**: **$0.00 / month** for development and local testing.
+Chunking runs locally. The application sends text to Google for embeddings and uses Gemini for answer generation. Prompts, retrieved excerpts and conversation context can reach the provider. Supabase stores filing data and conversations. Review service terms and quotas before processing sensitive material or estimating operating costs.

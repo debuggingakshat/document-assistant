@@ -1,4 +1,4 @@
-import { modelLabel, selectedModelId } from "@/lib/models"
+import { modelLabel } from "@/lib/models"
 import { useMemo, useState } from "react"
 import {
   Brain,
@@ -36,7 +36,7 @@ export function PipelineStatusIndicator({
   const details = status?.technical_details || {}
   const hasDetails = Object.keys(details).length > 0
 
-  const activeModelLabel = modelLabel(typeof details.llm === "string" ? details.llm : selectedModelId())
+  const activeModelLabel = typeof details.llm === "string" ? modelLabel(details.llm) : "Gemini"
 
   const stages = useMemo(
     () => [
@@ -60,8 +60,8 @@ export function PipelineStatusIndicator({
       },
       {
         id: "validating",
-        label: "4-Gate Grounding",
-        sublabel: "Fail-Closed Verification",
+        label: "Citation checks",
+        sublabel: "Sources and excerpts",
         icon: ShieldCheck,
       },
     ],
@@ -69,7 +69,9 @@ export function PipelineStatusIndicator({
   )
 
   if (!status) return null
-  if (stage === "complete" && details.status !== "passed") {
+  // The stream hook carries the fusion algorithm forward only for filing turns.
+  const filingSearch = stage === "searching" || stage === "fusion" || typeof details.algorithm === "string"
+  if (!filingSearch || (stage === "complete" && details.status !== "passed")) {
     return (
       <div role="status" className="my-3 rounded-xl border border-border p-4 text-sm">
         <p className="font-medium">{status.title}</p>
@@ -114,7 +116,7 @@ export function PipelineStatusIndicator({
                     : stage === "reasoning"
                     ? `PydanticAI Reasoning with ${activeModelLabel}`
                     : stage === "validating"
-                    ? "4-Gate Fail-Closed Grounding Verification"
+                    ? "Checking citations"
                     : "Pipeline Execution Complete"
                 )}
               </h4>
@@ -131,7 +133,7 @@ export function PipelineStatusIndicator({
         {/* Live telemetry pill */}
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[10px] font-medium text-primary">
           <span className="h-1.5 w-1.5 animate-ping rounded-full bg-primary" />
-          Active Telemetry
+          Filing search
         </span>
       </div>
 
@@ -204,7 +206,7 @@ export function PipelineStatusIndicator({
           className="flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
         >
           <Terminal className="h-3 w-3 text-primary" />
-          <span>{showTechnicalTrace ? "Hide Technical Pipeline Trace" : "View Technical Pipeline Trace"}</span>
+          <span>{showTechnicalTrace ? "Hide search details" : "View search details"}</span>
           {showTechnicalTrace ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         </button>
 
@@ -218,7 +220,7 @@ export function PipelineStatusIndicator({
         <div className="mt-2.5 rounded-xl border border-border/70 bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-foreground/90 space-y-2 animate-in fade-in">
           <div className="flex items-center gap-1.5 text-primary text-[10px] font-bold uppercase tracking-wider">
             <Cpu className="h-3 w-3" />
-            <span>Architecture Telemetry</span>
+            <span>How filing search works</span>
           </div>
           <ul className="space-y-1 text-[10.5px] text-muted-foreground">
             <li>
@@ -234,7 +236,7 @@ export function PipelineStatusIndicator({
               • <strong className="text-foreground">Reasoning Engine</strong>: <span className="text-primary">PydanticAI Agent</span> via Google AI Studio ({activeModelLabel})
             </li>
             <li>
-              • <strong className="text-foreground">Safety Contract</strong>: Meridian Research <span className="text-primary">4-Gate Fail-Closed GroundingValidator</span>
+              • <strong className="text-foreground">Citation checks</strong>: Source IDs, markers and excerpts. Review the filing for context.
             </li>
           </ul>
         </div>

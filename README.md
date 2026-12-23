@@ -8,12 +8,13 @@
 
 # Meridian Research Document Assistant
 
-A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (pgvector + full-text search), 4-gate hallucination grounding, and streaming PydanticAI reasoning.
+Ask questions about SEC 10-K filings and open the cited passages to check the figures. The assistant combines PostgreSQL full-text search and pgvector similarity search with Gemini and citation checks.
 
 <p align="left">
-  <a href="https://document-assistant-black.vercel.app"><img src="https://img.shields.io/badge/demo-live-000000?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://document-assistant-black.vercel.app"><img src="https://img.shields.io/badge/demo-open-000000?style=flat-square&logo=vercel&logoColor=white" alt="Open demo" /></a>
   <a href="#complete-from-scratch-redevelopment-guide"><img src="https://img.shields.io/badge/quickstart-setup%20guide-orange?style=flat-square" alt="Quickstart" /></a>
-  <a href="#automated-verification--benchmark-suite"><img src="https://img.shields.io/badge/tests-pytest-blue?style=flat-square&logo=pytest&logoColor=white" alt="Tests" /></a>
+  <a href="https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml"><img src="https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main" /></a>
+
   <a href="#tech-stack"><img src="https://img.shields.io/badge/stack-FastAPI%20%2B%20React%20%2B%20Supabase-informational?style=flat-square" alt="Tech Stack" /></a>
   <a href="#documentation"><img src="https://img.shields.io/badge/docs-project%20guides-blue?style=flat-square" alt="Documentation" /></a>
 </p>
@@ -22,16 +23,16 @@ A full-stack RAG assistant for querying SEC 10-K filings — hybrid retrieval (p
 
 ## Retrieval benchmark
 
-The [15 evaluation cases](backend/scripts/benchmark_labels.py) use six SEC filings. The original results below are historical. Two incorrect segment totals and several keyword-only targets made those scores unreliable. No results have been measured with the corrected labels.
+The [filing catalog](data/filings.json) lists 25 annual reports for Apple, Amazon, Alphabet, Microsoft and Nvidia across FY2021–FY2025. The following historical runs used the same index of 2,793 embedded chunks. Each question started a new conversation without supplied company or year filters.
 
-> [!NOTE]
-> **Key Operational Invariants & Scale:**
-> - **Corpus Scale**: 2,793 chunks indexed across 25 audited SEC 10-K filings (FY2021–FY2025 for AAPL, AMZN, GOOGL, MSFT, and NVDA) with an 8.58 MB `pgvector` RAM footprint.
-> - **Zero-Cost High-Availability**: 2,160+ queries/day operated entirely at **$0.00/month** through a 2D waterfall key/model rotation cascade (2 Gemini API keys $\times$ 6 fallback models).
-> - **Deterministic Grounding**: The validator checks citation provenance, issuer, inline markers and quoted evidence before displaying a filing answer.
-> - **Automated Test Coverage**: Offline tests cover retrieval, parsing, grounding, and streaming APIs.
+| Question set | Revision | First result | Top three | Top five | MRR@5 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Development](backend/scripts/benchmark_labels.py) | [96034ba](https://github.com/debuggingakshat/document-assistant/commit/96034ba) | 8/15 | 13/15 | 14/15 | 0.713 |
+| [Held out](backend/scripts/benchmark_holdout.py) | [17bdc0f](https://github.com/debuggingakshat/document-assistant/commit/17bdc0f) | 4/6 | 5/6 | 5/6 | 0.750 |
 
----
+A hit means a retrieved passage contained the labeled evidence. The development set missed Amazon property purchases in the top five. The held-out retrieval completed, but a provider error stopped answer collection after one response. **Answer accuracy remains unscored.** These small samples describe earlier revisions. Check important figures, units and dates against the filing.
+
+See [how to reproduce the evaluation](#reproducing-a-run) for scoring and limitations.
 
 ## Documentation
 
@@ -40,23 +41,23 @@ Start with the [client brief](docs/client-brief.md) for the research questions a
 | Reference Document | Section / Focus | Key Concepts Covered |
 | :--- | :--- | :--- |
 | **[`backend/app/assistant/instructions.md`](backend/app/assistant/instructions.md)** | **Core Agent Compliance & Prompt Directives** | 5-Tier Scope Guardrails (Categories A–E), mandatory in-line citation contracts, dynamic thread onboarding, and anti-repetition conversational dynamics. |
-| **[`backend/app/assistant/README.md`](backend/app/assistant/README.md)** | **PydanticAI Reasoning Engine** | Structured output schemas (`GroundedAnswer`), runtime tool execution (`search_filings`, `read_chunk`), and the 2D waterfall failover cascade. |
+| **[`backend/app/assistant/README.md`](backend/app/assistant/README.md)** | **PydanticAI Reasoning Engine** | Structured output schemas (`GroundedAnswer`), runtime tool execution (`search_filings`, `read_chunk`), and the bounded model retries. |
 | **[`backend/app/retrieval/README.md`](backend/app/retrieval/README.md)** | **Hybrid Retrieval Engine** | Dense vector search (`gemini-embedding-001` 768-d), Sparse full-text search (`ts_rank_cd`), RRF ($k=40$), query expansion, and neighbor chunk fusion. |
-| **[`backend/app/grounding/README.md`](backend/app/grounding/README.md)** | **4-Gate Grounding Safety Engine** | Gate 1 (UUID Provenance), Gate 2 (Ticker Integrity), Gate 3 (Footnote Sync), and Gate 4 (Verbatim Substring Matching). |
-| **[`backend/README.md`](backend/README.md)** | **FastAPI Backend Service** | Async ASGI streaming protocol, SSE data-stream event format, Alembic database migrations, and Supabase service-role authentication. |
-| **[`frontend/README.md`](frontend/README.md)** | **React 19 + TypeScript Client** | Zero-latency draft pattern, 4px subtle table micro-scrollbar, real-time pipeline status stepper, rotating starter library, and citation inspection sheets. |
+| **[`backend/app/grounding/README.md`](backend/app/grounding/README.md)** | **Citation checks** | Gate 1 (UUID Provenance), Gate 2 (Ticker Integrity), Gate 3 (Footnote Sync), and Gate 4 (Verbatim Substring Matching). |
+| **[`backend/README.md`](backend/README.md)** | **FastAPI Backend Service** | Async ASGI streaming protocol, line-delimited chat events, Alembic database migrations, and Supabase service-role authentication. |
+| **[`frontend/README.md`](frontend/README.md)** | **React 19 + TypeScript Client** | Local drafts, financial tables, pipeline status updates, rotating starter library, and citation inspection sheets. |
 | **[`data/README.md`](data/README.md)** | **SEC EDGAR Ingestion Pipeline** | SEC EDGAR automated retrieval, HTML table normalization, Docling conversion, and resumable chunk ingestion. |
 | **[`docs/architecture.md`](docs/architecture.md)** | **System Architectural Specification** | Topological request-response flow diagrams, database schemas, and streaming contracts. |
 | **[`docs/client-brief.md`](docs/client-brief.md)** | **Meridian Research Client Brief** | Target user personas (buy-side/sell-side equity analysts), operational requirements, and the 10 representative smoke-test questions. |
 | **[`docs/guides/supabase-setup.md`](docs/guides/supabase-setup.md)** | **Supabase & Postgres Setup** | Hosted Postgres configuration, `pgvector` & `pg_trgm` extensions, HNSW indexing, and Row-Level Security (RLS) policies. |
 | **[`docs/guides/backend-setup.md`](docs/guides/backend-setup.md)** | **Backend Environment Setup** | Step-by-step FastAPI virtualenv creation, dependency sync, and Alembic migrations. |
-| **[`docs/guides/frontend-setup.md`](docs/guides/frontend-setup.md)** | **Frontend Environment Setup** | Vite + React scaffold, Tailwind CSS v4 setup, and shadcn/ui components. |
+| **[`docs/guides/frontend-setup.md`](docs/guides/frontend-setup.md)** | **Frontend Environment Setup** | Locked install, local development and build checks. |
 
 ---
 
 ## Complete From-Scratch Redevelopment Guide
 
-If you completely delete your local repository or set up a brand-new computer, follow this exact step-by-step runbook to restore, run, and verify the entire platform locally from scratch.
+Use these steps to set up a new checkout. The repository includes a filing catalog. Download and convert the filings separately to populate your own database.
 
 ### 1. Prerequisites to Install on Your PC
 
@@ -64,9 +65,9 @@ Ensure the following tools are installed on your machine:
 
 1. **Git**:
    ```bash
-   git --version  # Tested on git >= 2.39
+   git --version
    ```
-2. **Python 3.12 or 3.13**:
+2. **Python 3.13.16**:
    ```bash
    python3 --version
    ```
@@ -87,21 +88,20 @@ Ensure the following tools are installed on your machine:
 
 For checks without credentials, follow the [clean checkout guide](docs/guides/reproducibility.md).
 
-### 2. External Cloud Accounts & Free Credentials Needed
+### 2. External services
 
-Before booting the services, gather these free-tier credentials:
+Before booting the services, gather these credentials:
 
 1. **Supabase (Database & Authentication)**:
-   - Create a free project at [supabase.com](https://supabase.com).
-   - In **Project Settings $	o$ API**, copy:
+   - Create a project at [supabase.com](https://supabase.com).
+   - In **Project Settings → API**, copy:
      - `Project URL` (`SUPABASE_URL`)
      - `anon public` key (`SUPABASE_ANON_KEY`)
      - `service_role secret` key (`SUPABASE_SERVICE_ROLE_KEY`)
-   - In **Project Settings $	o$ Database $	o$ Connection string**, copy the URI (`DATABASE_URL`).
-   - In **Database $	o$ Extensions**, ensure `vector` and `pg_trgm` are enabled.
+   - In **Project Settings → Database → Connection string**, copy the URI (`DATABASE_URL`).
+   - In **Database → Extensions**, ensure `vector` and `pg_trgm` are enabled.
 2. **Google AI Studio (LLM & Embeddings)**:
-   - Create an API key at [aistudio.google.com](https://aistudio.google.com/) (100% free).
-   - *(Recommended for High-Availability)*: Create a second key under an alternate Google account to unlock the 2D waterfall key rotation (`GEMINI_API_KEY="key1,key2"`).
+   - Create a key in [Google AI Studio](https://aistudio.google.com/). Check the model quotas and billing settings for your project.
 
 ---
 
@@ -143,8 +143,8 @@ SUPABASE_SERVICE_ROLE_KEY="<your-supabase-service-role-key>"
 # Direct Postgres Connection URI (used by Alembic and SQLAlchemy)
 DATABASE_URL="postgresql+psycopg://postgres:<your-db-password>@db.<your-project-ref>.supabase.co:5432/postgres"
 
-# Google AI Studio Gemini API Keys (comma-separated for dual-key failover)
-GEMINI_API_KEY="AIzaSyYourFirstKey,AIzaSyYourSecondKey"
+# Google AI Studio Gemini API key
+GEMINI_API_KEY="<your-gemini-key>"
 LLM_PROVIDER="gemini"
 LLM_MODEL="gemini-3.5-flash-lite"
 
@@ -206,9 +206,9 @@ pnpm run dev
 
 Open your browser to `http://localhost:5173`:
 - Create an analyst account using your email (Supabase Auth).
-- Click **"New Research Thread"** (initiates instantly with 0ms perceived latency).
-- Select any of the 5 live Google models from the input selector (`Gemini 3 Flash`, `Gemini 2.5 Flash`, etc.).
-- Start typing financial queries or click any starter suggestion card.
+- Click **New Research Thread** to open a draft. The first submission starts the server request.
+- Use the default model or choose another available option. Availability depends on the provider.
+- Enter a financial question or select a starter suggestion.
 
 ---
 
@@ -265,7 +265,7 @@ Keep the original report. In a review copy, replace each null field under `answe
 
 From `backend/`, run `uv run python -m scripts.benchmark_review benchmark-runs/reviewed.json` with the review copy's filename. The offline scorer rejects missing or duplicate cases and incomplete grades. Report counts separately. A single example cannot estimate general refusal or clarification accuracy.
 
-**Historical results before label corrections** — The original 15-query run reported hybrid top-1 of 80.0%, top-5 of 86.7% and MRR@5 of 0.822. Dense retrieval reported 66.7% and 86.7% at ranks 1 and 5. The separate validator check passed 11 of 11 fixtures. These results cannot establish a production hallucination rate.
+The [reported results](#retrieval-benchmark) use corpus fingerprint `4a1df84b5c1c9224c91f21b7e7e0c019e41e1b2378bbf854aaeb868685d9c250`. First matching ranks in case order, with a dash for a top-five miss, were `1 1 5 1 2 - 2 1 1 1 1 2 1 2 2` for filings-v2 and `1 2 1 1 1 -` for holdout-v1. MRR@5 averages reciprocal ranks with zero for misses. Earlier keyword-only labels and incorrect segment totals made the original benchmark unsuitable for comparison.
 
 ### 3. Client Brief 10-Question Smoke Test
 This uses live retrieval and model calls. Quick mode runs questions 1, 2 and 10. Omit `--quick` for all ten or use `--question 6` for one. The checks cover routing, citation validity, expected tickers and causal limitation wording. They cannot establish answer completeness.
@@ -280,97 +280,24 @@ Validates TypeScript type safety and minified production asset bundling:
 cd frontend
 pnpm run build
 ```
-*Expected Output: `built in ~300ms` with zero errors.*
+The build writes static assets and third-party notices to `frontend/dist/`.
 
----
+## How a filing answer reaches the reader
 
-<a id="stage-1-concurrent-hybrid-retrieval"></a>
-<a id="stage-3-pydanticai-reasoning-core--2d-waterfall-engine"></a>
-<a id="stage-4-4-gate-fail-closed-grounding-validator"></a>
-## Core System Architecture & Innovations
+1. The React client displays the submitted question while FastAPI loads recent conversation context. The router decides whether the question needs filings. A general finance definition can skip retrieval.
+2. For filing questions, keyword search helps find exact terms and vector search helps find related wording. [Reciprocal rank fusion](backend/app/retrieval/fusion.py) combines their rankings with k=40. The retriever reranks candidates and loads neighboring text for context.
+3. The [agent](backend/app/assistant/agent.py) drafts a structured response. The [validator](backend/app/grounding/validator.py) checks citation markers, source identities and supporting excerpts. A failed check withholds the draft. A matching quotation can still be misinterpreted.
+4. The client receives progress events during processing. The server saves the result before sending answer text in chunks. Open a citation to inspect its excerpt and surrounding context.
 
-```
-                                  [ Analyst Prompt ]
-                                          │
-                                          ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ REACT 19 FRONTEND (Vite + Tailwind v4 + Radix)                                         │
-│ • 0ms Enterprise Draft Pattern (App.tsx / Sidebar.tsx / useChatStream.ts)              │
-│ • Dynamic 5-Model Selector (Gemini 3 Flash, 2.5 Flash, 2.0 Flash, 2.0/3.1 Lite)       │
-│ • Telemetry Status Stepper (Hybrid Search → RRF Fusion → Reasoning → Validation)       │
-│ • Subtle 4px Micro-Scrollbar for GFM Financial Tables (pb-1.5 gutter clearance)       │
-└─────────────────────────────────────────┬──────────────────────────────────────────────┘
-                                          │ Server-Sent Events (SSE Stream)
-                                          ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ FASTAPI ASGI BACKEND (Python 3.13)                                                     │
-│ • Sliding Window Memory: Last 6 messages (`LIMIT 6`, assistant turns $\le 350$ chars)  │
-│ • Active Ticker Inheritance Engine: Antecedent pronoun resolution (Apple → "their")   │
-└─────────────────────────────────────────┬──────────────────────────────────────────────┘
-                                          │
-                     ┌────────────────────┴────────────────────┐
-                     ▼                                         ▼
-┌──────────────────────────────────────────┐  ┌──────────────────────────────────────────┐
-│ STAGE 1: CONCURRENT HYBRID RETRIEVAL     │  │ STAGE 2: RRF FUSION & EXPANSION          │
-│ • Dense: Gemini-Embedding-001 (768-d)    │  │ • Reciprocal Rank Fusion ($k=40$)        │
-│ • Sparse: Postgres `ts_rank_cd` FTS      │  │ • $\pm 1$ Neighbor Chunk Graph Expansion │
-│ • Original index: 2,793 chunks, 25 files │  │ • Produces Top 5 high-density passages   │
-└──────────────────────────────────────────┘  └──────────────────────────────────────────┘
-                                                               │
-                                                               ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ STAGE 3: PYDANTICAI REASONING CORE & 2D WATERFALL ENGINE                               │
-│ • System Directives (`instructions.md`): Strict corpus grounding, no causal speculation│
-│ • 5-Tier Scope Guardrails: Categories A (Trading Refusal), B (Universe), C (Concepts), │
-│   D (Out-of-Domain Refusal), E (Analyst Utility Suite: Spelling, Math, Excel Formulas) │
-│ • 2D Waterfall Failover: Model x Key matrix (2 Keys $	imes$ 6 Models = 2,160+ RPD)    │
-└─────────────────────────────────────────┬──────────────────────────────────────────────┘
-                                          │
-                                          ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ STAGE 4: 4-GATE FAIL-CLOSED GROUNDING VALIDATOR                                        │
-│ • Gate 1: Set-intersection UUID Provenance (strips fabricated chunk IDs)               │
-│ • Gate 2: Ticker Entity Alignment (prevents cross-company citation contamination)       │
-│ • Gate 3: Footnote Marker Synchronization (syncs `[^1]` markers with citation objects) │
-│ • Gate 4: Verbatim Substring Match (validates numerical claims exist in source text)   │
-└─────────────────────────────────────────┬──────────────────────────────────────────────┘
-                                          │ Verified Factual Payload
-                                          ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ STREAMED AUDITABLE RESPONSE TO ANALYST                                                 │
-│ • Real-time markdown tokens + in-line citation chips `[^1]`                            │
-│ • Interactive Source Drawer: Click citation chip to inspect raw SEC filing text & table│
-└────────────────────────────────────────────────────────────────────────────────────────┘
-```
+## Deployment and limits
 
----
+Vercel serves the frontend, Render runs FastAPI, Supabase provides authentication and PostgreSQL, and Google supplies generation and embeddings. A cold start can delay the first request. One question can trigger multiple provider calls for retrieval, generation and a thread title. Rate limits, provider availability and plan pricing affect capacity and cost. During evaluation, rate limits and temporary service failures interrupted requests.
 
-## Production Deployment Topology ($0.00 / Month)
+## Troubleshooting
 
-Document Assistant is engineered to operate 100% within free-tier cloud quotas without incurring monthly infrastructure expenses:
-
-| Infrastructure Tier | Provider | Configuration / Spec | Cost / Month |
-| :--- | :--- | :--- | :--- |
-| **Frontend Web App** | **Vercel** | Edge Network, automatic GitHub CI/CD, React 19 SPA | **$0.00** |
-| **Backend API** | **Render** | Free-tier Web Service (Python 3.13, Uvicorn, ASGI) | **$0.00** |
-| **Database & Vector Store** | **Supabase** | Free-tier PostgreSQL with `pgvector` & `pg_trgm` | **$0.00** |
-| **Foundation LLM & Embeddings** | **Google AI Studio** | Gemini 3 Flash / Flash Lite + Gemini Embedding (2,160+ RPD) | **$0.00** |
-| **Total Monthly Operating Cost** | | | **$0.00 / mo** |
-
----
-
-## Troubleshooting & Engineering Invariants
-
-1. **Python Exception Scoping in Failover Loops**:
-   - In Python 3, `except Exception as primary_exc:` deletes the local name variable upon block exit.
-   - Preserved `last_exc = primary_exc` *inside* the exception block in `backend/app/chat/orchestrator.py` to prevent `UnboundLocalError` from breaking the waterfall failover cascade.
-2. **Database Chunk Count Verification**:
-   - The original index had 2,793 chunks. Table serialization changes can alter that count. Check each filing against its current Markdown and chunker. Rerun compatible imports with `uv run --group ingest python -m ingest.pipeline` from `backend/`.
-3. **Supabase Connection Pooling**:
-   - For Alembic migrations, use port `5432` (Direct connection).
-   - For high-concurrency production ASGI workers, use port `6543` (Transaction Pooler).
-4. **CORS Headers**:
-   - If developing on a custom port, add the origin to `ALLOWED_ORIGINS` in `backend/.env`.
+- Check the backend health and readiness endpoints using the [operations guide](backend/README.md#operations). A healthy process can still encounter a provider error.
+- Use a direct or session database connection for migrations. Check the corpus against the [ingestion guide](data/README.md) after changing table parsing or chunking.
+- If the frontend runs on another port, add the exact origin to `ALLOWED_ORIGINS` in `backend/.env`.
 
 ---
 
@@ -380,8 +307,8 @@ Document Assistant is engineered to operate 100% within free-tier cloud quotas w
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Radix UI (shadcn/ui) |
 | **Backend** | Python 3.13, FastAPI, PydanticAI, Uvicorn (ASGI) |
-| **Database** | Supabase Postgres, pgvector (768-d HNSW), pg_trgm full-text search |
-| **LLM & Embeddings** | Google Gemini (AI Studio Free Tier), gemini-embedding-001 |
+| **Database** | Supabase Postgres, pgvector (768-d HNSW), PostgreSQL full-text search |
+| **LLM & Embeddings** | Google Gemini, gemini-embedding-001 |
 | **Auth** | Supabase Auth (JWT + Row-Level Security) |
 | **Migrations** | SQLAlchemy + Alembic |
 | **Hosting** | Vercel (frontend), Render (backend), Supabase (database) |
@@ -399,10 +326,10 @@ document-assistant/
 │   ├── alembic/                        # SQLAlchemy / Alembic Database Migrations
 │   │   └── versions/                   # Migration versions (initial schema, 768-dim embeddings)
 │   ├── app/
-│   │   ├── api/                        # HTTP & SSE Streaming Endpoints (`/chat/stream`, `/threads`)
-│   │   ├── assistant/                  # PydanticAI Agent, `instructions.md`, Model Waterfall Cascade
+│   │   ├── api/                        # HTTP & Chat Streaming Endpoints (`/chat/stream`, `/threads`)
+│   │   ├── assistant/                  # PydanticAI Agent, `instructions.md`, Model selection
 │   │   ├── chat/                       # Orchestrator, Turn Execution, Sliding Window Memory
-│   │   ├── grounding/                  # 4-Gate Fail-Closed Grounding Validator
+│   │   ├── grounding/                  # Citation validator
 │   │   ├── retrieval/                  # Hybrid Search (Dense + FTS), RRF ($k=40$), Neighbor Expansion
 │   │   ├── config.py                   # Pydantic Settings & Multi-Key Extraction
 │   │   └── main.py                     # ASGI FastAPI Entrypoint & CORS Middleware
@@ -415,11 +342,11 @@ document-assistant/
 │   ├── src/
 │   │   ├── components/chat/            # ChatArea, MessageItem, FinancialTable, Sidebar, Telemetry Stepper
 │   │   ├── lib/                        # Chat Streaming Hook (`useChatStream.ts`), Supabase Client
-│   │   ├── App.tsx                     # Zero-Latency Route Definition (`/` and `/chat/:threadId`)
+│   │   ├── App.tsx                     # Client routes (`/` and `/chat/:threadId`)
 │   │   └── index.css                   # Tailwind v4 Theme, 4px Table Micro-Scrollbar Styles
 │   └── package.json                    # Frontend Dependencies & Build Scripts
 │
-├── data/                               # 25 Audited SEC 10-K Filings (FY2021–FY2025)
+├── data/                               # Catalog of 25 SEC 10-K filings (FY2021–FY2025)
 │   ├── markdown/                       # Cleaned, Normalized GFM Markdown Filings (AAPL, AMZN, GOOGL, MSFT, NVDA)
 │   ├── download.py                     # Automated SEC EDGAR Downloader
 │   └── README.md                       # Ingestion Data Dictionary & Filing Metadata

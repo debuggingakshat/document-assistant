@@ -6,8 +6,8 @@ Web client for **Document Assistant**, the AI equity research copilot for **Meri
 
 ## Features
 
-- **Analyst Chat Interface**: Streamed responses with real-time token rendering and PydanticAI / SSE pipeline stage tracking.
-- **Citation Badges & Trust Drawer**: Every factual statement links directly to its verified SEC 10-K filing passage, page number, and accession number via an interactive slide-over drawer and inspect sheet.
+- **Analyst Chat Interface**: Progress updates followed by answer text in chunks after validation and storage.
+- **Citation Badges & Trust Drawer**: Open a citation to inspect the filing excerpt and available source details. Check the original filing before relying on a figure.
 - **Financial Table Renderer**: Native Markdown table parser rendering crisp, rectangular balance sheets and revenue breakdowns with currency formatting.
 - **Multi-Thread Management**: Complete thread history, conversation switching, and auto-generated titles persisted to Supabase Postgres.
 - **Auth & Session Management**: Supabase Auth integration with protected route guards, login, and registration flows.

@@ -94,7 +94,7 @@ function Snapshot({ shareId }: { shareId: string }) {
         {loading ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3 text-xs text-muted-foreground">
             <Loader2 className="size-6 animate-spin text-primary" />
-            <span>Loading verified SEC research snapshot...</span>
+            <span>Loading shared conversation…</span>
           </div>
         ) : error || !snapshot ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">

@@ -817,7 +817,7 @@ async def stream_orchestrated_turn(
         yield format_ai_sdk_status_part(
             stage="reasoning",
             title=f"PydanticAI Reasoning with {llm_display_label}",
-            message=f"Injecting verified context window into {llm_display_label} system prompt. Synthesizing disclosures and extracting financial metrics under Meridian Research compliance directives...",
+            message=f"Preparing a draft from the retrieved passages with {llm_display_label}...",
             technical_details={
                 "orchestrator": "PydanticAI v2.52.0",
                 "llm": target_primary_name,
@@ -832,10 +832,10 @@ async def stream_orchestrated_turn(
         if intent == "general_finance":
             yield format_ai_sdk_status_part(
                 stage="reasoning",
-                title="Institutional Financial Synthesis",
-                message=f"Analyzing macroeconomic principles, financial history, and regulatory frameworks with {llm_display_label}...",
+                title="General finance question",
+                message=f"Preparing a general explanation with {llm_display_label} without searching filings...",
                 technical_details={
-                    "domain": "Institutional Financial Knowledge",
+                    "domain": "General finance",
                     "scope": "Financial History / Macro / Regulatory Policy",
                     "llm": target_primary_name,
                 },
@@ -865,8 +865,8 @@ async def stream_orchestrated_turn(
         else:
             yield format_ai_sdk_status_part(
                 stage="reasoning",
-                title="Compliance & Scope Verification",
-                message="Evaluating inquiry against institutional compliance boundaries...",
+                title="Checking question scope",
+                message="Checking whether this question is in scope...",
                 technical_details={
                     "compliance": "Meridian Scope Directives",
                     "intent": intent,
@@ -912,8 +912,11 @@ async def stream_orchestrated_turn(
     # Step 4: Grounding Validation
     yield format_ai_sdk_status_part(
         stage="validating",
-        title="4-Gate Fail-Closed Grounding Verification",
-        message="Checking source IDs, tickers, filing years, citation markers and exact quotes...",
+        title="Checking citations" if is_filing_query else "Checking response",
+        message=(
+            "Checking source IDs, tickers, filing years, citation markers and excerpts..."
+            if is_filing_query else "Checking the draft without filing evidence..."
+        ),
         technical_details={
             "validator": "GroundingValidator",
             "gate_1": "UUID Provenance Check",
@@ -979,23 +982,23 @@ async def stream_orchestrated_turn(
     elif is_filing_query:
         yield format_ai_sdk_status_part(
             stage="complete",
-            title="Pipeline Verified & Streaming",
-            message=f"Grounding verified ({len(val_result.verified_citations)} citations confirmed). Streaming tokens...",
+            title="Citation checks passed",
+            message=f"Citations checked: {len(val_result.verified_citations)}. Open the sources to review the evidence.",
             technical_details={
                 "verified_citations": len(val_result.verified_citations),
                 "status": "passed",
-                "protocol": "Vercel AI SDK SSE Data Stream",
+                "protocol": "AI SDK data stream",
             },
         )
     else:
         yield format_ai_sdk_status_part(
             stage="complete",
-            title="Response Verified & Streaming",
-            message="Compliance and grounding verified. Streaming response tokens...",
+            title="Response ready",
+            message="This response did not use filing search.",
             technical_details={
                 "status": "passed",
                 "citations": len(val_result.verified_citations),
-                "protocol": "Vercel AI SDK SSE Data Stream",
+                "protocol": "AI SDK data stream",
             },
         )
     # 6.5 Yield model_resolved event so client message header instantly synchronizes
