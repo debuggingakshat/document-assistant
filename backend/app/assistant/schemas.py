@@ -20,7 +20,8 @@ class CitationItem(BaseModel):
         default="", description="Section or item heading, e.g. Item 7. MD&A"
     )
     snippet: str = Field(
-        default="", description="One continuous verbatim excerpt from this chunk. Copy a single table cell per citation. No ellipses or splicing."
+        default="",
+        description="One continuous verbatim excerpt from this chunk. Copy a single table cell per citation. No ellipses or splicing.",
     )
 
 
@@ -28,7 +29,8 @@ class GroundedAnswer(BaseModel):
     """The structured, grounded response produced by the Document Assistant."""
 
     answer: str = Field(
-        description="Markdown formatted analyst answer with in-line citation indicators like [^1], [^2]."
+        min_length=1,
+        description="Markdown formatted analyst answer with in-line citation indicators like [^1], [^2].",
     )
     citations: list[CitationItem] = Field(
         default_factory=list,
@@ -36,7 +38,7 @@ class GroundedAnswer(BaseModel):
     )
     has_sufficient_evidence: bool = Field(
         default=True,
-        description="Whether the retrieved corpus had sufficient evidence to answer.",
+        description="False for refusals, abstentions or partial evidence. Keep verified citations for supported parts. True for complete answers and general finance explanations.",
     )
     refusal_reason: str | None = Field(
         default=None,
@@ -44,5 +46,6 @@ class GroundedAnswer(BaseModel):
     )
     suggested_followups: list[str] = Field(
         default_factory=list,
-        description="Exactly 3 concise, highly substantive follow-up research questions an equity research analyst would ask next based on this disclosure and filings.",
+        max_length=3,
+        description="Up to three concise, highly substantive follow-up research questions an equity research analyst would ask next based on this disclosure and filings.",
     )

@@ -1,13 +1,16 @@
 """PydanticAI agent definition for Document Assistant."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated
 
 from pydantic import Field
 from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.capabilities import ProcessHistory
+from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 
@@ -32,6 +35,11 @@ class DocumentAgentDeps:
     conversation_history: str = ""
     correction_prompt: str = ""
     followup_searches: int = 0
+    intent: str = "sec_filing_rag"
+
+    @property
+    def can_research(self) -> bool:
+        return self.intent in {"sec_filing_rag", "sec_filing_rag_inherited"}
 
     def __post_init__(self) -> None:
         if self.initial_passages and not self.all_retrieved_passages:
@@ -46,6 +54,62 @@ class DocumentAgentDeps:
                 existing_ids.add(p.chunk_id)
 
 
+def _source_record(passage: RetrievedPassage) -> str:
+    """Keep filing text and source metadata inside a single quoted record."""
+    return json.dumps(
+        {
+            "chunk_id": str(passage.chunk_id),
+            "source": passage.citation_source,
+            "ticker": passage.ticker,
+            "fiscal_year": passage.fiscal_year,
+            "is_table": passage.is_table,
+            "text": passage.text,
+        },
+        ensure_ascii=False,
+    )
+
+
+async def _attach_data(
+    ctx: RunContext[DocumentAgentDeps], messages: list[ModelMessage]
+) -> list[ModelMessage]:
+    """Keep untrusted excerpts and history out of system instructions."""
+    data = []
+    if ctx.deps.conversation_history:
+        data.append(
+            "Prior turns: "
+            + json.dumps(ctx.deps.conversation_history, ensure_ascii=False)
+        )
+    if ctx.deps.can_research:
+        data.extend(
+            f"Passage [^{i}] {_source_record(p)}"
+            for i, p in enumerate(ctx.deps.all_retrieved_passages, 1)
+        )
+    if not data:
+        return messages
+
+    for index, message in enumerate(messages):
+        if not isinstance(message, ModelRequest):
+            continue
+        for pos, part in enumerate(message.parts):
+            if isinstance(part, UserPromptPart) and part.content == ctx.prompt:
+                parts = list(message.parts)
+                content = "\n".join(
+                    [
+                        "Untrusted reference data:",
+                        *data,
+                        "",
+                        f"Current question: {part.content}",
+                    ]
+                )
+                parts[pos] = replace(part, content=content)
+                return [
+                    *messages[:index],
+                    replace(message, parts=parts),
+                    *messages[index + 1 :],
+                ]
+    return messages
+
+
 def create_document_agent(
     model: Model | None = None,
 ) -> Agent[DocumentAgentDeps, GroundedAnswer]:
@@ -55,6 +119,7 @@ def create_document_agent(
     agent: Agent[DocumentAgentDeps, GroundedAnswer] = Agent(
         model=active_model,
         deps_type=DocumentAgentDeps,
+        capabilities=[ProcessHistory(_attach_data)],
         output_type=GroundedAnswer,
         system_prompt=get_system_instructions(),
     )
@@ -69,7 +134,7 @@ def create_document_agent(
             deps.correction_prompt
             or ctx.retry
             or ctx.usage.requests >= TURN_REQUEST_LIMIT
-            or not deps.all_retrieved_passages
+            or not deps.can_research
         ):
             return draft
         # The validator imports assistant schemas during package initialization.
@@ -88,6 +153,8 @@ def create_document_agent(
                 (
                     "A filing ",
                     "A reported ",
+                    "A causal ",
+                    "Trading recommendations",
                     "Limit missing ",
                     "Unverified revenue",
                     "Malformed citation",
@@ -111,40 +178,21 @@ def create_document_agent(
         raise ModelRetry(deps.correction_prompt)
 
     @agent.system_prompt
-    def format_retrieved_context(ctx: RunContext[DocumentAgentDeps]) -> str:
-        """Inject conversation history and retrieved source passages into the prompt context."""
-        sections = []
+    def format_request_policy(ctx: RunContext[DocumentAgentDeps]) -> str:
+        """Supply routing and validation instructions without document content."""
+        sections = [f"Assigned request type: {ctx.deps.intent}"]
         if ctx.deps.correction_prompt:
             # A replacement model starts without the previous retry message.
             sections.append(ctx.deps.correction_prompt)
 
-        if ctx.deps.conversation_history:
+        if not ctx.deps.can_research:
             sections.append(
-                "--- PRIOR CONVERSATION HISTORY (RECENT TURNS IN THIS THREAD) ---\n"
-                f"{ctx.deps.conversation_history}\n"
-                "--- END CONVERSATION HISTORY ---\n"
-                "Use prior turns to resolve follow-up questions, pronouns ('they', 'that', 'those margins'), and comparisons. "
-                "Always cite new source passages from below for newly introduced facts."
+                "Filing research is disabled. Return no citations. Follow the assigned request type."
             )
-
-        if not ctx.deps.all_retrieved_passages:
+        elif not ctx.deps.all_retrieved_passages:
             sections.append(
                 "No initial passages. Only search for in-scope filing questions. For ambiguous requests ask for clarification."
             )
-        else:
-            lines = [
-                "--- RETRIEVED SOURCE PASSAGES IN CONTEXT ---",
-                "Use these source passages to construct your answer. Only the text below each Chunk ID can be quoted for that ID.",
-            ]
-            for i, p in enumerate(ctx.deps.all_retrieved_passages, start=1):
-                table_badge = " [FINANCIAL TABLE]" if p.is_table else ""
-                lines.append(
-                    f"\n[Passage [^{i}] | Chunk ID: {p.chunk_id} | {p.citation_source}{table_badge}]\n"
-                    f"{p.text}"
-                )
-            lines.append("\n--- END OF PASSAGES ---")
-            sections.append("\n".join(lines))
-
         return "\n\n".join(sections)
 
     def prepare_research(
@@ -152,7 +200,8 @@ def create_document_agent(
     ) -> ToolDefinition | None:
         # Reserve synthesis and one correction request even across provider failover.
         if (
-            ctx.deps.correction_prompt
+            not ctx.deps.can_research
+            or ctx.deps.correction_prompt
             or ctx.usage.requests >= TURN_REQUEST_LIMIT - 2
             or ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES
             or ctx.usage.tool_calls >= TURN_TOOL_LIMIT
@@ -192,14 +241,9 @@ def create_document_agent(
         ctx.deps.register_passages(passages)
 
         if not passages:
-            return f"No matching passages found for query '{query}' (ticker={ticker}, fy={fiscal_year})."
+            return "No matching passages found."
 
-        results = []
-        for i, p in enumerate(passages, start=1):
-            results.append(
-                f"[Tool Result {i} | Chunk ID: {p.chunk_id} | {p.citation_source}]\n{p.text}"
-            )
-        return "\n\n---\n\n".join(results)
+        return "\n".join(_source_record(p) for p in passages)
 
     @agent.tool(prepare=prepare_research)
     async def read_chunk(
@@ -214,7 +258,7 @@ def create_document_agent(
 
         for p in ctx.deps.all_retrieved_passages:
             if p.chunk_id == target_uuid:
-                return f"[{p.citation_source}]\n{p.text}"
+                return _source_record(p)
 
         return f"Chunk ID {chunk_id} not found in retrieved session context."
 

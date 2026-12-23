@@ -30,7 +30,9 @@ async def capture_answers(
     for case_id, query, expected in prompts():
         route = plan_retrieval(query, [])
         deps = DocumentAgentDeps(
-            retriever=retriever, initial_passages=await route.retrieve(retriever)
+            retriever=retriever,
+            initial_passages=await route.retrieve(retriever),
+            intent=route.intent,
         )
         result, model = await _run_agent_with_failover(agent, query, deps)
         validation = validator.validate(

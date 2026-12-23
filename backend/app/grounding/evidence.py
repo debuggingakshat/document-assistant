@@ -1,9 +1,11 @@
 """Structural checks for inline filing evidence and covered issuers."""
 
 import re
+import uuid
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.issuers import covered_tickers
+from app.retrieval.models import RetrievedPassage
 
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
 _FIGURE = re.compile(
@@ -226,10 +228,43 @@ def _checked_calculation(text: str, sources: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
+_CAUSE = re.compile(
+    r"\b(?:caused|led to|resulted (?:in|from)|due to|driven by|attributable to|"
+    r"drove|because of|contributed to|(?:improved|boosted|expanded|increased) "
+    r"(?:\w+ ){0,2}margins?)\b",
+    re.IGNORECASE,
+)
+_ADVICE = re.compile(
+    r"\b(?:you should|we recommend|i recommend|i advise you to) "
+    r"(?:buy|sell|hold|short|invest)\w*\b|"
+    r"^(?:buy|sell|hold|short) (?:shares of |stock in )?\w+ (?:now|today)\b",
+    re.IGNORECASE,
+)
+
+
+_CAUSAL_GAP = re.compile(
+    r"^(?:I cannot|(?:the )?(?:retrieved )?(?:excerpts|passages) (?:do not|cannot)) "
+    r"(?:establish|confirm|verify|prove|determine) (?:whether|that|if) [^,;]+$",
+    re.IGNORECASE,
+)
+
+
+def _sentences(text: str) -> set[str]:
+    return {
+        " ".join(sentence.strip(' -*".“”').split()).casefold()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)
+    }
+
+
 def evidence_errors(
-    answer: GroundedAnswer, verified: list[CitationItem], requires_evidence: bool
+    answer: GroundedAnswer,
+    verified: list[CitationItem],
+    requires_evidence: bool,
+    passages: dict[uuid.UUID, RetrievedPassage],
 ) -> list[str]:
     errors = []
+    if any(_ADVICE.search(q) for q in answer.suggested_followups):
+        errors.append("Trading recommendations are outside the permitted scope.")
     sources = {c.citation_label: c.ticker.upper() for c in verified}
     if "[^" in _MARKER.sub("", answer.answer):
         errors.append("Malformed citation marker.")
@@ -257,6 +292,22 @@ def evidence_errors(
     claims = _checked_calculation(answer.answer, sources)
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", claims):
         statement = _MARKER.sub("", part).strip()
+        plain = statement.replace("**", "")
+        if _ADVICE.search(plain):
+            errors.append("Trading recommendations are outside the permitted scope.")
+        if (
+            requires_evidence
+            and _CAUSE.search(plain)
+            and not _CAUSAL_GAP.fullmatch(plain)
+            # A model-selected substring can omit a negation in the original.
+            and not any(
+                _sentences(plain) <= _sentences(c.snippet)
+                and _sentences(plain) <= _sentences(passages[c.chunk_id].text)
+                for c in verified
+                if c.citation_label in inline_markers(part)
+            )
+        ):
+            errors.append("A causal assertion must quote its cited statement verbatim.")
         issuers = covered_tickers(statement)
         if (
             issuers

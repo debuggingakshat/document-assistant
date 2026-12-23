@@ -101,21 +101,16 @@ When an analyst submits a query:
 2. **Metadata Heuristics**: Lightweight regex in `_extract_ticker_and_fy()` checks for known company tickers (`AAPL`, `NVDA`, `MSFT`, `AMZN`, `GOOGL`) and fiscal periods. A single year such as `FY24`, `FY2024` or `2024` stays exact even outside coverage. Multiple years leave the year filter open. “Latest 10-K” targets FY2025, the final year of the sample corpus.
 
 ### 2. Concurrent Hybrid Retrieval Engine (`app.retrieval`)
-To minimize turnaround time while running zero paid APIs:
-1. **Parallel Workers (`ThreadPoolExecutor`)**:
-   - **Worker 1 (FTS)**: Immediately executes PostgreSQL full-text search with `extract_salient_keywords()`, `websearch_to_tsquery`, and fallback `ts_rank_cd` ranking.
-   - **Worker 2 (Semantic)**: Simultaneously generates a 768-dimensional query embedding via local `bge-base-en-v1.5` on Apple Silicon MPS/CPU, followed by `pgvector` cosine similarity search.
-2. **Reciprocal Rank Fusion (RRF)**: Merges the candidates without requiring fragile score normalization:
-   $$RRF(d) = \sum_{m \in \{\text{semantic}, \text{keyword}\}} \frac{1}{60 + \text{rank}_m(d)}$$
-3. **Neighbor Boundary Expansion**: For the top 5 passages, fetches neighboring chunks ($chunk - 1$ and $chunk + 1$) from PostgreSQL so multi-page tables and surrounding context are not cut off.
+[Hybrid search](../retrieval/README.md) runs keyword and embedding searches in parallel. Fusion and heuristic reranking select the evidence. Neighboring text is for display only.
 
 ### 3. Agent Reasoning with PydanticAI (`app.assistant`)
 1. **System Prompt & Instructions**:
    - Loads Meridian Research compliance directives from [`instructions.md`](instructions.md): strict corpus grounding, refusal to infer causation without explicit filing attribution, and refusal of stock tips or price targets.
 2. **Dynamic Context Injection**:
-   - Passes the 5 pre-retrieved passages directly into the prompt using numbered footnote labels (`[^1]`, `[^2]`, etc.) and database `Chunk ID`s.
+   - The system message carries the assigned route and correction instructions. Prior turns and JSON-encoded passages accompany the user question as untrusted data. Tool results use the same source records.
+   - Trading advice requests recognized by the router get a local refusal. Only filing routes expose research tools, including when the first retrieval is empty.
 3. **Autonomous Tool Loop**:
-   - If initial context is insufficient or requires comparative cross-company analysis, the agent can invoke:
+   - A filing turn allows two follow-up searches within a shared budget of six tool calls and eight model requests across retries and provider changes.
      - `search_filings(query, ticker, fiscal_year, top_n)`
      - `read_chunk(chunk_id)`
 4. **Structured Answer Schema**:

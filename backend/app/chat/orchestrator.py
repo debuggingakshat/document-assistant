@@ -119,10 +119,11 @@ UNINDEXED_COMPANIES = {
 }
 
 TRADING_ADVICE_TRIGGERS = [
-    r"\bshould\s+i\s+(buy|sell|invest|short|hold|trade)\b",
+    r"\b(?:should|would)\s+(?:i|we)\s+(buy|sell|invest|short|hold|trade)\b",
     r"\b(buy|sell|hold)\s+rating\b",
     r"\bprice\s+target\b",
-    r"\bstock\s+recommendation\b",
+    r"\bstock\s+recommendations?\b",
+    r"\b(?:recommend|advise)\s+(?:me to )?(?:buying|selling|holding|investing in)\b",
     r"\bis\s+[a-z0-9]+\s+a\s+(good\s+)?(buy|sell|investment)\b",
     r"\bwhich\s+stock\s+should\s+i\b",
 ]
@@ -262,6 +263,12 @@ def _classify_query_intent(
     lower_query = user_content.lower().strip()
     detected_tickers = covered_tickers(user_content)
 
+    if re.fullmatch(
+        r"(?:what is|define|explain) (?:a |the )?(?:price target|(?:buy|sell|hold) rating)[?.]?",
+        lower_query,
+    ):
+        return "general_finance"
+
     # 1. Trading advice refusal check
     for pat in TRADING_ADVICE_TRIGGERS:
         if re.search(pat, lower_query):
@@ -310,13 +317,33 @@ def _classify_query_intent(
 
 
 
+@dataclass(frozen=True)
+class _LocalRefusal:
+    output: GroundedAnswer
+
+
+_POLICY = "Meridian Research policy"
+
+
 async def _run_agent_with_failover(
     agent: Agent[DocumentAgentDeps, GroundedAnswer],
     user_content: str,
     deps: DocumentAgentDeps,
     requested_model_name: str | None = None,
 ) -> tuple[Any, str]:
-    """Run agent with automatic 2D multi-key and multi-model failover (1,160+ daily queries capacity)."""
+    """Refuse trading advice locally or run the agent with a shared turn budget."""
+    if deps.intent == "trading_advice_refusal":
+        refusal = GroundedAnswer(
+            answer=(
+                "As Meridian Research's Document Assistant, I cannot provide trading "
+                "recommendations, buy/sell ratings, or price targets. I can help compare "
+                "historical disclosures from covered companies' 10-K filings."
+            ),
+            has_sufficient_evidence=False,
+            refusal_reason="Trading advice",
+        )
+        return _LocalRefusal(refusal), _POLICY
+
     raw_model_attr = getattr(agent, "model", None)
     model_name_attr = getattr(raw_model_attr, "model_name", None) if raw_model_attr else None
     if isinstance(model_name_attr, str):
@@ -535,6 +562,7 @@ async def orchestrate_turn(
     deps = DocumentAgentDeps(
         retriever=retriever,
         initial_passages=initial_passages,
+        intent=route.intent,
         conversation_history=_conversation_history(route, prior_messages),
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
@@ -559,7 +587,7 @@ async def orchestrate_turn(
     asst_metadata: dict[str, Any] = {
         "model": actual_model_used,
         "requested_model": req_model_name,
-        "was_switched": bool(actual_model_used != req_model_name),
+        "was_switched": actual_model_used not in {_POLICY, req_model_name},
         "suggested_followups": followup_suggestions,
     }
     if not val_result.is_valid:
@@ -727,7 +755,7 @@ async def stream_orchestrated_turn(
 
     # Kick off background title generation if thread is untitled
     title_task: asyncio.Task[str | None] | None = None
-    if not parent_user_message_id or retitle:
+    if intent != "trading_advice_refusal" and (not parent_user_message_id or retitle):
         title_task = asyncio.create_task(
             maybe_generate_thread_title(None if retitle else current_title, user_content)
         )
@@ -833,6 +861,7 @@ async def stream_orchestrated_turn(
     deps = DocumentAgentDeps(
         retriever=retriever,
         initial_passages=initial_passages,
+        intent=route.intent,
         conversation_history=conversation_history_str,
     )
     # 3. Run PydanticAI Gemini agent with waterfall failover
@@ -842,7 +871,7 @@ async def stream_orchestrated_turn(
     grounded_answer: GroundedAnswer = agent_result.output
 
     # If auto-failover or endpoint aliasing switched models, inform the progress stepper
-    was_switched = bool(actual_model_used != active_llm_name)
+    was_switched = actual_model_used not in {_POLICY, active_llm_name}
     if was_switched:
         failover_label = MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used)
         requested_label = MODEL_DISPLAY_NAMES.get(active_llm_name, active_llm_name)
@@ -895,7 +924,7 @@ async def stream_orchestrated_turn(
     asst_metadata: dict[str, Any] = {
         "model": actual_model_used,
         "requested_model": req_model_name,
-        "was_switched": bool(actual_model_used != req_model_name),
+        "was_switched": actual_model_used not in {_POLICY, req_model_name},
         "suggested_followups": followup_suggestions,
     }
     if not val_result.is_valid:
@@ -926,6 +955,20 @@ async def stream_orchestrated_turn(
             title="Citation verification failed",
             message="The retrieved evidence could not verify this answer.",
             technical_details={"status": "flagged", "verified_citations": 0},
+        )
+    elif intent.endswith("_refusal"):
+        yield format_ai_sdk_status_part(
+            stage="complete",
+            title="Outside research scope",
+            message="This request falls outside the supported research scope.",
+            technical_details={"status": "refused"},
+        )
+    elif not grounded_answer.has_sufficient_evidence and val_result.verified_citations:
+        yield format_ai_sdk_status_part(
+            stage="complete",
+            title="Partial evidence",
+            message="The excerpts support only part of the requested analysis.",
+            technical_details={"status": "partial_evidence"},
         )
     elif not grounded_answer.has_sufficient_evidence or grounded_answer.refusal_reason:
         yield format_ai_sdk_status_part(

@@ -190,7 +190,7 @@ class GroundingValidator:
 
         if requires_evidence is None:
             requires_evidence = bool(retrieved_passages)
-        errors.extend(evidence_errors(answer, verified, requires_evidence))
+        errors.extend(evidence_errors(answer, verified, requires_evidence, passage_map))
 
         # 4. Fail-closed decision
         is_valid = not self.strict or not errors
