@@ -1,3 +1,4 @@
+import { modelLabel } from "@/lib/models"
 import { promptError } from "@/lib/prompt"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import katex from "katex"
@@ -103,30 +104,8 @@ export const MessageItem = memo(function MessageItem({
     if (message.id) onEditPrompt?.(message.id, trimmed)
   }
 
-  const modelBadge = useMemo(() => {
-    const raw = message.ai_sdk_metadata?.model
-    if (raw === "gemini-3-flash" || raw === "gemini-3-flash-preview") return "Gemini 3 Flash"
-    if (raw === "gemini-3.5-flash-lite") return "Gemini 3.5 Flash Lite"
-    if (raw === "gemini-flash-lite-latest") return "Gemini Flash Lite"
-    if (raw === "gemini-2.5-flash") return "Gemini 2.5 Flash"
-    if (raw === "gemini-2.0-flash" || raw === "gemini-3.8-flash") return "Gemini 2.0 Flash"
-    if (raw === "gemini-2.0-flash-lite") return "Gemini 2.0 Flash Lite"
-    if (raw === "gemini-3.1-flash-lite" || raw === "gemini-3.1-flash-lite-preview") return "Gemini 3.1 Flash Lite"
-    return raw || "Gemini 3.5 Flash Lite"
-  }, [message.ai_sdk_metadata])
-
-  const requestedModelBadge = useMemo(() => {
-    const raw = message.ai_sdk_metadata?.requested_model
-    if (!raw) return null
-    if (raw === "gemini-3-flash" || raw === "gemini-3-flash-preview") return "Gemini 3 Flash"
-    if (raw === "gemini-3.5-flash-lite") return "Gemini 3.5 Flash Lite"
-    if (raw === "gemini-flash-lite-latest") return "Gemini Flash Lite"
-    if (raw === "gemini-2.5-flash") return "Gemini 2.5 Flash"
-    if (raw === "gemini-2.0-flash" || raw === "gemini-3.8-flash") return "Gemini 2.0 Flash"
-    if (raw === "gemini-2.0-flash-lite") return "Gemini 2.0 Flash Lite"
-    if (raw === "gemini-3.1-flash-lite" || raw === "gemini-3.1-flash-lite-preview") return "Gemini 3.1 Flash Lite"
-    return raw
-  }, [message.ai_sdk_metadata])
+  const modelBadge = modelLabel(message.ai_sdk_metadata?.model)
+  const requestedModelBadge = modelLabel(message.ai_sdk_metadata?.requested_model)
 
   const timeDisplay = formatMessageTime(message.created_at)
   const fullDateTimeDisplay = formatFullDateTime(message.created_at)
@@ -784,11 +763,13 @@ export const MessageItem = memo(function MessageItem({
                     : undefined
                 }
               >
-                <img
-                  src="/gemini-logo.png"
-                  alt="Gemini"
-                  className="size-3 object-contain shrink-0"
-                />
+                {message.ai_sdk_metadata?.model?.startsWith("gemini-") && (
+                  <img
+                    src="/gemini-logo.png"
+                    alt="Gemini"
+                    className="size-3 object-contain shrink-0"
+                  />
+                )}
                 <span>{modelBadge}</span>
                 {message.ai_sdk_metadata?.was_switched && (
                   <span className="text-[8.5px] font-semibold text-amber-600/90 dark:text-amber-400/90">

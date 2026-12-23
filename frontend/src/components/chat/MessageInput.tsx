@@ -1,3 +1,4 @@
+import { models, selectedModelId } from "@/lib/models"
 import { promptError } from "@/lib/prompt"
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { Check, ChevronDown, CornerDownLeft } from "lucide-react"
@@ -10,34 +11,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-export const FREE_GEMINI_MODELS = [
-  {
-    id: "gemini-3.5-flash-lite",
-    name: "Gemini 3.5 Flash Lite",
-    tag: "Recommended",
-  },
-  {
-    id: "gemini-3-flash-preview",
-    name: "Gemini 3 Flash",
-    tag: "Flagship",
-  },
-  {
-    id: "gemini-flash-lite-latest",
-    name: "Gemini Flash Lite",
-    tag: "Fastest",
-  },
-  {
-    id: "gemini-2.0-flash",
-    name: "Gemini 2.0 Flash",
-    tag: "High Speed",
-  },
-  {
-    id: "gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
-    tag: "Balanced",
-  },
-] as const
-
 interface MessageInputProps {
   onSend: (message: string, model?: string) => void
   disabled?: boolean
@@ -45,15 +18,7 @@ interface MessageInputProps {
 
 export function MessageInput({ onSend, disabled }: MessageInputProps) {
   const [input, setInput] = useState("")
-  const [selectedModel, setSelectedModel] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("selected_llm_model")
-      if (saved && FREE_GEMINI_MODELS.some((m) => m.id === saved)) {
-        return saved
-      }
-    }
-    return "gemini-3.5-flash-lite"
-  })
+  const [selectedModel, setSelectedModel] = useState<string>(selectedModelId)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -113,7 +78,7 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
   }
 
   const currentModel =
-    FREE_GEMINI_MODELS.find((m) => m.id === selectedModel) || FREE_GEMINI_MODELS[0]
+    models.find((m) => m.id === selectedModel) || models[0]
 
   return (
     <div className="w-full bg-linear-to-t from-background via-background/95 to-transparent px-4 pb-4 pt-2 select-none">
@@ -153,7 +118,7 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
               sideOffset={8}
               className="w-72 p-1.5 rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-[#333333] dark:bg-[#212121] dark:text-[#ececec]"
             >
-              {FREE_GEMINI_MODELS.map((m) => {
+              {models.map((m) => {
                 const isSelected = m.id === selectedModel
                 return (
                   <DropdownMenuItem

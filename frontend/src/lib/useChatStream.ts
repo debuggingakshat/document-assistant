@@ -1,3 +1,4 @@
+import { selectedModelId } from "@/lib/models"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useOutletContext } from "react-router-dom"
 import type { ChatLayoutContext } from "@/components/chat/ChatLayout"
@@ -153,7 +154,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       })
 
       const requestId = options?.requestId ?? crypto.randomUUID()
-      const model = modelOverride || localStorage.getItem("selected_llm_model") || "gemini-2.5-flash"
+      const model = modelOverride || selectedModelId()
       const submission = { content: trimmed, model, options: { ...options, requestId } }
       const parentUserMessageId = options?.parentUserMessageId
       const editMessageId = options?.editMessageId
