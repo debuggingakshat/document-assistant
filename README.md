@@ -174,6 +174,7 @@ uv run --locked --group ingest python -m scripts.smoke_test_client_brief --live 
 
 ## Further reading
 
+- [Deployment and release checks](docs/guides/deployment.md)
 - [Client brief and sample questions](docs/client-brief.md)
 - [Backend](backend/README.md) and [frontend](frontend/README.md)
 - [Filing preparation](data/README.md), [retrieval](backend/app/retrieval/README.md) and [citation checks](backend/app/grounding/README.md)

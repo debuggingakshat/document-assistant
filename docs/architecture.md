@@ -14,7 +14,7 @@ The best opening diagram is a service-level view that shows the two core paths: 
 flowchart LR
     user[Analyst] --> browser[Browser<br/>React chat app]
 
-    subgraph railway[Railway]
+    subgraph services[Application services]
         frontend[Frontend service<br/>Vite build]
         backend[Backend service<br/>FastAPI + PydanticAI]
     end
@@ -49,7 +49,7 @@ flowchart LR
 - Use Supabase for identity and durable product state: users, chat threads, source documents, chunks, embeddings, and citation metadata.
 - Use Supabase `pgvector` for semantic retrieval and Postgres full-text search for keyword retrieval.
 - Make the LLM path typed and testable by using PydanticAI agents with explicit dependencies, outputs, and tool boundaries.
-- Preserve a simple deployment model on Railway: one frontend service, one stateless backend service, and hosted Supabase.
+- Preserve a simple deployment model: one frontend service, one stateless backend service, and hosted Supabase.
 
 ## Stack
 
@@ -345,36 +345,9 @@ Expected error classes:
 
 The frontend should render friendly messages while preserving enough technical detail in logs for debugging. Network and CORS failures should be distinguishable from HTTP failures in the shared API client.
 
-## Configuration
+## Configuration and deployment
 
-Each service must keep one settings module as the source of truth.
-
-Frontend settings:
-
-- `VITE_API_BASE_URL`
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
-
-Backend settings:
-
-- `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `DATABASE_URL` for Alembic and direct Postgres access
-- `OPENAI_API_KEY`
-- `ALLOWED_ORIGINS`
-- embedding model name and dimensions
-
-Do not read environment variables directly from components, route handlers, or services. Frontend code should use `src/lib/env.ts`. Backend code should use `app/config.py`.
-
-## Deployment Shape
-
-Railway should run two services:
-
-- Frontend: static Vite build served as a web app.
-- Backend: FastAPI service running Uvicorn.
-
-Supabase remains hosted and stores the durable retrieval data. The Railway backend can stay stateless because document chunks, embeddings, full-text search vectors, chats, and citations all live in Supabase Postgres. Raw downloaded filings remain gitignored local ingestion inputs unless a later workflow stores them in object storage.
+See [local setup](../README.md#run-locally) and [deployment](guides/deployment.md) for the current environment variables, service roots and release checks. Keep configuration in [frontend settings](../frontend/src/lib/env.ts) and [backend settings](../backend/app/config.py).
 
 ## Implementation Sequence
 

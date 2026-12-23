@@ -14,27 +14,11 @@ The backend is organized into specialized engines with dedicated documentation:
 
 ---
 
-## Setup & Running
+## Setup and running
 
-```bash
-cd backend
-cp .env.example .env   # fill in real values
-uv sync --locked
-```
+Follow [local setup](../README.md#run-locally) for dependencies, configuration, data and startup. Use the [deployment guide](../docs/guides/deployment.md) for hosted environments. The local API exposes interactive documentation at `http://localhost:8000/docs`.
 
-See [clean checkout checks](../docs/guides/reproducibility.md) for the tested toolchain. Configuration is managed centrally in `app/config.py`.
-
-### Run Development Server
-
-```bash
-uv run uvicorn app.main:app --reload --port 8000
-```
-
-- API Base: `http://127.0.0.1:8000`
-- Health check: `http://127.0.0.1:8000/health`
-- OpenAPI Swagger docs: `http://127.0.0.1:8000/docs`
-
----
+For editors and notebooks, select the interpreter in `backend/.venv`. The editable install makes `app` and `ingest` importable without changing `PYTHONPATH`.
 
 ## Operations
 
@@ -46,11 +30,19 @@ Set `ALLOWED_ORIGINS` to explicit browser origins separated by commas or encoded
 
 ## Database Migrations
 
-Managed via Alembic against Supabase PostgreSQL:
+Run from `backend/` with the target environment configured. [Alembic](alembic/env.py) reads `DATABASE_URL` from the application settings. Use a direct or session connection. Compare the database revision with the checkout head before applying reviewed changes.
 
 ```bash
-uv run alembic upgrade head
+uv run --locked alembic current
+uv run --locked alembic heads
+uv run --locked alembic history
 ```
+
+Rehearse pending revisions on a separate database and confirm a recovery plan before upgrading an existing installation. Revision `71b8e504c327` requires unique chunk positions per filing. Resolve conflicts using the [corpus guide](../data/README.md#resuming-an-import). Revision `873ff321ca56` retains filing versions and restricts deletion of cited chunks.
+
+Apply with `uv run --locked alembic upgrade head`, then rerun `current` and compare with `heads`. CI and API startup leave migrations to the operator.
+
+For schema development, generate a draft with `uv run --locked alembic revision --autogenerate -m "describe the change"` after editing the models. Review extensions, vector dimensions, generated search columns, HNSW and GIN indexes, and access policies explicitly.
 
 Revision `e73f9b1248ad` adds missing pin and archive flags and enables row-level security on the remaining tables. It preserves saved preferences and stops if existing flags have incompatible definitions. Downgrading keeps the flags and protections because they may predate the migration.
 
@@ -88,5 +80,3 @@ uv run python -m scripts.smoke_test_client_brief --live --quick
 # Run retrieval verification
 uv run python scripts/verify_retrieval.py
 ```
-
-More setup and migration details: [docs/guides/backend-setup.md](../docs/guides/backend-setup.md).

@@ -17,36 +17,7 @@ Web client for **Document Assistant**, the AI equity research copilot for **Meri
 
 ## Getting Started
 
-### Prerequisites
-
-- Node.js 24.13.0
-- pnpm 12.9.1
-
-### Setup
-
-```bash
-cd frontend
-cp .env.example .env   # Verify VITE_API_BASE_URL and Supabase credentials
-pnpm install --frozen-lockfile
-```
-
-### Environment Variables
-
-| Variable | Description |
-| --- | --- |
-| `VITE_API_BASE_URL` | Base URL of FastAPI backend (example: `http://localhost:8000`) |
-| `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Supabase anonymous / public browser key |
-
-### Development Server
-
-```bash
-pnpm run dev
-```
-
-App runs at: `http://localhost:5173`
-
----
+Follow [local setup](../README.md#run-locally) to configure both services. See [frontend deployment](../docs/guides/deployment.md#vercel-frontend) for build settings and direct navigation to saved threads and snapshots. Run the quality checks below from `frontend/`.
 
 ## Project Structure
 
