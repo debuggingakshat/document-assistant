@@ -30,6 +30,7 @@ def corpus_revision(engine: Engine) -> dict:
                    )::text), '' ORDER BY chunk_index, id)) AS revision
             FROM document_chunks GROUP BY document_id
         ) c ON c.document_id = d.id
+        WHERE d.metadata ->> 'retired_index' IS NULL
         ORDER BY d.accession_number
     """)
     with engine.connect() as conn:

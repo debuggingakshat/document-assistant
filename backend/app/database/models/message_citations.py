@@ -27,7 +27,7 @@ class MessageCitation(Base):
         index=True,
     )
     chunk_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("document_chunks.id", ondelete="CASCADE"),
+        ForeignKey("document_chunks.id", ondelete="RESTRICT"),
     )
     citation_index: Mapped[int] = mapped_column(Integer)
     ticker: Mapped[str | None] = mapped_column(String(10), default=None)

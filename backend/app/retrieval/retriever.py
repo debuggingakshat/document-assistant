@@ -96,6 +96,21 @@ class Retriever:
             keyword_candidates = fut_keyword.result()
             semantic_candidates = fut_semantic.result()
 
+        # Parallel searches may straddle a filing switch. Never fuse two versions.
+        by_filing: dict[tuple[str, int, str], set[uuid.UUID]] = {}
+        for hit in [*keyword_candidates, *semantic_candidates]:
+            key = (hit.ticker, hit.fiscal_year, hit.filing_type)
+            by_filing.setdefault(key, set()).add(hit.document_id)
+        overlapping = [doc for ids in by_filing.values() if len(ids) > 1 for doc in ids]
+        if overlapping:
+            with self.engine.connect() as conn:
+                retired = set(conn.scalars(text(
+                    "SELECT id FROM source_documents WHERE id = ANY(:ids) "
+                    "AND metadata ->> 'retired_index' IS NOT NULL"
+                ), {"ids": overlapping}))
+            keyword_candidates = [c for c in keyword_candidates if c.document_id not in retired]
+            semantic_candidates = [c for c in semantic_candidates if c.document_id not in retired]
+
         # 2. Stage 1: Domain-Boosted Reciprocal Rank Fusion (candidate pool: top 15)
         fused_candidates: list[FusedChunk] = reciprocal_rank_fusion(
             semantic_results=semantic_candidates,

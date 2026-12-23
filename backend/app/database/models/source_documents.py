@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text, func, text
+from sqlalchemy import DateTime, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,6 +17,14 @@ class SourceDocument(Base):
     """
 
     __tablename__ = "source_documents"
+    __table_args__ = (
+        Index(
+            "uq_active_accession",
+            "accession_number",
+            unique=True,
+            postgresql_where=text("metadata ->> 'retired_index' IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True,
@@ -28,12 +36,10 @@ class SourceDocument(Base):
     filing_type: Mapped[str] = mapped_column(String(20))
     filing_date: Mapped[str] = mapped_column(String(10))
     fiscal_year: Mapped[int] = mapped_column(Integer)
-    accession_number: Mapped[str] = mapped_column(String(30), unique=True)
+    accession_number: Mapped[str] = mapped_column(String(30))
     source_url: Mapped[str] = mapped_column(Text)
     content_md: Mapped[str] = mapped_column(Text)
-    metadata_: Mapped[dict | None] = mapped_column(
-        "metadata", JSONB, default=None
-    )
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         init=False,

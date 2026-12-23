@@ -155,3 +155,18 @@ async def test_retriever_async_flow(
     )
     assert len(results) == 1
     assert results[0].ticker == "AAPL"
+
+
+def test_search_branches_straddling_switch_never_mix_versions():
+    old = _sample_chunk(uuid.uuid4())
+    new = _sample_chunk(uuid.uuid4())
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value.scalars.return_value = [old.document_id]
+    with (
+        patch("app.retrieval.retriever.search_keyword", return_value=[old]),
+        patch("app.retrieval.retriever.search_semantic", return_value=[new]),
+    ):
+        results = Retriever(embedder=MockEmbedder(), engine=engine).retrieve(
+            "Apple revenue", expand_neighbors=False
+        )
+    assert [r.chunk_id for r in results] == [new.id]

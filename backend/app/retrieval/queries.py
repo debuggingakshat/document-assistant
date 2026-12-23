@@ -1,12 +1,13 @@
 """Database query operations for semantic and full-text keyword retrieval."""
 
-from collections.abc import Sequence
 import logging
 import re
-from typing import Any
 import uuid
+from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.retrieval.models import RetrievedChunk
 
@@ -82,7 +83,7 @@ def search_semantic(
             sd.source_url,
             (dc.embedding <=> CAST(:query_vec AS vector)) AS distance
         FROM document_chunks dc
-        JOIN source_documents sd ON dc.document_id = sd.id
+        JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
         ORDER BY dc.embedding <=> CAST(:query_vec AS vector) ASC
         LIMIT :limit;
@@ -166,7 +167,7 @@ def search_keyword(
             sd.source_url,
             ts_rank_cd(dc.search_vector, websearch_to_tsquery('english', :query_text)) AS rank
         FROM document_chunks dc
-        JOIN source_documents sd ON dc.document_id = sd.id
+        JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
         ORDER BY rank DESC
         LIMIT :limit;
@@ -231,7 +232,7 @@ def search_keyword(
                 sd.source_url,
                 ts_rank_cd(dc.search_vector, to_tsquery('english', :or_expr)) AS rank
             FROM document_chunks dc
-            JOIN source_documents sd ON dc.document_id = sd.id
+            JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
             {or_where_sql}
             ORDER BY rank DESC
             LIMIT :limit;
@@ -259,7 +260,7 @@ def search_keyword(
                             search_type="keyword",
                         )
                     )
-        except Exception:
+        except SQLAlchemyError:
             logger.debug("OR fallback query skipped")
 
     logger.debug("Keyword search returned %d candidates", len(results))

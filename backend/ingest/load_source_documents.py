@@ -97,7 +97,10 @@ def load_source_documents() -> list[dict[str, Any]]:
             prior = (
                 conn.execute(
                     select(sources)
-                    .where(sources.c.accession_number == accession)
+                    .where(
+                        sources.c.accession_number == accession,
+                        sources.c.metadata["retired_index"].as_string().is_(None),
+                    )
                     .with_for_update()
                 )
                 .mappings()

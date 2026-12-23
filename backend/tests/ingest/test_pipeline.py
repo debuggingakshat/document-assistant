@@ -21,8 +21,10 @@ def store(tmp_path, monkeypatch):
         conn.exec_driver_sql("""CREATE TABLE source_documents (
             id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
             ticker TEXT, company_name TEXT, filing_type TEXT, filing_date TEXT,
-            fiscal_year INTEGER, accession_number TEXT UNIQUE, source_url TEXT,
+            fiscal_year INTEGER, accession_number TEXT, source_url TEXT,
             content_md TEXT, metadata JSON, created_at DATETIME)""")
+        conn.exec_driver_sql("""CREATE UNIQUE INDEX uq_active_accession ON source_documents(accession_number)
+            WHERE metadata ->> 'retired_index' IS NULL""")
         conn.exec_driver_sql("""CREATE TABLE document_chunks (
             id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
             document_id TEXT, chunk_index INTEGER, chunk_text TEXT, token_count INTEGER,
@@ -248,3 +250,143 @@ def test_catalog_rejects_count_mismatch(store):
         catalog.load_source_documents()
     with engine.connect() as conn:
         assert not conn.scalar(select(sources.c.id))
+
+
+def test_archived_filing_is_ignored_by_imports(store):
+    engine, embedder, _ = store
+    catalog.load_source_documents()
+    with engine.begin() as conn:
+        conn.execute(update(sources).values(metadata={"retired_index": {"count": 3}}))
+    with pytest.raises(ValueError, match="No matching"):
+        pipeline.run_pipeline()
+    embedder.embed_batch.assert_not_called()
+
+
+@pytest.fixture
+def version_pair(store, monkeypatch, tmp_path):
+    from ingest import replacement
+
+    engine, embedder, _ = store
+    monkeypatch.setattr(replacement, "get_default_engine", lambda: engine)
+    embedder.model_name = pipeline.settings.embedding_model
+    embedder.dimensions = 768
+    catalog.load_source_documents()
+    pipeline.run_pipeline()
+    with engine.begin() as conn:
+        old = conn.scalar(select(sources.c.id))
+        conn.exec_driver_sql(
+            "CREATE TABLE saved_citations AS SELECT id AS chunk_id, chunk_text AS excerpt FROM document_chunks"
+        )
+    (tmp_path / "test.md").write_text("new markdown")
+    chunker = pipeline.DocumentChunker()
+    chunker.chunk_file.side_effect = lambda path, doc_meta: [
+        {
+            "chunk_index": 0,
+            "chunk_text": "updated",
+            "metadata": doc_meta,
+            "token_count": 1,
+        }
+    ]
+    return replacement, engine, old
+
+
+def active(engine):
+    with engine.connect() as conn:
+        return conn.execute(
+            select(sources.c.id, sources.c.content_md).where(
+                sources.c.metadata["retired_index"].as_string().is_(None)
+            )
+        ).one()
+
+
+def test_prepare_switch_and_restore(version_pair):
+    replacement, engine, old = version_pair
+    new = replacement.prepare(old, 3)
+    assert active(engine) == (old, "sample")
+    replacement.activate(old, new)
+    assert active(engine) == (new, "new markdown")
+    catalog.load_source_documents()
+    pipeline.run_pipeline()
+    with engine.connect() as conn:
+        assert (
+            conn.exec_driver_sql("""SELECT count(*) FROM saved_citations s
+        JOIN document_chunks c ON c.id=s.chunk_id JOIN source_documents d ON c.document_id=d.id
+        WHERE c.chunk_text=s.excerpt AND d.content_md='sample'""").scalar()
+            == 3
+        )
+    replacement.activate(new, old)
+    assert active(engine) == (old, "sample")
+    assert len(rows(engine)) == 4
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"embedding": None},
+        {"chunk_text": "modified"},
+        {"metadata": {"embedding_model": "wrong"}},
+    ],
+)
+def test_reject_changed_candidate(version_pair, change):
+    replacement, engine, old = version_pair
+    new = replacement.prepare(old, 3)
+    with engine.begin() as conn:
+        conn.execute(update(chunks).where(chunks.c.document_id == new).values(**change))
+    with pytest.raises(ValueError):
+        replacement.activate(old, new)
+    assert active(engine) == (old, "sample")
+
+
+def test_replacement_checks_old_count_and_model_before_embedding(version_pair, store):
+    replacement, engine, old = version_pair
+    _, embedder, _ = store
+    embedder.embed_batch.reset_mock()
+    with pytest.raises(ValueError, match="count"):
+        replacement.prepare(old, 4)
+    with engine.begin() as conn:
+        conn.execute(update(chunks).values(metadata={}))
+    for model in (None, "wrong"):
+        with pytest.raises(ValueError, match="embedding model"):
+            replacement.prepare(old, 3, model)
+    embedder.embed_batch.assert_not_called()
+    new = replacement.prepare(old, 3, embedder.model_name)
+    replacement.activate(old, new)
+    replacement.activate(new, old)
+    assert active(engine) == (old, "sample")
+
+
+@pytest.mark.parametrize(
+    "vectors", [[], [[1.0]], [[0.0] * 768], [[float("inf")] * 768]]
+)
+def test_bad_replacement_vectors_do_not_stage(version_pair, store, vectors):
+    replacement, engine, old = version_pair
+    store[1].embed_batch.side_effect = lambda _: vectors
+    with pytest.raises(ValueError):
+        replacement.prepare(old, 3)
+    assert active(engine) == (old, "sample")
+    assert len(rows(engine)) == 3
+
+
+def test_switch_rolls_back_if_promotion_fails(version_pair):
+    from sqlalchemy.exc import IntegrityError
+
+    replacement, engine, old = version_pair
+    new = replacement.prepare(old, 3)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""CREATE TRIGGER stop_promotion BEFORE UPDATE ON source_documents
+        WHEN NEW.metadata ->> 'retired_index' IS NULL BEGIN SELECT RAISE(ABORT,'failed switch'); END""")
+    with pytest.raises(IntegrityError, match="failed switch"):
+        replacement.activate(old, new)
+    assert active(engine) == (old, "sample")
+
+
+def test_replacement_rejects_stale_source(version_pair):
+    replacement, engine, old = version_pair
+    new = replacement.prepare(old, 3)
+    with engine.begin() as conn:
+        conn.execute(
+            update(chunks).where(chunks.c.document_id == old).values(token_count=3)
+        )
+    with pytest.raises(ValueError, match="Active version changed"):
+        replacement.activate(old, new)
+    assert active(engine) == (old, "sample")

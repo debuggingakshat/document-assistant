@@ -63,9 +63,7 @@ def _existing(
     return found
 
 
-def _ingest(
-    doc: Record, chunker: DocumentChunker, embedder: GoogleEmbedder, test_one: bool
-) -> None:
+def prepare_chunks(doc: Record, chunker: DocumentChunker) -> list[Record]:
     path = (doc["metadata"] or {}).get("markdown_path")
     if not path or catalog.read_markdown(path) != doc["content_md"]:
         raise ValueError(f"Source mismatch for {doc['accession_number']}")
@@ -87,6 +85,13 @@ def _ingest(
         for i, c in enumerate(expected)
     ):
         raise ValueError("Expected nonempty chunks in contiguous order")
+    return expected
+
+
+def _ingest(
+    doc: Record, chunker: DocumentChunker, embedder: GoogleEmbedder, test_one: bool
+) -> None:
+    expected = prepare_chunks(doc, chunker)
     target = expected[:1] if test_one else expected
     engine = get_default_engine()
     with engine.connect() as conn:
@@ -166,8 +171,12 @@ def run_pipeline(
 ) -> None:
     if limit is not None and limit < 1:
         raise ValueError("Limit must be positive")
-    query = select(sources).order_by(
-        sources.c.ticker, sources.c.fiscal_year.desc(), sources.c.accession_number
+    query = (
+        select(sources)
+        .where(sources.c.metadata["retired_index"].as_string().is_(None))
+        .order_by(
+            sources.c.ticker, sources.c.fiscal_year.desc(), sources.c.accession_number
+        )
     )
     if ticker:
         query = query.where(sources.c.ticker == ticker.upper())
