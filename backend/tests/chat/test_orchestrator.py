@@ -842,3 +842,24 @@ async def test_definition_title_after_first_edit(title_model):
     assert await title("Saved title", "Define operating margin.") is None
     assert await title(None, "hello") is None
     title_model.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_sync_retrieval_runs_off_event_loop():
+    from threading import get_ident
+
+    class SyncRetriever:
+        def retrieve(self, **kwargs):
+            return [get_ident()]
+
+    result = await orchestrator._execute_retrieval(SyncRetriever(), "sales", None, None)
+    assert result[0] != get_ident()
+
+
+@pytest.mark.anyio
+async def test_title_only_defers_expected_failures(title_model):
+    title_model.side_effect = TimeoutError()
+    assert await orchestrator.maybe_generate_thread_title(None, "Apple sales?") is None
+    title_model.side_effect = TypeError("unexpected bug")
+    with pytest.raises(TypeError):
+        await orchestrator.maybe_generate_thread_title(None, "Apple sales?")

@@ -8,8 +8,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from httpx import TransportError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import AgentRunError, ModelHTTPError
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
@@ -23,6 +24,7 @@ from app.assistant.model import (
     FALLBACK_MODELS,
     MODEL_ALIASES,
     MODEL_DISPLAY_NAMES,
+    ModelConfigurationError,
     get_llm_model,
 )
 from app.assistant.schemas import GroundedAnswer
@@ -441,7 +443,8 @@ async def _execute_retrieval(
             return await res
         if isinstance(res, list):
             return res
-    return retriever.retrieve(
+    return await asyncio.to_thread(
+        retriever.retrieve,
         query=query,
         ticker=ticker,
         fiscal_year=fiscal_year,
@@ -727,7 +730,7 @@ async def maybe_generate_thread_title(
             return None
 
         return clean_title
-    except Exception as e:
+    except (AgentRunError, TimeoutError, TransportError, ModelConfigurationError) as e:
         logger.warning("thread_naming_failed", error_type=type(e).__name__)
         return None
 

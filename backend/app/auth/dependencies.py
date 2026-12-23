@@ -2,10 +2,10 @@
 
 Usage in a route::
 
-    from app.auth.dependencies import CurrentUser, get_current_user
+    from app.auth.dependencies import AuthenticatedUser, get_current_user
 
     @router.get("/me")
-    async def me(user: CurrentUser) -> dict:
+    async def me(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
         return {"id": str(user.id), "email": user.email}
 """
 
@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from fastapi import Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from httpx import HTTPError
+from supabase_auth.errors import AuthError
 
 from app.database.supabase import get_service_role_client
 
@@ -52,7 +54,7 @@ async def get_current_user(
 
     try:
         response = await run_in_threadpool(client.auth.get_user, token)
-    except Exception:  # noqa: BLE001
+    except (AuthError, HTTPError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -73,7 +75,3 @@ async def get_current_user(
 
     user = response.user
     return AuthenticatedUser(id=uuid.UUID(str(user.id)), email=user.email)
-
-
-# Convenient type alias — use as a route parameter type annotation.
-CurrentUser = AuthenticatedUser

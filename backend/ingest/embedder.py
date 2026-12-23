@@ -6,6 +6,8 @@ from collections.abc import Sequence
 
 from google import genai
 from google.genai import types
+from google.genai.errors import APIError
+from httpx import TransportError
 
 from app.config import settings
 
@@ -122,21 +124,26 @@ class GoogleEmbedder:
 
                 return [emb.values for emb in response.embeddings]
 
-            except Exception as err:
-                err_str = str(err)
-
-                # Check if it is a daily quota exhaustion or invalid/disabled key
-                is_daily_limit = "EmbedContentRequestsPerDay" in err_str or "Retry in 7h" in err_str or "retry in 7h" in err_str or "retryDelay" in err_str
-                is_invalid_key = "401" in err_str or "UNAUTHENTICATED" in err_str or "ACCOUNT_STATE_INVALID" in err_str or "API key not valid" in err_str
-
-                if is_daily_limit or is_invalid_key:
-                    if self._mark_key_exhausted_and_rotate():
-                        time.sleep(0.5)
+            except RuntimeError:
+                raise RuntimeError("Embedding request failed") from None
+            except (APIError, TransportError) as err:
+                if isinstance(err, APIError):
+                    daily = err.code == 429 and "requestsperday" in str(err).lower()
+                    invalid = err.code == 401 or any(
+                        marker in str(err)
+                        for marker in ("ACCOUNT_STATE_INVALID", "API key not valid")
+                    )
+                    if daily or invalid:
+                        if not self._mark_key_exhausted_and_rotate():
+                            raise RuntimeError("All API keys exhausted or invalid") from None
+                        if attempt + 1 < max_retries:
+                            time.sleep(0.5)
                         continue
-                    else:
-                        raise RuntimeError("All API keys exhausted or invalid") from None
+                    if err.code not in {408, 429, 500, 502, 503, 504}:
+                        raise RuntimeError("Embedding request rejected") from None
 
-                # If it is a TPM / RPM rate limit (temporary), wait for sliding window to drain
+                if attempt + 1 == max_retries:
+                    break
                 wait_seconds = 10 + (attempt * 5)
                 logger.warning(
                     "Embedding request failed (%d/%d). Pausing for %ds...",

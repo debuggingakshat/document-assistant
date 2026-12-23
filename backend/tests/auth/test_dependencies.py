@@ -6,7 +6,10 @@ All tests mock the Supabase client — no live network or DB required.
 import uuid
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
+from httpx import ConnectError
+from supabase_auth.errors import AuthError
 
 from app.main import app
 
@@ -98,10 +101,11 @@ def test_get_user_returns_response_with_none_user_returns_401():
 # ---------------------------------------------------------------------------
 
 
-def test_supabase_exception_returns_401():
+@pytest.mark.parametrize("error", [ConnectError("offline"), AuthError("expired", None)])
+def test_supabase_exception_returns_401(error):
     with patch("app.auth.dependencies.get_service_role_client") as mock_factory:
         mock_client = MagicMock()
-        mock_client.auth.get_user.side_effect = Exception("Supabase unreachable")
+        mock_client.auth.get_user.side_effect = error
         mock_factory.return_value = mock_client
 
         resp = client.get("/me", headers={"Authorization": "Bearer some.token"})
