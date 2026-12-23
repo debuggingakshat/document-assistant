@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
@@ -290,18 +291,17 @@ const PROMPTS_PER_SET = 3
 const TOTAL_PROMPT_SETS = 12
 
 export function ChatArea({ threadId }: ChatAreaProps) {
-  const { messages, isLoading, isStreaming, pipelineStatus, error, retry, sendMessage } =
+  const { messages, isLoading, historyFailed, isStreaming, pipelineStatus, error, retry, sendMessage } =
     useChatStream({ threadId })
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [activeVersionMap, setActiveVersionMap] = useState<Record<string, number>>({})
 
   // Internal rotating starter prompt state (cycles quietly through 12 sets of 3 prompts)
-  const [promptSetIndex, setPromptSetIndex] = useState<number>(() => {
+  const [promptSetIndex] = useState<number>(() => {
     try {
       const saved = sessionStorage.getItem("meridian_prompt_set_idx")
       if (saved !== null) {
         const next = (parseInt(saved, 10) + 1) % TOTAL_PROMPT_SETS
-        sessionStorage.setItem("meridian_prompt_set_idx", String(next))
         return next
       }
     } catch {
@@ -310,45 +310,13 @@ export function ChatArea({ threadId }: ChatAreaProps) {
     return Math.floor(Math.random() * TOTAL_PROMPT_SETS)
   })
 
-  // Whenever the user clicks "New Research" or changes threads, automatically rotate internally to the next set
   useEffect(() => {
-    setPromptSetIndex((prev) => {
-      const next = (prev + 1) % TOTAL_PROMPT_SETS
-      try {
-        sessionStorage.setItem("meridian_prompt_set_idx", String(next))
-      } catch {
-        // ignore
-      }
-      return next
-    })
-  }, [threadId])
-
-  // Listen for explicit rotate requests (e.g. user clicked "New Research Thread" while already on draft view)
-  useEffect(() => {
-    function handleRotate() {
-      setPromptSetIndex((prev) => {
-        const next = (prev + 1) % TOTAL_PROMPT_SETS
-        try {
-          sessionStorage.setItem("meridian_prompt_set_idx", String(next))
-        } catch {
-          // ignore
-        }
-        return next
-      })
+    try {
+      sessionStorage.setItem("meridian_prompt_set_idx", String(promptSetIndex))
+    } catch {
+      // Storage may be disabled.
     }
-    window.addEventListener("meridian_rotate_prompts", handleRotate)
-    return () => window.removeEventListener("meridian_rotate_prompts", handleRotate)
-  }, [])
-
-  // Reset local turn / citation UI states on new research thread
-  useEffect(() => {
-    function handleReset() {
-      setSelectedCitation(null)
-      setActiveVersionMap({})
-    }
-    window.addEventListener("meridian_reset_to_draft", handleReset)
-    return () => window.removeEventListener("meridian_reset_to_draft", handleReset)
-  }, [])
+  }, [promptSetIndex])
 
   const activePrompts = useMemo(() => {
     const start = promptSetIndex * PROMPTS_PER_SET
@@ -508,6 +476,8 @@ export function ChatArea({ threadId }: ChatAreaProps) {
               <span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
               <span>Loading conversation history & citations...</span>
             </div>
+          ) : historyFailed ? (
+            <Button variant="outline" onClick={() => window.location.reload()}>Reload conversation</Button>
           ) : turns.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center select-none">
               {/* Meridian Research Logo and Text */}
@@ -708,7 +678,7 @@ export function ChatArea({ threadId }: ChatAreaProps) {
       )}
 
       {/* Input Dock */}
-      <MessageInput onSend={sendMessage} disabled={isStreaming} />
+      <MessageInput onSend={sendMessage} disabled={isStreaming || isLoading || historyFailed} />
 
       {/* Slide-Over Source Passage Sheet Inspector */}
       <SourcePassageSheet

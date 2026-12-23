@@ -1,16 +1,8 @@
 import { useEffect, useState } from "react"
 import { Outlet, useParams } from "react-router-dom"
 import { Sidebar } from "@/components/chat/Sidebar"
-import type { Message } from "@/lib/api"
-
-export interface ChatLayoutContext {
-  threadMessagesCache: Map<string, Message[]>
-  isSidebarCollapsed: boolean
-  toggleSidebar: () => void
-}
 
 export function ChatLayout() {
-  const [threadMessagesCache] = useState(() => new Map<string, Message[]>())
   const { threadId } = useParams<{ threadId?: string }>()
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     if (typeof window !== "undefined") {
@@ -47,7 +39,7 @@ export function ChatLayout() {
         onToggleCollapse={toggleSidebar}
       />
       <main className="flex flex-1 overflow-hidden">
-        <Outlet context={{ isSidebarCollapsed, toggleSidebar, threadMessagesCache } satisfies ChatLayoutContext} />
+        <Outlet />
       </main>
     </div>
   )

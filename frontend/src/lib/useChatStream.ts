@@ -1,8 +1,7 @@
 import { readChatStream, createSubmission } from "@/lib/chatProtocol"
 import { selectedModelId } from "@/lib/models"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useOutletContext } from "react-router-dom"
-import type { ChatLayoutContext } from "@/components/chat/ChatLayout"
+import { useLocation, useNavigate } from "react-router-dom"
 import {
   createThread,
   listMessages,
@@ -19,88 +18,25 @@ interface UseChatStreamOptions {
 type Submission = ReturnType<typeof createSubmission>
 
 export function useChatStream({ threadId }: UseChatStreamOptions) {
-  const { threadMessagesCache } = useOutletContext<ChatLayoutContext>()
+  const navigate = useNavigate()
+  const { key: draftKey } = useLocation()
   const historyGeneration = useRef(0)
   const activeRequest = useRef<AbortController | null>(null)
 
   useEffect(() => () => activeRequest.current?.abort(), [])
 
   const [messages, setMessages] = useState<Message[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(Boolean(threadId))
+  const [historyFailed, setHistoryFailed] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null)
   const [failed, setFailed] = useState<Submission | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Track the current active thread ID (initialized from route or set when draft creates a thread)
-  const [activeThreadId, setActiveThreadId] = useState<string | undefined>(threadId)
-  const justCreatedThreadIdRef = useRef<string | null>(null)
+  const createdThread = useRef<string | undefined>(undefined)
 
   useEffect(() => {
-    setActiveThreadId(threadId)
-  }, [threadId])
-
-  // Automatically keep in-memory cache fresh for instant switches
-  useEffect(() => {
-    if (activeThreadId && !isStreaming && messages.length > 0) {
-      threadMessagesCache.set(activeThreadId, messages)
-    }
-  }, [activeThreadId, isStreaming, messages, threadMessagesCache])
-
-  // Universal reset listener: when user clicks "New Research Thread", clear all session state
-  useEffect(() => {
-    function handleResetToDraft() {
-      historyGeneration.current++
-      activeRequest.current?.abort()
-      activeRequest.current = null
-      setMessages([])
-      setFailed(null)
-      setActiveThreadId(undefined)
-      setIsLoading(false)
-      setIsStreaming(false)
-      setPipelineStatus(null)
-      setError(null)
-      justCreatedThreadIdRef.current = null
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", "/")
-      }
-    }
-
-    window.addEventListener("meridian_reset_to_draft", handleResetToDraft)
-    return () => {
-      window.removeEventListener("meridian_reset_to_draft", handleResetToDraft)
-    }
-  }, [])
-
-  // Load message history when threadId changes
-  useEffect(() => {
-    if (threadId && justCreatedThreadIdRef.current === threadId) {
-      justCreatedThreadIdRef.current = null
-      return
-    }
-    activeRequest.current?.abort()
-    activeRequest.current = null
-    justCreatedThreadIdRef.current = null
-    setFailed(null)
-    setPipelineStatus(null)
-    setIsStreaming(false)
-    setError(null)
-    if (!threadId) {
-      setMessages([])
-      setIsLoading(false)
-      return
-    }
-
-    // The cache belongs to this signed-in layout only.
-    const cached = threadMessagesCache.get(threadId)
-    if (cached && cached.length > 0) {
-      setMessages(cached)
-      setIsLoading(false)
-    } else {
-      setMessages([])
-      setIsLoading(true)
-    }
-
+    if (!threadId || createdThread.current === threadId) return
     let isMounted = true
     const generation = historyGeneration.current
 
@@ -116,14 +52,13 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
               ? (msg.ai_sdk_metadata.suggested_followups as string[])
               : []),
         }))
-        threadMessagesCache.set(threadId, enrichedHistory)
         setMessages(enrichedHistory)
         setIsLoading(false)
         setError(null)
       })
       .catch((err) => {
         if (isMounted && generation === historyGeneration.current) {
-          threadMessagesCache.delete(threadId)
+          setHistoryFailed(true)
           setMessages([])
           setError(err instanceof Error ? err.message : "Failed to load messages")
           setIsLoading(false)
@@ -133,7 +68,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
     return () => {
       isMounted = false
     }
-  }, [threadId, threadMessagesCache])
+  }, [threadId])
 
   const sendMessage = useCallback(
     async (
@@ -142,7 +77,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       options?: { parentUserMessageId?: string; editMessageId?: string; requestId?: string }
     ) => {
       const trimmed = content.trim()
-      if (!trimmed || isStreaming || activeRequest.current) return
+      if (!trimmed || isLoading || historyFailed || isStreaming || activeRequest.current) return
       const request = new AbortController()
       activeRequest.current = request
       historyGeneration.current++
@@ -162,7 +97,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
       const userMessageId = parentUserMessageId || editMessageId || `user-${Date.now()}`
       const assistantMessageId = `assistant-${Date.now()}`
 
-      let targetThreadId = activeThreadId || threadId
+      let targetThreadId = threadId ?? createdThread.current
       const placeholderThreadId = targetThreadId || `draft-${Date.now()}`
 
       // 1. OPTIMISTIC MOUNT (0ms UI latency): Immediately show user prompt & assistant thinking state
@@ -218,8 +153,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           const newThread = await createThread("Untitled Analysis")
           if (request.signal.aborted) return
           targetThreadId = newThread.id
-          setActiveThreadId(newThread.id)
-          justCreatedThreadIdRef.current = newThread.id
+          createdThread.current = newThread.id
 
           // Re-link the optimistically mounted messages to the real thread ID
           setMessages((prev) =>
@@ -232,7 +166,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
             window.dispatchEvent(
               new CustomEvent("meridian_thread_created", { detail: newThread })
             )
-            window.history.replaceState(null, "", `/chat/${newThread.id}`)
+            void navigate(`/chat/${newThread.id}`, { replace: true, state: { draftKey } })
           }
         } catch (err) {
           if (request.signal.aborted) return
@@ -403,7 +337,6 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         try {
           const history = await listMessages(targetThreadId)
           if (request.signal.aborted) return
-          threadMessagesCache.set(targetThreadId, history)
           setMessages(history)
           if (committed || history.at(-1)?.id !== messages.at(-1)?.id) {
             setError("The stream stopped. The latest saved conversation is shown.")
@@ -414,6 +347,7 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
           }
         } catch {
           if (request.signal.aborted) return
+          setHistoryFailed(true)
           setError("Could not verify the saved conversation. Reload before continuing.")
           return
         }
@@ -427,12 +361,13 @@ export function useChatStream({ threadId }: UseChatStreamOptions) {
         }
       }
     },
-    [activeThreadId, threadId, isStreaming, messages, threadMessagesCache]
+    [threadId, isStreaming, messages, navigate, draftKey, isLoading, historyFailed]
   )
 
   return {
     messages,
     isLoading,
+    historyFailed,
     isStreaming,
     pipelineStatus,
     error,

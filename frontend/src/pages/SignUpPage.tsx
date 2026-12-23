@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Link, Navigate } from "react-router-dom"
+import { Link, Navigate, useLocation } from "react-router-dom"
 import { ThemeToggle } from "@/components/chat/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,9 +24,11 @@ export function SignUpPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const { user } = useAuth()
+  const location = useLocation()
 
   if (user) {
-    return <Navigate to="/" replace />
+    const from = location.state?.from?.pathname || "/"
+    return <Navigate to={/^\/chat\/[\w-]+$/.test(from) ? from : "/"} replace />
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -164,7 +166,7 @@ export function SignUpPage() {
             <p className="text-center text-xs text-muted-foreground">
               Already have an account?{" "}
               <Link
-                to="/login"
+                to="/login" state={location.state}
                 className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
               >
                 Sign in

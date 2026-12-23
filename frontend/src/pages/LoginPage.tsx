@@ -26,7 +26,7 @@ export function LoginPage() {
 
   if (user) {
     const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || "/"
-    return <Navigate to={from} replace />
+    return <Navigate to={/^\/chat\/[\w-]+$/.test(from) ? from : "/"} replace />
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -128,7 +128,7 @@ export function LoginPage() {
             <p className="text-center text-xs text-muted-foreground">
               Don&apos;t have an account?{" "}
               <Link
-                to="/signup"
+                to="/signup" state={location.state}
                 className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
               >
                 Create one

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   Archive,
@@ -97,14 +97,7 @@ export function Sidebar({
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
 
-  // Local active thread tracker synchronized with background thread creation & resets
-  const [localActiveId, setLocalActiveId] = useState<string | undefined>(activeThreadId)
-
-  useEffect(() => {
-    setLocalActiveId(activeThreadId)
-  }, [activeThreadId])
-
-  const effectiveActiveThreadId = localActiveId ?? activeThreadId
+  const listGeneration = useRef(0)
 
   // Collapsed rail popover states
   const [railSearchOpen, setRailSearchOpen] = useState(false)
@@ -230,8 +223,9 @@ export function Sidebar({
       const targetTid = customEvent.detail?.threadId
       if (!targetTid) return
       // Re-fetch active threads so newly generated title in Supabase is immediately visible in the sidebar
+      const generation = ++listGeneration.current
       listThreads(false).then((activeList) => {
-        setThreads(activeList)
+        if (generation === listGeneration.current) setThreads(activeList)
       }).catch(() => {})
     }
 
@@ -247,6 +241,7 @@ export function Sidebar({
   useEffect(() => {
     let isMounted = true
 
+    const generation = listGeneration.current
     async function loadThreads() {
       try {
         const [activeList, archivedList] = await Promise.all([
@@ -254,7 +249,10 @@ export function Sidebar({
           listThreads(true),
         ])
         if (isMounted) {
-          setThreads(activeList)
+          setThreads((current) => generation === listGeneration.current ? activeList : [
+            ...current,
+            ...activeList.filter((row) => !current.some((item) => item.id === row.id)),
+          ])
           setArchivedThreads(archivedList)
           setLoading(false)
         }
@@ -270,25 +268,19 @@ export function Sidebar({
     }
   }, [])
 
-  // Listen for newly created threads and draft reset events
+  // A new thread supersedes any older list request.
   useEffect(() => {
     function handleThreadCreated(e: Event) {
       const newThread = (e as CustomEvent<Thread>).detail
       if (newThread && newThread.id) {
         setThreads((prev) => [newThread, ...prev.filter((t) => t.id !== newThread.id)])
-        setLocalActiveId(newThread.id)
+        listGeneration.current++
       }
     }
 
-    function handleResetToDraft() {
-      setLocalActiveId(undefined)
-    }
-
     window.addEventListener("meridian_thread_created", handleThreadCreated)
-    window.addEventListener("meridian_reset_to_draft", handleResetToDraft)
     return () => {
       window.removeEventListener("meridian_thread_created", handleThreadCreated)
-      window.removeEventListener("meridian_reset_to_draft", handleResetToDraft)
     }
   }, [])
 
@@ -336,13 +328,7 @@ export function Sidebar({
   }, [filteredThreads])
 
   function handleNewChat() {
-    setLocalActiveId(undefined)
-    window.dispatchEvent(new CustomEvent("meridian_reset_to_draft"))
-    window.dispatchEvent(new CustomEvent("meridian_rotate_prompts"))
     navigate("/", { replace: true })
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", "/")
-    }
   }
 
   function handleStartRename(e: MouseEvent, thread: Thread) {
@@ -427,7 +413,7 @@ export function Sidebar({
       const updated = await updateThread(thread.id, { is_archived: nextArchived })
       const setDestination = nextArchived ? setArchivedThreads : setThreads
       setDestination((prev) => prev.map((t) => (t.id === thread.id ? updated : t)))
-      if (nextArchived && effectiveActiveThreadId === thread.id) {
+      if (nextArchived && activeThreadId === thread.id) {
         navigate("/")
       }
     } catch {
@@ -465,11 +451,8 @@ export function Sidebar({
     setArchivedThreads((prev) => prev.filter((t) => t.id !== threadId))
 
     // 3. If deleting currently active thread, immediately reset to fresh draft
-    if (effectiveActiveThreadId === threadId) {
+    if (activeThreadId === threadId) {
       navigate("/")
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("meridian_reset_to_draft"))
-      }
     }
 
     // 4. Background Server Deletion (async non-blocking)
@@ -647,13 +630,13 @@ export function Sidebar({
                       </div>
                     ) : (
                       railSearchResults.map((t) => {
-                        const isActive = t.id === effectiveActiveThreadId
+                        const isActive = t.id === activeThreadId
                         return (
                           <button
                             key={t.id}
                             type="button"
                             onClick={() => {
-                              navigate(`/chat/${t.id}`)
+                              if (!isActive) navigate(`/chat/${t.id}`)
                               setRailSearchOpen(false)
                             }}
                             className={cn(
@@ -728,13 +711,13 @@ export function Sidebar({
                       </div>
                     ) : (
                       pinnedThreads.map((t) => {
-                        const isActive = t.id === effectiveActiveThreadId
+                        const isActive = t.id === activeThreadId
                         return (
                           <button
                             key={t.id}
                             type="button"
                             onClick={() => {
-                              navigate(`/chat/${t.id}`)
+                              if (!isActive) navigate(`/chat/${t.id}`)
                               setRailPinOpen(false)
                             }}
                             className={cn(
@@ -800,13 +783,13 @@ export function Sidebar({
                       </div>
                     ) : (
                       recentTenThreads.map((t) => {
-                        const isActive = t.id === effectiveActiveThreadId
+                        const isActive = t.id === activeThreadId
                         return (
                           <button
                             key={t.id}
                             type="button"
                             onClick={() => {
-                              navigate(`/chat/${t.id}`)
+                              if (!isActive) navigate(`/chat/${t.id}`)
                               setRailRecentOpen(false)
                             }}
                             className={cn(
@@ -1301,7 +1284,7 @@ export function Sidebar({
   // Sub-renderer for individual thread row
   // ---------------------------------------------------------------------------
   function renderThreadItem(thread: Thread) {
-    const isActive = thread.id === effectiveActiveThreadId
+    const isActive = thread.id === activeThreadId
     const isEditing = thread.id === editingThreadId
 
     if (isEditing) {
@@ -1356,6 +1339,12 @@ export function Sidebar({
       >
         <Link
           to={`/chat/${thread.id}`}
+          aria-current={isActive ? "page" : undefined}
+          onClick={(event) => {
+            if (isActive && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault()
+            }
+          }}
           className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden"
         >
           <MessageSquare
