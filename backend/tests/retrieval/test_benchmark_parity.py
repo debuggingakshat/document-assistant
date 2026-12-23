@@ -69,7 +69,7 @@ async def test_real_chat_pipeline(pipeline):
         assert target.rrf_score == pytest.approx(2 / 47 * 1.1 * 1.08)
         assert call.kwargs["top_n"] == 5
     assert (
-        keyword.call_args.kwargs["query_text"] == 'Apple "property and equipment" 2024'
+        keyword.call_args.kwargs["query_text"] == 'Apple capex 2024 OR Apple "property and equipment" 2024'
     )
     assert neighbors.call_count == 2
 

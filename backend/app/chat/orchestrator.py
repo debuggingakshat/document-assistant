@@ -26,7 +26,6 @@ from app.assistant.model import (
     get_llm_model,
 )
 from app.assistant.schemas import GroundedAnswer
-from app.chat.periods import change_period, fiscal_filter, has_period, year_only
 from app.chat.streaming import (
     format_ai_sdk_finish_part,
     format_ai_sdk_status_part,
@@ -38,6 +37,7 @@ from app.database.turns import TurnWrite, save_turn
 from app.grounding.evidence import covered_tickers
 from app.grounding.validator import GroundingValidator, ValidationResult
 from app.logging import get_logger
+from app.periods import change_period, fiscal_filter, has_period, year_only
 from app.retrieval.fusion import DEFAULT_RRF_K
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever

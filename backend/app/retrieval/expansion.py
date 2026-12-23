@@ -11,7 +11,7 @@ FINANCIAL_ACRONYMS: dict[str, str] = {
     "buybacks": "repurchases of common stock",
     "rpo": "remaining performance obligations",
     "cogs": "cost of sales",
-    "ebitda": "operating income",
+    "ebitda": "earnings before interest taxes depreciation and amortization",
     "ppe": "property and equipment",
     "advertising": "ads",
     "ad revenue": "advertising ads",
@@ -19,30 +19,25 @@ FINANCIAL_ACRONYMS: dict[str, str] = {
 }
 
 
+_TERM = re.compile(
+    r'"[^"]*"|\b(?:' + "|".join(map(re.escape, FINANCIAL_ACRONYMS)) + r")\b",
+    re.IGNORECASE,
+)
+
+
 def expand_financial_query(query: str) -> tuple[str, str]:
-    """Expand user query with official SEC GAAP line-item synonyms.
+    """Keep literal wording searchable and leave user-quoted phrases intact."""
+    clean = " ".join(query.split())
+    additions: dict[str, None] = {}
 
-    Args:
-        query: Raw user query string.
+    def expand(match: re.Match[str]) -> str:
+        term = FINANCIAL_ACRONYMS.get(match[0].lower())
+        if not term:
+            return match[0]
+        additions[term] = None
+        return f'"{term}"'
 
-    Returns:
-        tuple of (semantic_query, fts_query):
-        - semantic_query: The query used for dense vector embedding.
-        - fts_query: The query used for PostgreSQL full-text search.
-    """
-    clean_query = " ".join(query.split())
-    query_lower = clean_query.lower()
-
-    fts_query = clean_query
-    semantic_query = clean_query
-
-    # Replace abbreviations with official GAAP terms
-    for acronym, official_term in FINANCIAL_ACRONYMS.items():
-        pattern = r"\b" + re.escape(acronym) + r"\b"
-        if re.search(pattern, query_lower):
-            # For FTS, replace the abbreviation with the GAAP term or add it as alternative
-            fts_query = re.sub(pattern, f'"{official_term}"', fts_query, flags=re.IGNORECASE)
-            semantic_query = f"{clean_query} {official_term}"
-            break
-
-    return semantic_query, fts_query
+    expanded = _TERM.sub(expand, clean)
+    if not additions:
+        return clean, clean
+    return " ".join([clean, *additions]), f"{clean} OR {expanded}"

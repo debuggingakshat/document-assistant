@@ -1,9 +1,10 @@
-"""Cross-encoder precision re-ranker for post-retrieval financial candidate scoring."""
+"""Heuristic re-ranker for post-retrieval financial candidate scoring."""
 
 import logging
 import re
-from typing import Sequence
+from collections.abc import Sequence
 
+from app.periods import fiscal_filter
 from app.retrieval.models import FusedChunk
 
 logger = logging.getLogger(__name__)
@@ -25,18 +26,17 @@ class FinancialCrossEncoderReranker:
         self.cross_weight = cross_weight
 
     def score_cross_features(self, query: str, candidate: FusedChunk) -> float:
-        """Score cross-attention features between user query and candidate passage."""
+        """Score deterministic features between user query and candidate passage."""
         chunk = candidate.chunk
         text = chunk.chunk_text.lower()
         score = 0.0
 
         # 1. Exact Fiscal Year Alignment
-        years = re.findall(r"\b(202[0-5])\b", query)
-        if years:
-            target_year = int(years[0])
+        target_year = fiscal_filter(query)
+        if target_year is not None:
             if chunk.fiscal_year == target_year:
                 score += 0.35
-            if str(target_year) in text:
+            if re.search(rf"\b{target_year}\b", text):
                 score += 0.20
 
         # 2. Structured Table & Numeric Density

@@ -32,18 +32,19 @@ flowchart TD
 
 1. **Query expansion and embedding**
 
-   The retriever expands financial terms for the semantic and keyword branches. The Google embedder encodes the semantic query while the keyword search runs.
+   The retriever expands unquoted financial terms once, preserving the original wording as a lexical alternative. EBITDA expands to earnings before interest, taxes, depreciation and amortization. The Google embedder encodes the semantic query while the keyword search runs.
 
 2. **Parallel Hybrid DB Searches**:
-   - **Semantic Search (`queries.search_semantic`)**: Executes `dc.embedding <=> CAST(:query_vec AS vector)` with HNSW index scan.
+   - **Semantic Search (`queries.search_semantic`)**: Executes `dc.embedding <=> CAST(:query_vec AS vector)` on non-null vectors. PostgreSQL chooses the plan.
    - **Keyword Full-Text Search (`queries.search_keyword`)**: Executes `dc.search_vector @@ websearch_to_tsquery('english', :query_text)` ranked with Cover Density Ranking (`ts_rank_cd`).
+   - Text search preserves quoted phrases and numeric tokens. Below five strict hits, it can fill remaining slots with an OR search over up to eight distinct terms, excluding standalone numbers and FY labels. Strict hits stay first. Both branches break score ties by chunk ID.
    - Dynamic filters (`sd.ticker = :ticker`, `sd.fiscal_year = :fiscal_year`) are applied when specified.
 
 3. **Reciprocal Rank Fusion (`fusion.reciprocal_rank_fusion`)**:
    - Scores each candidate across both ranked candidate lists using:
      $$\text{RRF}(d) = \sum_{m \in \{\text{semantic}, \text{keyword}\}} \frac{1}{k + \text{rank}_m(d)}$$
    - The retriever uses k=40. Tables receive a 1.10 multiplier and primary sections receive a 1.08 multiplier. Both apply when a table appears in a primary section.
-   - The reranker takes the top 15 candidates by default. It combines normalized fusion score (85%) with year alignment, table and numeric features (15%) and returns the top five.
+   - The heuristic reranker takes the top 15 candidates by default. It combines normalized fusion score (85%) with year alignment, table and numeric features (15%) and returns the top five. Year boosts use the same fiscal parser as chat and skip multi-year ranges.
 
 4. **Context Window Neighbor Expansion**:
    - Boundary-truncated tables or financial commentary often span adjacent chunks.

@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import Connection, text
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.retrieval.models import RetrievedChunk
 
@@ -32,16 +31,14 @@ FTS_STOPWORDS = {
 
 def extract_salient_keywords(query: str) -> list[str]:
     """Extract informative keyword tokens from a natural language user query."""
-    # Find all alphanumeric tokens (including hyphenated financial terms like 10-K)
-    tokens = re.findall(r"\b[a-zA-Z0-9_\-]{2,}\b", query)
-    keywords: list[str] = []
-    for t in tokens:
-        clean_t = t.strip("-").lower()
-        if clean_t and clean_t not in FTS_STOPWORDS and not clean_t.isdigit():
-            keywords.append(clean_t)
-        elif t.isdigit() and len(t) == 4:  # Preserve years like 2024
-            keywords.append(t)
-    return keywords
+    tokens = re.findall(
+        r'"[^"]+"|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d+\b|\b[\w-]+\b',
+        query.lower(),
+    )
+    return list(dict.fromkeys(
+        token for token in tokens
+        if token not in FTS_STOPWORDS and (len(token) > 1 or token.isdigit())
+    ))
 
 
 def search_semantic(
@@ -52,7 +49,7 @@ def search_semantic(
     limit: int = 20,
 ) -> list[RetrievedChunk]:
     """Execute pgvector cosine distance search over document_chunks."""
-    where_clauses: list[str] = []
+    where_clauses: list[str] = ["dc.embedding IS NOT NULL"]
     params: dict[str, Any] = {
         "query_vec": str(list(query_embedding)),
         "limit": limit,
@@ -85,7 +82,7 @@ def search_semantic(
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
-        ORDER BY dc.embedding <=> CAST(:query_vec AS vector) ASC
+        ORDER BY dc.embedding <=> CAST(:query_vec AS vector) ASC, dc.id ASC
         LIMIT :limit;
     """
 
@@ -130,9 +127,17 @@ def search_keyword(
     if not clean_query:
         return []
 
-    salient_keywords = extract_salient_keywords(clean_query)
-    # Prefer extracted keywords for clean FTS, falling back to clean_query if none extracted
-    effective_query_text = " ".join(salient_keywords) if salient_keywords else clean_query
+    # Keep OR alternatives separate so common terms survive on both sides.
+    groups = [[]]
+    for part in re.split(r'("[^"]*"|\bOR\b)', clean_query):
+        if part == "OR":
+            groups.append([])
+        else:
+            groups[-1].extend(extract_salient_keywords(part))
+    clauses = [" ".join(dict.fromkeys(group)) for group in groups if group]
+    if not clauses:
+        return []
+    effective_query_text = " OR ".join(clauses)
 
     where_clauses: list[str] = [
         "dc.search_vector @@ websearch_to_tsquery('english', :query_text)"
@@ -169,16 +174,26 @@ def search_keyword(
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
-        ORDER BY rank DESC
+        ORDER BY rank DESC, dc.id ASC
         LIMIT :limit;
     """
 
     rows = conn.execute(text(sql_str), params).mappings().fetchall()
-    results: list[RetrievedChunk] = []
-    seen_ids: set[uuid.UUID] = set()
+    # Fetch the full limit before de-duplication: strict hits can also top the OR list.
+    terms = list(dict.fromkeys(
+        term for group in groups for term in group
+        if re.search(r"[a-z]", term) and not re.fullmatch(r"fy\d+", term)
+    ))
+    relaxed = " OR ".join(terms[:8])
+    if len(rows) < min(5, limit) and len(terms) >= 2 and relaxed != effective_query_text:
+        fallback = conn.execute(
+            text(sql_str), {**params, "query_text": relaxed}
+        ).mappings().fetchall()
+        seen = {row["id"] for row in rows}
+        rows = [*rows, *(row for row in fallback if row["id"] not in seen)][:limit]
 
+    results: list[RetrievedChunk] = []
     for row in rows:
-        seen_ids.add(row["id"])
         results.append(
             RetrievedChunk(
                 id=row["id"],
@@ -197,71 +212,6 @@ def search_keyword(
                 search_type="keyword",
             )
         )
-
-    # If strict search returned fewer than 5 rows, run multi-term OR fallback
-    if len(results) < 5 and len(salient_keywords) >= 2:
-        or_expr = " | ".join(salient_keywords[:8])
-        or_where: list[str] = [
-            "dc.search_vector @@ to_tsquery('english', :or_expr)"
-        ]
-        or_params: dict[str, Any] = {
-            "or_expr": or_expr,
-            "limit": limit - len(results),
-        }
-        if ticker:
-            or_where.append("sd.ticker = :ticker")
-            or_params["ticker"] = ticker.upper()
-        if fiscal_year is not None:
-            or_where.append("sd.fiscal_year = :fiscal_year")
-            or_params["fiscal_year"] = fiscal_year
-
-        or_where_sql = f"WHERE {' AND '.join(or_where)}"
-        fallback_sql = f"""
-            SELECT 
-                dc.id,
-                dc.document_id,
-                dc.chunk_index,
-                dc.chunk_text,
-                dc.token_count,
-                dc.metadata,
-                sd.ticker,
-                sd.company_name,
-                sd.fiscal_year,
-                sd.filing_type,
-                sd.filing_date,
-                sd.source_url,
-                ts_rank_cd(dc.search_vector, to_tsquery('english', :or_expr)) AS rank
-            FROM document_chunks dc
-            JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
-            {or_where_sql}
-            ORDER BY rank DESC
-            LIMIT :limit;
-        """
-        try:
-            fallback_rows = conn.execute(text(fallback_sql), or_params).mappings().fetchall()
-            for row in fallback_rows:
-                if row["id"] not in seen_ids:
-                    seen_ids.add(row["id"])
-                    results.append(
-                        RetrievedChunk(
-                            id=row["id"],
-                            document_id=row["document_id"],
-                            chunk_index=row["chunk_index"],
-                            chunk_text=row["chunk_text"],
-                            token_count=row["token_count"],
-                            metadata=row["metadata"] or {},
-                            ticker=row["ticker"],
-                            company_name=row["company_name"],
-                            fiscal_year=row["fiscal_year"],
-                            filing_type=row["filing_type"],
-                            filing_date=row["filing_date"],
-                            source_url=row["source_url"],
-                            score=float(row["rank"]),
-                            search_type="keyword",
-                        )
-                    )
-        except SQLAlchemyError:
-            logger.debug("OR fallback query skipped")
 
     logger.debug("Keyword search returned %d candidates", len(results))
     return results[:limit]

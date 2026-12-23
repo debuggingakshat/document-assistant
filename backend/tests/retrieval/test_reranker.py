@@ -1,6 +1,7 @@
 """Unit tests for the two-stage financial cross-encoder reranker."""
 
 import uuid
+
 from app.retrieval.models import FusedChunk, RetrievedChunk
 from app.retrieval.reranker import FinancialCrossEncoderReranker
 
@@ -57,3 +58,18 @@ def test_cross_encoder_prioritizes_exact_table_and_year() -> None:
     assert len(reranked) == 2
     assert reranked[0].chunk.id == cand_b.chunk.id
     assert reranked[0].chunk.fiscal_year == 2024
+
+
+def test_fiscal_aliases_and_ranges():
+    reranker = FinancialCrossEncoderReranker()
+    earlier = _make_fused_chunk("Revenue", fiscal_year=2023)
+    later = _make_fused_chunk("Revenue", fiscal_year=2024)
+    for query in ("FY24", "FY2024", "latest 10-K"):
+        expected = (
+            later
+            if query != "latest 10-K"
+            else _make_fused_chunk("Revenue", fiscal_year=2025)
+        )
+        assert reranker.rerank(query, [earlier, expected])[0].chunk == expected.chunk
+    assert reranker.score_cross_features("2023 to 2024", earlier) == 0
+    assert reranker.score_cross_features("2023 to 2024", later) == 0
