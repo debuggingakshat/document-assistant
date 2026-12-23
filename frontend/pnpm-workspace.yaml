@@ -1,0 +1,2 @@
+# Seven days before newly published versions can enter the lockfile.
+minimumReleaseAge: 10080

@@ -19,10 +19,10 @@ The backend is organized into specialized engines with dedicated documentation:
 ```bash
 cd backend
 cp .env.example .env   # fill in real values
-uv sync
+uv sync --locked
 ```
 
-Configuration is managed centrally in `app/config.py`.
+See [clean checkout checks](../docs/guides/reproducibility.md) for the tested toolchain. Configuration is managed centrally in `app/config.py`.
 
 ### Run Development Server
 

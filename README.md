@@ -77,13 +77,15 @@ Ensure the following tools are installed on your machine:
    # Or via Homebrew:
    brew install uv
    ```
-4. **Node.js 20+ (LTS) & npm**:
+4. **Node.js 24.13.0 and pnpm 12.9.1**:
    ```bash
-   node --version  # Should be v20.x or v22.x
-   npm --version
+   node --version
+   pnpm --version
    ```
 
 ---
+
+For checks without credentials, follow the [clean checkout guide](docs/guides/reproducibility.md).
 
 ### 2. External Cloud Accounts & Free Credentials Needed
 
@@ -139,14 +141,14 @@ SUPABASE_ANON_KEY="<your-supabase-anon-key>"
 SUPABASE_SERVICE_ROLE_KEY="<your-supabase-service-role-key>"
 
 # Direct Postgres Connection URI (used by Alembic and SQLAlchemy)
-DATABASE_URL="postgresql://postgres:<your-db-password>@db.<your-project-ref>.supabase.co:5432/postgres"
+DATABASE_URL="postgresql+psycopg://postgres:<your-db-password>@db.<your-project-ref>.supabase.co:5432/postgres"
 
 # Google AI Studio Gemini API Keys (comma-separated for dual-key failover)
 GEMINI_API_KEY="AIzaSyYourFirstKey,AIzaSyYourSecondKey"
 LLM_PROVIDER="gemini"
-LLM_MODEL="gemini-3-flash-preview"
+LLM_MODEL="gemini-3.5-flash-lite"
 
-# Embeddings (Google AI Studio 768-dim model: 100% free, <90MB RAM footprint)
+# Embeddings (Google AI Studio, 768 dimensions)
 EMBEDDING_PROVIDER="google"
 EMBEDDING_MODEL="gemini-embedding-001"
 EMBEDDING_DIMENSIONS=768
@@ -188,8 +190,8 @@ Open a second terminal window:
 ```bash
 cd frontend
 
-# 1. Install frontend npm dependencies
-npm install
+# 1. Install locked frontend dependencies
+pnpm install --frozen-lockfile
 
 # 2. Configure environment variables
 cat << EOF > .env
@@ -199,7 +201,7 @@ VITE_SUPABASE_ANON_KEY="<your-supabase-anon-key>"
 EOF
 
 # 3. Start the Vite development server
-npm run dev
+pnpm run dev
 ```
 
 Open your browser to `http://localhost:5173`:
@@ -276,7 +278,7 @@ uv run python -m scripts.smoke_test_client_brief --live --quick
 Validates TypeScript type safety and minified production asset bundling:
 ```bash
 cd frontend
-npm run build
+pnpm run build
 ```
 *Expected Output: `built in ~300ms` with zero errors.*
 
@@ -433,4 +435,4 @@ document-assistant/
 <a id="license"></a>
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

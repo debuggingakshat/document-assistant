@@ -1,6 +1,8 @@
 {
   "name": "document-assistant-frontend",
   "private": true,
+  "packageManager": "pnpm@12.9.1",
+  "engines": { "node": "24.x" },
   "version": "0.0.0",
   "type": "module",
   "scripts": {

@@ -19,29 +19,29 @@ Web client for **Document Assistant**, the AI equity research copilot for **Meri
 
 ### Prerequisites
 
-- Node.js 18+ (Node 20+ recommended)
-- npm or pnpm
+- Node.js 24.13.0
+- pnpm 12.9.1
 
 ### Setup
 
 ```bash
 cd frontend
 cp .env.example .env   # Verify VITE_API_BASE_URL and Supabase credentials
-npm install
+pnpm install --frozen-lockfile
 ```
 
 ### Environment Variables
 
 | Variable | Description |
 | --- | --- |
-| `VITE_API_BASE_URL` | Base URL of FastAPI backend (default: `http://localhost:8000`) |
+| `VITE_API_BASE_URL` | Base URL of FastAPI backend (example: `http://localhost:8000`) |
 | `VITE_SUPABASE_URL` | Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anonymous / public browser key |
 
 ### Development Server
 
 ```bash
-npm run dev
+pnpm run dev
 ```
 
 App runs at: `http://localhost:5173`
@@ -78,8 +78,8 @@ frontend/src/
 
 ```bash
 # Type check and production build
-npm run build
+pnpm run build
 
 # Linting
-npm run lint
+pnpm run lint
 ```

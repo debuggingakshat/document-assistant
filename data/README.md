@@ -42,7 +42,7 @@ data/
 
 2. **Clean & Convert to Markdown**:
    ```bash
-   uv run python data/convert_to_markdown.py
+   uv run --project backend --locked --group ingest python data/convert_to_markdown.py
    ```
    The cleaner uses row and column spans to align values with their headers before removing spacers. Empty financial cells stay empty. Split currency symbols, percentages and parentheses are joined within a column. Docling converts the normalized HTML into Markdown.
 

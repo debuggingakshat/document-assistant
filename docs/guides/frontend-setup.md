@@ -2,28 +2,21 @@
 
 This project uses a Vite + React SPA because the frontend is an internal tool that mainly needs fast iteration, authenticated app flows, and a clean connection to the FastAPI backend. We do not need the extra server-rendering, SEO, or full-stack routing features that Next.js is optimized for.
 
-## Init (from empty `frontend/`)
-
-```bash
-cd frontend
-pnpm create vite . --template react-ts
-pnpm install
-pnpm add react-router-dom @supabase/supabase-js
-pnpm add -D tailwindcss @tailwindcss/vite
-pnpm dlx shadcn@latest init
-```
+See the [clean checkout guide](reproducibility.md) for versions and offline checks.
 
 ## Run
 
 ```bash
 cd frontend
-pnpm install
+pnpm install --frozen-lockfile
+cp .env.example .env  # Fill in the API URL and public Supabase settings
 pnpm dev
 ```
 
 ## Check
 
 ```bash
-pnpm tsc --noEmit
+pnpm exec tsc --noEmit
 pnpm lint
+pnpm build
 ```

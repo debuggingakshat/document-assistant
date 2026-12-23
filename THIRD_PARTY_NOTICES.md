@@ -1,0 +1,8 @@
+# Distribution notes
+
+The [MIT license](LICENSE) covers project code. Keep [the backend copy](backend/LICENSE) identical for wheel builds. Preserve the original copyright notice. The repository uses Meridian Research as the demo identity. The copyright line is unchanged pending owner confirmation.
+
+- The frontend build emits `third-party-licenses.md` for bundled JavaScript, including React, Supabase, Lucide and KaTeX. It also emits `stylesheet-licenses.txt` with the installed Geist font license (SIL OFL 1.1) and Tailwind CSS, tw-animate-css and shadcn notices. Ship both files with the static site. The react-remove-scroll-bar 2.3.8 package declares MIT but omits the license text. The build copies its [upstream license](https://github.com/theKashey/react-remove-scroll-bar/blob/master/LICENSE) from [public](frontend/public/react-remove-scroll-bar-LICENSE.txt).
+- The backend wheel declares its dependencies separately. Retain the installed distributions’ license files when redistributing an environment. Exact resolutions are in [uv.lock](backend/uv.lock) and [pnpm-lock.yaml](frontend/pnpm-lock.yaml).
+- Company names, Gemini branding and filing contents have separate provenance. The repository contains a Gemini logo and Meridian artwork. Original artwork permissions and trademark clearance have not been established here. Verify permissions before reusing those assets.
+- [Filing metadata](data/filings.json) identifies SEC sources. The local corpus includes issuer-authored material. Check applicable rights before redistributing it. Provider terms apply separately to hosted model and embedding services.
