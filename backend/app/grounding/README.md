@@ -15,7 +15,9 @@ In strict mode an error replaces the draft with a withholding message. The publi
 
 The validator compares common qualifiers immediately before figures, including approximate values, strict inequalities and inclusive bounds. An exact figure may be described as approximate at the same value. An estimate cannot establish an exact figure. A quoted excerpt cannot drop a recognized leading qualifier. The validator also checks trailing qualifiers such as “or more” and “or less”. It keeps both endpoints of common financial ranges together, including “between 10% and 12%” and “$100–120 million”. Excerpts must retain both endpoints and any recognized trailing bound. An estimated range cannot support an exact range. The check recognizes estimates before “between” or “from”, within a range or after it. It treats these estimates as applying to the range as a whole. Other bounds must match in meaning and position. Indirect wording and complex ranges still need review.
 
-## Range currencies and quoted units
+## Currency symbols and quoted units
+
+For individual figures, explicit currency symbols must agree in prose and in the selected row and year of a table. A matching amount in another cell cannot override a conflicting symbol. Missing symbols remain compatible because filings often omit repeated symbols. Check the filing heading before inferring a currency.
 
 For ranges, the validator compares currency symbols at both endpoints. A single symbol applies to both, so “€10–12 million” can support “€10 million to €12 million”. A range without a symbol cannot establish a specific currency. This check covers $, €, £ and ¥ symbols, without resolving currency codes or converting amounts. Numeric excerpts must retain recognized units such as “million” and “bps” even for individual figures.
 

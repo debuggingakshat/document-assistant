@@ -1317,3 +1317,34 @@ def test_quote_cannot_drop_financial_unit(excerpt, unit):
     answer = _quote(passage, excerpt)
     answer.answer = f"Guidance was {excerpt} [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("€100 million", "$100 million", False),
+    ("¥100", "£100", False),
+    ("£ 100 billion", "£100 billion", True),
+    ("about €100 million", "roughly $100 million", False),
+    ("at least £100", "£100 or more", True),
+    ("-$100", "-€100", False),
+    ("(€100)", "-€100", True),
+    ("€100 million or $200 million", "$100 million", False),
+])
+def test_individual_currency(source, claim, valid):
+    passage = _make_passage(text=f"Revenue was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Revenue was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("table", [
+    "| Metric | 2024 | 2023 |\n| Revenue | €100 | $100 |",
+    "Revenue, 2024 = €100. Revenue, 2023 = $100.",
+    "| Metric | 2024 |\n| Revenue | €100 |\n| Operating income | $100 |",
+    "Revenue, 2024 = €100. Operating income, 2024 = $100.",
+])
+@pytest.mark.parametrize(("amount", "valid"), [("$100", False), ("€100", True)])
+def test_currency_matches_selected_row_and_year(table, amount, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Revenue was {amount} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

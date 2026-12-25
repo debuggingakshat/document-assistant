@@ -223,7 +223,16 @@ def _trailing(match: re.Match[str]) -> str | None:
     return suffix.lastgroup if suffix else None
 
 
-def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]]:
+def _currency(match: re.Match[str]) -> str:
+    return (match["currency"] or "").strip()
+
+
+def _compatible_currency(claim: str, source: str) -> bool:
+    # Filing tables often omit repeated symbols. Reject explicit conflicts.
+    return not claim or not source or claim == source
+
+
+def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
     values = []
     table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
     matches = list(_AMOUNT.finditer(text))
@@ -255,6 +264,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]
                 _SCALE.get(unit, unit),
                 movement,
                 pair or (bound.lastgroup if bound else _trailing(match)),
+                _currency(match),
             )
         )
     return values
@@ -291,6 +301,7 @@ def _matches_column(
     number: str,
     unit: str,
     bound: str | None,
+    currency: str,
 ) -> bool:
     """Require a matching row and, for dated claims, one explicit year column."""
     column = None
@@ -340,10 +351,11 @@ def _matches_column(
                 candidates = [cells[column]]
             if any(
                 _loss_amount(n, cells[0]) == number
+                and _compatible_currency(currency, symbol)
                 and _compatible_bound(bound, cell_bound)
                 and (u == unit or (not u and unit not in {"%", "bps"}))
                 for cell in candidates
-                for n, u, _, cell_bound in _amounts(cell, claim=False)
+                for n, u, _, cell_bound, symbol in _amounts(cell, claim=False)
             ):
                 return True
     return False
@@ -367,11 +379,14 @@ def _matches_flattened(
     number: str,
     unit: str,
     bound: str | None,
+    currency: str,
 ) -> bool:
     cells = list(_FLAT_CELL.finditer(quote))
     if not cells:
         return True
     for cell in cells:
+        if not _compatible_currency(currency, _currency(cell)):
+            continue
         label, period = cell.group(1, 2)
         cell_bound = next((key for key in _QUALIFIER.groupindex if cell[key]), None)
         if not _compatible_bound(bound, cell_bound or _trailing(cell)):
@@ -467,7 +482,9 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
     years = _amount_years(statement, len(figures))
     if not years:
         return False
-    for (number, unit, movement, bound), year in zip(figures, years, strict=True):
+    for (number, unit, movement, bound, currency), year in zip(
+        figures, years, strict=True
+    ):
         for quote in quotes:
             if bool(_NEGATED.search(statement)) != bool(_NEGATED.search(quote)):
                 continue
@@ -478,8 +495,11 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                     continue
             amounts = {
                 (n, u)
-                for n, u, direction, source_bound in _amounts(quote, claim=False)
-                if _compatible_bound(bound, source_bound)
+                for n, u, direction, source_bound, symbol in _amounts(
+                    quote, claim=False
+                )
+                if _compatible_currency(currency, symbol)
+                and _compatible_bound(bound, source_bound)
                 and (not movement or not direction or movement == direction)
             }
             # A loss row may display unsigned magnitudes. The row checks below
@@ -493,10 +513,12 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                 for n in numbers
             ):
                 continue
-            if not _matches_flattened(statement, quote, year, number, unit, bound):
+            if not _matches_flattened(
+                statement, quote, year, number, unit, bound, currency
+            ):
                 continue
             if "|" in quote and not _matches_column(
-                statement, quote, year, number, unit, bound
+                statement, quote, year, number, unit, bound, currency
             ):
                 continue
             if re.search(r"\brevenues?\b", statement, re.IGNORECASE):
