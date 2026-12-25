@@ -141,8 +141,10 @@ _LABEL = r"\[\^[0-9]{1,10}\]"
 _CLAIM_BOUNDARY = re.compile(
     r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
     r"|(?P<citation>(?P<style>\*{1,2}|_{1,2})"
-    rf"{_LABEL}(?:[ \t]*{_LABEL})*(?P=style)|{_LABEL})"
-    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
+    rf"{_LABEL}(?:,?[ \t]*{_LABEL})*(?P=style)|{_LABEL})"
+    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+"
+    # A comma followed by another citation belongs to the same claim.
+    rf"|,(?![ \t]*(?:\*{{1,2}}|_{{1,2}})?{_LABEL})\s+)",
     re.IGNORECASE,
 )
 
