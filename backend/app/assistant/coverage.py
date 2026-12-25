@@ -130,7 +130,7 @@ def _group_filings(question: str) -> set[int]:
 def comparison_gaps(
     question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
 ) -> list[str]:
-    from app.grounding.evidence import inline_markers
+    from app.grounding.evidence import inline_markers, states_evidence_gap
 
     periods: dict[str, set[str]] = {}
     endpoints: set[str] = set()
@@ -171,6 +171,8 @@ def comparison_gaps(
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
+        # A cited question or evidence gap does not answer the comparison.
+        unanswered = "?" in part or states_evidence_gap(part.replace("**", ""))
         named = covered_tickers(part)
         local_years = {}
         for marker in inline_markers(part):
@@ -189,6 +191,10 @@ def comparison_gaps(
                 continue
             if urgency:
                 years[issuer].add(citation.fiscal_year)
+            # The cited years remain observable even without a trend conclusion.
+            if unanswered:
+                continue
+            if urgency:
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
@@ -210,7 +216,6 @@ def comparison_gaps(
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
         if (
             urgency
-            and "?" not in part
             and not re.search(
                 r"\b(?:whether|unclear|cannot|inconclusive)\b", part, re.IGNORECASE
             )

@@ -60,13 +60,17 @@ def inline_markers(text: str) -> set[str]:
     }
 
 
+def states_evidence_gap(text: str) -> bool:
+    return bool(_NO_EVIDENCE.search(text))
+
+
 def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) -> bool:
     """Identify likely issuer assertions without treating every example as a filing."""
     figure = bool(_FIGURE.search(text))
     metric = bool(_METRIC.search(text))
     reported = bool(_REPORTED.search(text))
 
-    if refusal and not figure and _NO_EVIDENCE.search(text):
+    if refusal and not figure and states_evidence_gap(text):
         return False
     if text.endswith("?") and not figure:
         return False

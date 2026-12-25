@@ -627,6 +627,10 @@ def test_uncited_comparison_abstention_keeps_original_message():
     ("Apple reported capex", "NVDA"),
     ("NVIDIA reported capex", "AAPL"),
     ("Apple and NVIDIA reported capex", None),
+    ("Apple reported capex [^1]. Did NVIDIA report capex?", "NVDA"),
+    ("Apple reported capex [^1]. I cannot confirm NVIDIA capex", "NVDA"),
+    ("Apple reported capex [^1]. NVIDIA capex was not disclosed", "NVDA"),
+    ("Apple reported capex [^1]. NVIDIA reported capex despite uncertainty", None),
 ])
 def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, missing):
     passages = [source("Apple reported capex."), source("NVIDIA reported capex.")]
