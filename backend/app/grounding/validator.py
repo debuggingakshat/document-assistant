@@ -2,7 +2,7 @@
 
 import re
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -192,7 +192,7 @@ class GroundingValidator:
         verified: list[CitationItem] = []
         invalid: list[CitationItem] = []
         errors: list[str] = []
-        hints: list[str] = []
+        source_hints: dict[str, list[str]] = defaultdict(list)
 
         failures: Counter[str] = Counter()
         counts = Counter(c.citation_label for c in answer.citations)
@@ -200,26 +200,26 @@ class GroundingValidator:
         for cit in answer.citations:
             label = cit.citation_label
             if not valid_label(label):
-                hints.append("Use a positive integer label like [^1] in both the answer and citation item.")
+                source_hints.setdefault("Use a positive integer label like [^1] in both the answer and citation item.", {})
                 errors.append("Invalid citation label.")
                 failures["invalid_label"] += 1
                 invalid.append(cit)
                 continue
             if counts[label] > 1:
                 errors.append(f"Duplicate citation definition for {label}.")
-                hints.append(f"{label}: keep one definition per label. Give distinct sources distinct markers.")
+                source_hints["keep one definition per label. Give distinct sources distinct markers."].append(label)
                 failures["duplicate_label"] += 1
                 invalid.append(cit)
                 continue
             if label not in markers:
                 errors.append(f"Unused citation definition for {label}.")
-                hints.append(f"{label}: remove the unused definition or cite it beside the claim it supports.")
+                source_hints["remove the unused definition or cite it beside the claim it supports."].append(label)
                 failures["unused_label"] += 1
                 invalid.append(cit)
                 continue
 
             if cit.chunk_id not in passage_map:
-                hints.append(f"{label}: check chunk ID against the supplied passages.")
+                source_hints["check chunk ID against the supplied passages."].append(label)
                 msg = f"Citation {cit.citation_label} references non-existent chunk ID {cit.chunk_id}."
                 errors.append(msg)
                 failures["unknown_chunk"] += 1
@@ -230,7 +230,7 @@ class GroundingValidator:
 
             # Validate company/ticker consistency
             if cit.ticker.upper() != passage.ticker.upper():
-                hints.append(f"{label}: check issuer against the cited chunk.")
+                source_hints["check issuer against the cited chunk."].append(label)
                 msg = (
                     f"Citation {cit.citation_label} ticker mismatch: "
                     f"claimed {cit.ticker}, actual {passage.ticker}."
@@ -241,7 +241,7 @@ class GroundingValidator:
                 continue
 
             if cit.fiscal_year != passage.fiscal_year:
-                hints.append(f"{label}: check filing year, not the comparison column year.")
+                source_hints["check filing year, not the comparison column year."].append(label)
                 errors.append(f"Citation {cit.citation_label} filing year mismatch.")
                 failures["filing_year_mismatch"] += 1
                 invalid.append(cit)
@@ -250,7 +250,7 @@ class GroundingValidator:
             cit = _table_excerpt(passage, cit)
             failure = _quote_failure(passage.text, cit.snippet)
             if failure:
-                hints.append(f"{label}: {_EXCERPT_HINTS[failure]}")
+                source_hints[_EXCERPT_HINTS[failure]].append(label)
                 errors.append(
                     f"Citation {cit.citation_label} snippet does not match the cited chunk."
                 )
@@ -276,6 +276,18 @@ class GroundingValidator:
             if scale:
                 section = f"{section} · In {scale}" if section else f"In {scale}"
             verified.append(cit.model_copy(update={"section": section}))
+
+        # Bound examples per correction without dropping less frequent failures.
+        hints = []
+        for advice, markers_for_advice in source_hints.items():
+            labels = list(dict.fromkeys(markers_for_advice))
+            if not labels:
+                hints.append(advice)
+                continue
+            examples = " ".join(labels[:5])
+            if len(labels) > 5:
+                examples += f" and {len(labels) - 5} more"
+            hints.append(f"{examples}: {advice}")
 
         # One count per rejected definition. Error strings can contain private inputs.
         if failures:

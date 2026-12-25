@@ -2079,3 +2079,25 @@ def test_inline_retry_caps_distinct_hints_in_encounter_order():
     assert len(result.correction_hints) == 5
     assert "MSFT" in result.correction_hints[0]
     assert "NVDA" in result.correction_hints[-1]
+
+
+@pytest.mark.parametrize("count", [2, 5, 50])
+def test_repeated_source_repairs_preserve_other_guidance_and_counts(count):
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    item = answer.citations[0]
+    answer.citations = [
+        item.model_copy(update={"citation_label": f"[^{i}]", "ticker": "private"})
+        for i in range(1, count + 1)
+    ] + [item.model_copy(update={"citation_label": "[^90]", "fiscal_year": 2023})]
+    answer.answer = "See " + "".join(c.citation_label for c in answer.citations) + "[^91]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.citation_failures == {"issuer_mismatch": count, "filing_year_mismatch": 1}
+    assert len(result.invalid_citations) == count + 1
+    issuer, year, missing = result.correction_hints
+    assert issuer.count("[^") == min(5, count)
+    assert "check issuer" in issuer and "private" not in issuer
+    assert ("45 more" in issuer) == (count == 50)
+    assert "[^90]: check filing year" in year
+    assert "[^91]: add a matching citation item" in missing
