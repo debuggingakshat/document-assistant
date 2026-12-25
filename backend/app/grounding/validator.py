@@ -16,6 +16,7 @@ from app.grounding.evidence import (
     cropped_qualification,
     evidence_errors,
     inline_markers,
+    missing_table_currency,
     valid_label,
 )
 from app.retrieval.models import RetrievedPassage
@@ -82,10 +83,27 @@ def _contains_quote(text: str, snippet: str) -> bool:
         pattern = r"(?<![$€£¥])(?<![$€£¥] )" + pattern
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
-    return any(
-        not cropped_qualification(source[max(0, m.start() - 100):m.start()], quote, source[m.end():m.end()+100])
-        for m in re.finditer(pattern, source)
-    )
+    table = "|" in quote or re.search(r", 20\d\d = ", quote)
+    words = [m.start() for m in re.finditer(r"\S+", text)] if table else []
+    found = False
+    for match in re.finditer(pattern, source):
+        start, end = match.span()
+        if cropped_qualification(
+            source[max(0, start - 100):start], quote, source[end:end + 100]
+        ):
+            continue
+        if table:
+            # Recover original line breaks after whitespace-normalized matching.
+            offset = source[:start].count(" ")
+            position = words[offset] + start - source.rfind(" ", 0, start) - 1
+            prefix = text[:position]
+            first_line = text[position:].partition("\n")[0]
+            if missing_table_currency(prefix, quote, first_line):
+                return False
+        found = True
+        if not table:
+            break
+    return found
 
 
 def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> CitationItem:

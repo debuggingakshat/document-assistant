@@ -1419,3 +1419,41 @@ def test_table_currency_scope(table, valid):
     answer = _quote(passage, table)
     answer.answer = "Revenue was USD 100 in FY2024 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("prefix", "excerpt"), [
+    ("Amounts in EUR:\n", "| Metric | 2024 |\n| Revenue | 100 |"),
+    ("Amounts in EUR:\n", "Revenue, 2024 = 100."),
+    ("Amounts in EUR:\n", "Revenue,  2024 = 100."),
+    ("| Metric (EUR) | 2024 |\n", "| Revenue | 100 |"),
+    ("| Metric | 2024 |\n| Results (EUR) | |\n", "| Revenue | 100 |"),
+    ("Amounts in EUR:\nOther, 2024 = 50. ", "Revenue, 2024 = 100."),
+])
+def test_quote_requires_table_currency_heading(prefix, excerpt):
+    passage = _make_passage(text=prefix + excerpt.replace("  ", " "))
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was USD 100 [^1]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.invalid_citations
+
+
+@pytest.mark.parametrize("prefix", [
+    "Amounts in EUR:\n\n",
+    "Prior figures used EUR.\n",
+    "| Metric (EUR) | 2023 |\n| Revenue | 80 |\n",
+])
+def test_previous_currency_heading_does_not_block_new_table(prefix):
+    excerpt = "| Metric | 2024 |\n| Revenue | 100 |"
+    passage = _make_passage(text=prefix + excerpt)
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was USD 100 in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_repeated_row_cannot_hide_currency_heading():
+    row = "Revenue, 2024 = 100."
+    passage = _make_passage(text=f"{row}\n\nAmounts in EUR:\n{row}")
+    answer = _quote(passage, row)
+    answer.answer = "Revenue was USD 100 [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

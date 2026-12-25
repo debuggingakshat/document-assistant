@@ -403,6 +403,35 @@ _FLAT_HEADING = re.compile(
 )
 
 
+def missing_table_currency(prefix: str, excerpt: str, first_line: str) -> bool:
+    """Check the local heading without adding other rows to a citation."""
+    if "|" not in excerpt:
+        if not _FLAT_CELL.search(excerpt):
+            return False
+        headings = _FLAT_HEADING.findall(prefix.rsplit("\n\n", 1)[-1])
+        return bool(headings and _table_currency(headings[-1]))
+
+    # A new year header starts a new table, even without a blank line.
+    def year_header(line: str) -> bool:
+        return any(_YEAR.fullmatch(cell.strip(" *\t")) for cell in line.split("|")[1:])
+
+    new_table = year_header(first_line)
+    for line in reversed(prefix.rstrip(" \t").splitlines()):
+        line = line.strip(" *\t")
+        if "|" not in line:
+            return line.endswith(":") and bool(_table_currency(line))
+        if new_table:
+            return False
+        cells = line.strip("|").split("|")
+        if year_header(line):
+            if _table_currency(cells[0]):
+                return True
+            new_table = True
+        elif not any(cell.strip() for cell in cells[1:]) and _table_currency(cells[0]):
+            return True
+    return False
+
+
 def _matches_flattened(
     statement: str,
     quote: str,
