@@ -1757,3 +1757,61 @@ def test_actual_excerpt_after_forecast_section():
     answer = _quote(passage, row)
     answer.answer = "Reported revenue was $80 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("source", [
+    "Projected revenue was $100 million.",
+    "Revenue is expected to reach $100 million.",
+    "Management forecasts revenue of $100 million.",
+    "Revenue guidance was $100 million.",
+    "We anticipate revenue of $100 million.",
+    "Revenue will be $100 million.",
+    "Revenue was $100 million (forecast).",
+    "Revenue is projected to be $100 million and expenses $50 million.",
+])
+def test_prose_forecast_is_not_reported_revenue(source):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = "Reported revenue was $100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "excerpt"), [
+    ("Projected revenue was $100 million.", "revenue was $100 million"),
+    ("We expect revenue of $100 million.", "revenue of $100 million"),
+    ("Revenue guidance was $100 million.", "$100 million"),
+    ("Revenue was $100 million (forecast).", "Revenue was $100 million"),
+])
+def test_numeric_excerpt_cannot_hide_forecast(source, excerpt):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was $100 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).invalid_citations
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("Projected revenue was $100 million.", "Projected revenue was $100 million", True),
+    ("Revenue was $100 million.", "Projected revenue was $100 million", False),
+    ("Revenue was $100 million, above expectations.", "Revenue was $100 million", True),
+    ("Revenue was $100 million as expected.", "Revenue was $100 million", True),
+    ("Revenue guidance was $100 million but revenue was $80 million.", "Revenue was $80 million", True),
+    ("Revenue guidance was $100 million but revenue was $80 million.", "Revenue was $100 million", False),
+    ("Revenue was $100 million. We forecast revenue of $80 million.", "Revenue was $100 million", True),
+])
+def test_prose_forecast_scope(source, claim, valid):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = f"{claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "excerpt"), [
+    ("Revenue was $80 million. Forecast revenue was $100 million.", "Revenue was $80 million."),
+    ("We expect revenue of $100 million. Revenue was $80 million.", "Revenue was $80 million."),
+    ("We forecast $100 million but revenue was $80 million.", "revenue was $80 million."),
+])
+def test_actual_excerpt_next_to_forecast(source, excerpt):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was $80 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid

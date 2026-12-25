@@ -554,8 +554,10 @@ def missing_table_context(prefix: str, excerpt: str, first_line: str) -> bool:
             ):
                 return True
             new_table = True
-        elif not section_seen and cells[0].strip() and not any(
-            cell.strip() for cell in cells[1:]
+        elif (
+            not section_seen
+            and cells[0].strip()
+            and not any(cell.strip() for cell in cells[1:])
         ):
             # Only the nearest section applies. Still check the table header.
             if _required_heading(cells[0]):
@@ -619,6 +621,17 @@ _CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|\s+(?:but|while|whereas)\s+", re.IGNOR
 _NEGATED = re.compile(r"\b(?:not(?! only\b)|never)\b|n['’]t\b", re.IGNORECASE)
 
 
+_PROJECTION = re.compile(
+    r"\b(?:forecast(?:s|ed)?|projected|projections?|guidance|outlook|"
+    r"expects?|anticipate[sd]?|will)\b|(?<!as )\bexpected\b",
+    re.IGNORECASE,
+)
+_TRAILING_PROJECTION = re.compile(
+    r"^[\s,]*(?:\(\s*)?(?:forecast(?:ed)?|projected|expected|guidance)\b",
+    re.IGNORECASE,
+)
+
+
 def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
     """Reject excerpts that drop a qualifier or cut a range in half."""
     window = prefix + excerpt + suffix
@@ -642,6 +655,15 @@ def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
         before = (lead + excerpt[: first.start()]).rstrip(" *")
         original = _leading_bound(before)
         if original and original.start() < len(lead):
+            return True
+    if "|" not in excerpt and not _FLAT_CELL.search(excerpt):
+        if _PROJECTION.search(lead) and _amounts(_contexts(excerpt)[0], claim=True):
+            return True
+        if (
+            not excerpt.endswith((".", "!", "?", ";"))
+            and _TRAILING_PROJECTION.match(suffix)
+            and _amounts(_contexts(excerpt)[-1], claim=True)
+        ):
             return True
     if not _NEGATED.search(lead):
         return False
@@ -697,6 +719,10 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
             if bool(_NEGATED.search(statement)) != bool(_NEGATED.search(quote)):
                 continue
             if "|" not in quote and not _FLAT_CELL.search(quote):
+                if bool(_PROJECTION.search(statement)) != bool(
+                    _PROJECTION.search(quote)
+                ):
+                    continue
                 if not compatible_subjects(statement, quote):
                     continue
                 if year and _YEAR.search(quote) and year not in _YEAR.findall(quote):

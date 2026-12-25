@@ -29,6 +29,10 @@ The validator matches percent with %, percentage points with pp, and basis point
 
 The validator recognizes “thousand” and the abbreviation K. It treats a standalone 10K as a possible filing reference while retaining $10K and range endpoints. For Markdown and flattened tables, the validator checks the scale of the selected row and period. An explicit cell unit takes precedence over the row label, which takes precedence over the local heading. A change from millions to billions in a later table therefore matters even when both tables report the same digits. These checks compare reported units without converting values.
 
+## Forecasts in prose
+
+For numerical prose claims, the validator compares direct forecast language in the claim and cited clause. A projection can support a clearly labeled projection. It cannot establish reported revenue. The validator checks for omitted forecast wording within the same 100-character context used for other qualifiers. Mixed clauses and indirect predictions still need review.
+
 ## Units in year columns
 
 A Markdown year header can include a parenthesized rate, currency code or scale, such as `FY2024 (%)` or `2023 (EUR millions)`. Keep the header in the excerpt. A cell’s explicit unit takes precedence, followed by its column and then its row context. Dated claims require a unique year and a matching row width. For reported figures, the validator accepts actual or reported year labels such as `2024A` and `FY2024 (Actual)`. It excludes recognized forecast columns such as `2024E`, `2024F` and `2024 (forecast)`, including for undated claims. Forecast captions, section labels and row labels also prevent projected values from supporting reported results in Markdown and flattened tables. Keep these labels in the excerpt. A later actuals section can supply reported figures. This check does not validate projections or interpret arbitrary multi-level headers.
