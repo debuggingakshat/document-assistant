@@ -2139,3 +2139,19 @@ def test_partner_exception_stops_at_ambiguous_or_additional_claims(claim):
     result = GroundingValidator().validate(answer, [passage], phase="publication")
     assert not result.is_valid
     assert result.failure_reason == "inline"
+
+
+@pytest.mark.parametrize(("claim", "source_text", "valid"), [
+    ("Microsoft Corp. and NVIDIA", "Microsoft Corp. and NVIDIA", True),
+    ("Alphabet, Inc. and NVIDIA", "Alphabet, Inc. and NVIDIA", True),
+    ("Microsoft Corp., Alphabet Inc., and NVIDIA", "Microsoft Corp., Alphabet Inc., and NVIDIA", True),
+    ("Microsoft Corp.", "Microsoft Corp. and NVIDIA", False),
+    ("Microsoft Corp.", "Microsoft Corp. Sales rose.", True),
+])
+def test_dotted_partner_names_preserve_statement_boundaries(claim, source_text, valid):
+    passage = _make_passage(text=f"Apple reported contracts with {source_text}".rstrip(".") + ".")
+    excerpt = f"Apple reported contracts with {claim}".rstrip(".") + "."
+    answer = _quote(passage, excerpt)
+    answer.answer = f"{excerpt[:-1]} [^1]."
+    result = GroundingValidator().validate(answer, [passage], phase="publication")
+    assert result.is_valid is valid

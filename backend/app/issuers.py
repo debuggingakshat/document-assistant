@@ -25,7 +25,14 @@ def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
 
 
-_PARTNER_NAME = r"(\w+)\b(?:,?\s+(?:corporation|corp|incorporated|inc|llc)\b)?"
+# Keep "Corp. and" together without merging the next independent sentence.
+_SUFFIX_CONTINUATION = r"(?!(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]+(?i:and)\b)"
+CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
+QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
+
+_PARTNER_NAME = (
+    r"(\w+)\b(?:,?\s+(?:corporation|incorporated|llc|(?:corp|inc)\b(?:\.(?=,|\s+and\b))?)(?!\w))?"
+)
 _COUNTERPARTY = re.compile(
     r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+" + _PARTNER_NAME,
     re.IGNORECASE,

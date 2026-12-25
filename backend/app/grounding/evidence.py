@@ -8,7 +8,12 @@ from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
-from app.issuers import covered_tickers, terminal_partner_reporter
+from app.issuers import (
+    CLAIM_BREAK,
+    QUOTE_BREAK,
+    covered_tickers,
+    terminal_partner_reporter,
+)
 from app.retrieval.models import RetrievedPassage
 
 FIGURE_ERROR = "A reported figure lacks support in its cited excerpt."
@@ -816,7 +821,7 @@ def scaled_quote(section: str | None, quote: str) -> str:
 
 def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
     unsupported = set()
-    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
+    for part in re.split(r"\n+|" + CLAIM_BREAK, text):
         labels = inline_markers(part)
         quotes = [snippets[label] for label in labels if label in snippets]
         if quotes and not supports_figures(_MARKER.sub("", part), quotes):
@@ -924,7 +929,7 @@ def is_causal_gap(statement: str) -> bool:
 def _sentences(text: str) -> set[str]:
     return {
         " ".join(sentence.strip(' -*".“”').split()).casefold()
-        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)
+        for sentence in re.split(QUOTE_BREAK, text)
     }
 
 
@@ -987,7 +992,7 @@ def evidence_errors(
     inline_hints: list[str] = []
     causal_markers: set[str] = set()
     claims = _checked_calculation(answer.answer, sources)
-    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", claims):
+    for part in re.split(r"\n+|" + CLAIM_BREAK, claims):
         statement = _MARKER.sub("", part).strip()
         plain = statement.replace("**", "")
         labels = inline_markers(part) & sources.keys()
