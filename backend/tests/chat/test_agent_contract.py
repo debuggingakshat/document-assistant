@@ -627,6 +627,12 @@ def test_uncited_comparison_abstention_keeps_original_message():
     ("Apple reported capex", "NVDA"),
     ("NVIDIA reported capex", "AAPL"),
     ("Apple and NVIDIA reported capex", None),
+    ("Apple reported capex, but NVIDIA capex was not disclosed", "both"),
+    ("Did Apple report capex [^1] while NVIDIA capex was not disclosed?", "both"),
+    ("Apple reported capex [^2], but NVIDIA capex was not disclosed", "both"),
+    ("Apple reported capex [^1], but NVIDIA capex was not disclosed", "NVDA"),
+    ("I cannot confirm NVIDIA capex [^2], whereas Apple reported capex", "NVDA"),
+    ("NVIDIA reported capex [^2] while Apple capex was not disclosed", "AAPL"),
     ("Apple reported capex [^1]. Did NVIDIA report capex?", "NVDA"),
     ("Apple reported capex [^1]. I cannot confirm NVIDIA capex", "NVDA"),
     ("Apple reported capex [^1]. NVIDIA capex was not disclosed", "NVDA"),
@@ -654,7 +660,9 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
     )
     assert validation.is_valid
     assert answer.has_sufficient_evidence is (missing is None)
-    if missing:
-        assert f"{missing} (capital expenditures)" in answer.answer
+    if missing == "both":
+        assert answer.answer.endswith("AAPL (capital expenditures), NVDA (capital expenditures).")
+    elif missing:
+        assert answer.answer.endswith(f"Missing cited support for {missing} (capital expenditures).")
     else:
         assert answer.answer == draft.answer

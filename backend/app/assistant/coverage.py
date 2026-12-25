@@ -1,6 +1,7 @@
 """Conservative checks for explicit filing comparisons."""
 
 import re
+from collections.abc import Iterator
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
@@ -127,10 +128,27 @@ def _group_filings(question: str) -> set[int]:
     return set()
 
 
+def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
+    from app.grounding.evidence import states_evidence_gap
+
+    for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
+        gap = states_evidence_gap(sentence.replace("**", ""))
+        if "?" in sentence or not gap:
+            yield sentence, "?" in sentence
+            continue
+        # Keep citations local. An unnamed fragment may still be part of the gap.
+        clauses = re.split(r",?\s+(?:but|whereas|while)\s+", sentence, flags=re.IGNORECASE)
+        if len(clauses) == 2 and all(covered_tickers(clause) for clause in clauses):
+            for clause in clauses:
+                yield clause, states_evidence_gap(clause.replace("**", ""))
+        else:
+            yield sentence, True
+
+
 def comparison_gaps(
     question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
 ) -> list[str]:
-    from app.grounding.evidence import inline_markers, states_evidence_gap
+    from app.grounding.evidence import inline_markers
 
     periods: dict[str, set[str]] = {}
     endpoints: set[str] = set()
@@ -170,9 +188,7 @@ def comparison_gaps(
     by_label = {c.citation_label: c for c in citations}
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
-    for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
-        # A cited question or evidence gap does not answer the comparison.
-        unanswered = "?" in part or states_evidence_gap(part.replace("**", ""))
+    for part, unanswered in _comparison_parts(answer.answer):
         named = covered_tickers(part)
         local_years = {}
         for marker in inline_markers(part):
