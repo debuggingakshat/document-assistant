@@ -5,7 +5,7 @@ import uuid
 from bisect import bisect_left
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
-from app.financial_rows import matches_row
+from app.financial_rows import compatible_subjects, matches_row
 from app.issuers import covered_tickers
 from app.retrieval.models import RetrievedPassage
 
@@ -99,7 +99,7 @@ def _signed_number(match: re.Match[str]) -> str:
 
 
 _MOVEMENT = re.compile(
-    r"\b(?:(?P<down>fell|declined?|decreased?|dropped|narrowed|down)|"
+    r"\b(?:(?P<down>fall|fell|declined?|decreased?|dropped|narrowed|down)|"
     r"rose|grew|increased?|widened|up|growth|rise)"
     r"(?:\s+(?:by|of|to))?\s*$",
     re.IGNORECASE,
@@ -261,7 +261,49 @@ def _matches_flattened(
     return False
 
 
+_CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|\s+(?:but|while|whereas)\s+", re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:not(?! only\b)|never)\b|n['’]t\b", re.IGNORECASE)
+
+
+def cropped_negation(prefix: str, excerpt: str) -> bool:
+    """Check the start of a numeric quote against its original clause."""
+    lead = _contexts(prefix)[-1]
+    if not _NEGATED.search(lead):
+        return False
+    return bool(_amounts(_CLAUSE.split(excerpt)[0], claim=True))
+
+
+def _contexts(text: str) -> list[str]:
+    if "|" in text or _FLAT_CELL.search(text):
+        return [text]
+    parts = []
+    for sentence in _CLAUSE.split(text):
+        start = 0
+        for link in re.finditer(r"\s+and\s+", sentence, re.IGNORECASE):
+            # Preserve compound labels such as research and development.
+            if _amounts(sentence[start : link.start()], claim=True):
+                parts.append(sentence[start : link.start()])
+                start = link.end()
+        parts.append(sentence[start:])
+    return parts
+
+
 def supports_figures(statement: str, quotes: list[str]) -> bool:
+    figures = _amounts(statement, claim=True)
+    if not figures:
+        return True
+    parts = _contexts(statement)
+    sources = [part for quote in quotes for part in _contexts(quote)]
+    years = set(_YEAR.findall(statement))
+    if len(years) == 1:
+        year = next(iter(years))
+        parts = [part if _YEAR.search(part) else f"FY{year} {part}" for part in parts]
+    elif len(years) > 1 and not _amount_years(statement, len(figures)):
+        return False
+    return all(_supports_clause(part, sources) for part in parts)
+
+
+def _supports_clause(statement: str, quotes: list[str]) -> bool:
     """Check reported amounts against their own inline excerpts, never neighbors."""
     figures = _amounts(statement, claim=True)
     if not figures:
@@ -271,6 +313,13 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
         return False
     for (number, unit, movement), year in zip(figures, years, strict=True):
         for quote in quotes:
+            if bool(_NEGATED.search(statement)) != bool(_NEGATED.search(quote)):
+                continue
+            if "|" not in quote and not _FLAT_CELL.search(quote):
+                if not compatible_subjects(statement, quote):
+                    continue
+                if year and _YEAR.search(quote) and year not in _YEAR.findall(quote):
+                    continue
             amounts = {
                 (n, u)
                 for n, u, direction in _amounts(quote, claim=False)

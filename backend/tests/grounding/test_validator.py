@@ -1101,3 +1101,50 @@ def test_loss_label_applies_only_to_matching_cell(text, claim, valid):
     answer = _quote(passage, text)
     answer.answer = f"FY2024 {claim} [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("Sales did not increase by 12%", "Sales increased by 12%", False),
+    ("Sales did not increase by 12%", "Sales fell by 12%", False),
+    ("Sales rose 12%", "Sales did not rise 12%", False),
+    ("Sales didn't rise 12%", "Sales rose 12%", False),
+    ("Sales never reached $100", "Sales reached $100", False),
+    ("Net income was not $100", "Net income was $100", False),
+    ("Sales did not increase by 12%", "Sales did not increase by 12%", True),
+    ("Sales did not rise 12% but expenses rose 12%", "Expenses rose 12%", True),
+    ("Sales rose 12% and expenses fell 12%", "Sales fell 12%", False),
+    ("Sales rose 12% and expenses fell 12%", "Expenses rose 12%", False),
+    ("Sales rose 12% and expenses fell 12%", "Expenses fell 12%", True),
+    ("Sales rose 12% and expenses fell 12%", "Sales fell 12% and expenses rose 12%", False),
+    ("Sales rose 12% and expenses fell 12%", "Sales rose 12% and expenses fell 12%", True),
+    ("iPhone sales rose 12% while Mac sales fell 12%", "Mac sales rose 12%", False),
+    ("Sales rose 12% in FY2023. Sales fell 12% in FY2024", "Sales rose 12% in FY2024", False),
+])
+def test_figure_polarity_and_subject(source, claim, valid):
+    passage = _make_passage(text=source + ".")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("excerpt", ["increase by 12%", "12%"])
+def test_excerpt_cannot_crop_direct_negation(excerpt):
+    passage = _make_passage(text="Sales did not increase by 12%.")
+    answer = _quote(passage, excerpt)
+    answer.answer = "Sales increased by 12% [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("Research and development rose 12%", "R&D increased 12%", True),
+    ("Sales did not rise 12%", "Sales did not fall 12%", False),
+    ("Sales rose 12% in FY2024 and expenses fell 8% in FY2023",
+     "FY2024 sales rose 12% and expenses fell 8%", False),
+    ("Sales rose 12% in FY2024 and expenses fell 8% in FY2024",
+     "FY2024 sales rose 12% and expenses fell 8%", True),
+])
+def test_compound_figure_context(source, claim, valid):
+    passage = _make_passage(text=source + ".")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

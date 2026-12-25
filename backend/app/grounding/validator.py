@@ -13,6 +13,7 @@ from app.grounding.evidence import (
     FIGURE_ERROR,
     INLINE_ERROR,
     NO_SOURCE_ERROR,
+    cropped_negation,
     evidence_errors,
     inline_markers,
     valid_label,
@@ -81,7 +82,10 @@ def _contains_quote(text: str, snippet: str) -> bool:
         pattern = r"(?<![$€£¥])(?<![$€£¥] )" + pattern
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
-    return re.search(pattern, source) is not None
+    return any(
+        not cropped_negation(source[max(0, m.start() - 100):m.start()], quote)
+        for m in re.finditer(pattern, source)
+    )
 
 
 def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> CitationItem:

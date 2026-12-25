@@ -61,6 +61,21 @@ def _metric(text: str) -> str | None:
     return None
 
 
+def compatible_subjects(claim: str, source: str) -> bool:
+    """Reject conflicting recognized subjects in prose with repeated values."""
+
+    def subject(text: str) -> str | None:
+        return _metric(text) or (
+            "expenses" if re.search(r"\bexpenses?\b", text, re.IGNORECASE) else None
+        )
+
+    left, right = subject(claim), subject(source)
+    categories = _categories(claim)
+    return (not left or not right or left == right) and (
+        not categories or not _categories(source) or categories == _categories(source)
+    )
+
+
 def matches_row(statement: str, label: str, heading: str = "") -> bool:
     categories = _categories(statement)
     row_categories = _categories(label)
