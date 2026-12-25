@@ -135,9 +135,12 @@ def _group_filings(question: str) -> set[int]:
     return set()
 
 
+# Capture an empty style for plain conjunctions, otherwise require the same
+# closing delimiter. Keep the original text and marker offsets intact.
 _CLAIM_BOUNDARY = re.compile(
-    r",?\s+(?:but|whereas|while)\s+"
-    r"|(?P<marker>\[\^[0-9]{1,10}\])(?:,?\s+and\s+|,\s+)",
+    r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
+    r"|(?P<marker>\[\^[0-9]{1,10}\])"
+    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
 
