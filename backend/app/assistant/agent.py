@@ -39,6 +39,7 @@ class DocumentAgentDeps:
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
     correction_prompt: str = ""
+    restart_guidance: str = ""
     question: str = ""
     followup_searches: int = 0
     intent: str = "sec_filing_rag"
@@ -186,9 +187,7 @@ def create_document_agent(
             )
         )
         feedback = " ".join([*result.correction_hints, *reasons]) or "Match each marker to a verified citation item."
-        deps.correction_prompt = (
-            "Revise this draft once using only the supplied evidence. "
-            f"Validation feedback: {feedback} "
+        deps.restart_guidance = (
             "Copy a short, continuous verbatim excerpt from the cited chunk. "
             "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
@@ -198,6 +197,10 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
+        deps.correction_prompt = (
+            "Revise this draft once using only the supplied evidence. "
+            f"Validation feedback: {feedback} {deps.restart_guidance}"
+        )
 
         raise ModelRetry(deps.correction_prompt)
 
@@ -206,8 +209,8 @@ def create_document_agent(
         """Supply routing and validation instructions without document content."""
         sections = [f"Assigned request type: {ctx.deps.intent}"]
         if ctx.deps.correction_prompt:
-            # A replacement model starts without the previous retry message.
-            sections.append(ctx.deps.correction_prompt)
+            # A fresh run sees the passages but cannot resolve draft-local markers.
+            sections.append(ctx.deps.restart_guidance or ctx.deps.correction_prompt)
 
         if not ctx.deps.can_research:
             sections.append(

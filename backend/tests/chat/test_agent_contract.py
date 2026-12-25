@@ -553,3 +553,42 @@ def test_publication_logs_only_fixed_counts_and_keeps_public_fallback(monkeypatc
     assert not published.citations
     payload = published.model_dump_json() + json.dumps(metadata)
     assert "excerpt_not_found" not in payload and "Private" not in payload
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("supported", [True, False])
+async def test_restart_after_failed_repair_uses_fresh_markers(monkeypatch, supported):
+    passage = source("Apple reported sales.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[passage])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        if len(calls) == 2:
+            raise orchestrator.ModelHTTPError(404, "primary")
+        label = "[^77]" if len(calls) == 1 else "[^1]"
+        citation = CitationItem(
+            chunk_id=passage.chunk_id, ticker="AAPL", fiscal_year=2024,
+            citation_label=label,
+            snippet=passage.text if supported and len(calls) > 1 else "private invention",
+        )
+        draft = GroundedAnswer(answer=f"Apple reported sales {label}.", citations=[citation])
+        return ModelResponse(parts=[
+            ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+        ])
+
+    monkeypatch.setattr(orchestrator, "get_gemini_api_keys", list)
+    monkeypatch.setattr(orchestrator, "get_llm_model", lambda *a, **kw: FunctionModel(reply))
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), "Describe Apple sales.", deps
+    )
+    _, validation, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert len(calls) == 3
+    assert "[^77]: check continuous excerpt" in calls[1]
+    assert "[^77]" not in calls[2] and "private invention" not in calls[2]
+    assert "Revise this draft" not in calls[2]
+    assert "continuous verbatim excerpt" in calls[2]
+    assert passage.text in calls[2]
+    assert validation.is_valid is supported
