@@ -57,7 +57,7 @@ _COUNTERPARTY = re.compile(
 )
 _NEXT_PARTNER = re.compile(
     r"(?:,\s*(?:and\s+)?|\s+and\s+)" + _PARTNER_NAME
-    + r"(?=\s*(?:[,.;:]|\[\^|and\b|$))",
+    + r"(?=\s*(?:[,.;:—–]|\[\^|and\b|$))",
     re.IGNORECASE,
 )
 
