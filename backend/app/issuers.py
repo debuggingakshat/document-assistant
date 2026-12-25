@@ -25,8 +25,8 @@ def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
 
 
-# Keep "Corp. and" together without merging the next independent sentence.
-_SUFFIX_CONTINUATION = r"(?!(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]+(?i:and)\b)"
+# A lowercase continuation can qualify the quote or supply the reporting verb.
+_SUFFIX_CONTINUATION = r"(?!(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]+(?:[a-z]|(?i:and)\b))"
 CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
 QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
 
