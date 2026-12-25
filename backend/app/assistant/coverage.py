@@ -171,6 +171,7 @@ def comparison_gaps(
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):
+        named = covered_tickers(part)
         local_years = {}
         for marker in inline_markers(part):
             citation = by_label.get(marker)
@@ -183,6 +184,9 @@ def comparison_gaps(
             ):
                 continue
             issuer = citation.ticker.upper()
+            # An extra marker cannot supply a comparison the sentence never makes.
+            if named and issuer not in named:
+                continue
             if urgency:
                 years[issuer].add(citation.fiscal_year)
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
@@ -213,9 +217,8 @@ def comparison_gaps(
             and _LANGUAGE.search(part)
             and _CHANGE.search(part)
         ):
-            named = covered_tickers(part)
             for issuer, filing_years in local_years.items():
-                if len(filing_years) >= 2 and (not named or issuer in named):
+                if len(filing_years) >= 2:
                     covered[issuer].add("urgency comparison")
     required = set(topics) | {f"FY{year} filing evidence" for year in filings}
     if periods:

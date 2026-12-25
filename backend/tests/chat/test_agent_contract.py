@@ -621,3 +621,36 @@ def test_uncited_comparison_abstention_keeps_original_message():
     )
     assert validation.is_valid
     assert answer.answer == draft.answer
+
+
+@pytest.mark.parametrize(("claim", "missing"), [
+    ("Apple reported capex", "NVDA"),
+    ("NVIDIA reported capex", "AAPL"),
+    ("Apple and NVIDIA reported capex", None),
+])
+def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, missing):
+    passages = [source("Apple reported capex."), source("NVIDIA reported capex.")]
+    passages[1].ticker = "NVDA"
+    passages[1].company_name = "NVIDIA"
+    deps = DocumentAgentDeps(
+        retriever=Mock(), question="Compare Apple and NVIDIA capex.", initial_passages=passages
+    )
+    draft = GroundedAnswer(
+        answer=f"{claim} [^1][^2].",
+        citations=[
+            CitationItem(
+                chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=p.fiscal_year,
+                citation_label=f"[^{i}]", snippet=p.text,
+            )
+            for i, p in enumerate(passages, 1)
+        ],
+    )
+    answer, validation, _ = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    assert validation.is_valid
+    assert answer.has_sufficient_evidence is (missing is None)
+    if missing:
+        assert f"{missing} (capital expenditures)" in answer.answer
+    else:
+        assert answer.answer == draft.answer
