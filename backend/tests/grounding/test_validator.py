@@ -1674,3 +1674,45 @@ def test_quote_keeps_year_column_units(header):
     answer = _quote(passage, row)
     answer.answer = "Revenue was GBP 10 [^1]."
     assert GroundingValidator().validate(answer, [passage]).invalid_citations
+
+
+@pytest.mark.parametrize("header", [
+    "2024 (forecast)", "FY2024E", "2024F", "2024 (Estimated)",
+    "Projected FY2024", "2024 guidance", "Forecast", "2024E (USD millions)", "2024 (E)", "2024 (F)",
+])
+def test_forecast_column_cannot_establish_reported_revenue(header):
+    table = f"| Metric | 2023 | {header} |\n| Revenue | $80 | $100 |"
+    passage = _make_passage(text=table)
+    for amount, valid in [("$100", False), ("$80", True)]:
+        answer = _quote(passage, table)
+        answer.answer = f"Reported revenue was {amount} [^1]."
+        assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("header", ["2024 (forecast)", "FY2024E", "2024F", "Projected FY2024"])
+def test_cannot_crop_forecast_column_header(header):
+    row = "| Revenue | $100 |"
+    passage = _make_passage(text=f"| Metric | {header} |\n{row}")
+    answer = _quote(passage, row)
+    answer.answer = "Reported revenue was $100 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).invalid_citations
+
+
+@pytest.mark.parametrize("header", ["2024 (Actual)", "FY2024 Actual", "2024A", "2024 (reported)"])
+@pytest.mark.parametrize(("amount", "valid"), [("$80", True), ("$100", False)])
+def test_actual_and_forecast_same_year(header, amount, valid):
+    table = f"| Metric | {header} | 2024E |\n| Revenue | $80 | $100 |"
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Revenue was {amount} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("crop", [False, True])
+def test_forecast_table_label_applies_to_all_years(crop):
+    row = "| Revenue | $80 | $100 |"
+    table = f"| Forecast | 2023 | 2024 |\n{row}"
+    passage = _make_passage(text=table)
+    answer = _quote(passage, row if crop else table)
+    answer.answer = "Reported revenue was $100 [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

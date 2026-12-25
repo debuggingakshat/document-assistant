@@ -356,8 +356,16 @@ def _table_scale(label: str, fallback: str = "") -> str:
     return "/".join(sorted(scales)) if scales else fallback
 
 
+_FORECAST_COLUMN = re.compile(
+    r"\b(?:forecast(?:ed|s)?|est(?:imate[ds]?)?|project(?:ed|ions?)|guidance|outlook)\b"
+    r"|\b(?:FY\s*)?20\d\d\s*(?:[EF]\b|\([EF]\))",
+    re.IGNORECASE,
+)
+
+
 _YEAR_COLUMN = re.compile(
-    rf"(?:FY\s*)?(20\d\d)(?:\s*\((?:in\s+)?(?:"
+    r"(?:FY\s*)?(20\d\d)(?:A|\s*(?:actual|reported|\((?:actual|reported)\)))?"
+    rf"(?:\s*\((?:in\s+)?(?:"
     rf"(?P<rate>%|{_RATE_PATTERN})|(?P<code>{_CODE})|"
     rf"(?:(?P<currency>{_CODE})\s+)?(?P<scale>thousands|millions|billions|trillions)"
     r")\))?",
@@ -392,6 +400,7 @@ def _matches_column(
     table_currency = section_currency = ""
     table_scale = section_scale = ""
     columns = []
+    forecasts = set()
     in_table = False
     for line in quote.splitlines():
         if "|" not in line:
@@ -414,7 +423,13 @@ def _matches_column(
         }
         parsed = [_YEAR_COLUMN.fullmatch(cell) for cell in cells]
         headers = [m[1] if m else None for m in parsed]
-        if not in_table or generic or any(headers):
+        projected = {
+            i for i, cell in enumerate(cells) if i and _FORECAST_COLUMN.search(cell)
+        }
+        if any(headers) and _FORECAST_COLUMN.search(cells[0]):
+            projected.update(range(1, len(cells)))
+        if not in_table or generic or any(headers) or projected:
+            forecasts = projected
             columns = []
             if in_table:
                 heading = ""
@@ -422,11 +437,11 @@ def _matches_column(
             table_currency = section_currency = _table_currency(
                 cells[0], table_currency
             )
-            if any(headers):
+            if any(headers) or forecasts:
                 table_scale = section_scale = _table_scale(cells[0], table_scale)
             in_table = True
             column = None
-            if any(headers):
+            if any(headers) or forecasts:
                 if not generic:
                     heading = cells[0]
                 columns = [_column_units(m) for m in parsed]
@@ -448,6 +463,8 @@ def _matches_column(
             if year and not column:
                 continue
             for index in [column] if column else range(1, len(cells)):
+                if index in forecasts:
+                    continue
                 col_currency, col_scale = columns[index] if columns else ("", "")
                 scale = col_scale or row_scale
                 if any(
@@ -499,7 +516,8 @@ def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
     # A new year header starts a new table, even without a blank line.
     def year_header(line: str) -> bool:
         return any(
-            _YEAR_COLUMN.fullmatch(cell.strip(" *\t")) for cell in line.split("|")[1:]
+            _YEAR_COLUMN.fullmatch(cell.strip(" *\t")) or _FORECAST_COLUMN.search(cell)
+            for cell in line.split("|")[1:]
         )
 
     new_table = year_header(first_line)
@@ -511,8 +529,14 @@ def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
             return False
         cells = line.strip("|").split("|")
         if year_header(line):
-            if _has_units(cells[0]) or any(
-                "(" in c and _YEAR_COLUMN.fullmatch(c.strip(" *\t")) for c in cells[1:]
+            if (
+                _FORECAST_COLUMN.search(cells[0])
+                or _has_units(cells[0])
+                or any(
+                    _FORECAST_COLUMN.search(c)
+                    or ("(" in c and _YEAR_COLUMN.fullmatch(c.strip(" *\t")))
+                    for c in cells[1:]
+                )
             ):
                 return True
             new_table = True

@@ -31,7 +31,7 @@ The validator recognizes “thousand” and the abbreviation K. It treats a stan
 
 ## Units in year columns
 
-A Markdown year header can include a parenthesized rate, currency code or scale, such as `FY2024 (%)` or `2023 (EUR millions)`. Keep the header in the excerpt. A cell’s explicit unit takes precedence, followed by its column and then its row context. Dated claims require a unique year and a matching row width. Complex or forecast labels are outside this format.
+A Markdown year header can include a parenthesized rate, currency code or scale, such as `FY2024 (%)` or `2023 (EUR millions)`. Keep the header in the excerpt. A cell’s explicit unit takes precedence, followed by its column and then its row context. Dated claims require a unique year and a matching row width. For reported figures, the validator accepts actual or reported year labels such as `2024A` and `FY2024 (Actual)`. It excludes recognized forecast columns such as `2024E`, `2024F` and `2024 (forecast)`, including for undated claims. Keep forecast headers in the excerpt. This check does not validate projections or interpret arbitrary multi-level headers.
 
 ## Figures across years
 
