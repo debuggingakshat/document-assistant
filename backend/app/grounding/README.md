@@ -72,6 +72,10 @@ The single retry receives up to five distinct inline corrections in reading orde
 
 For unsupported causal claims, the existing retry identifies up to five verified markers across the affected claims. It asks for the full filing sentence with qualifications and negation intact or removal of the causal link. The hint contains no draft or filing text.
 
+## Comparison measures
+
+Coverage checks use the same emphasis handling for the question, claim and verified excerpt. For example, asking for `_capex_` still requires capital expenditure evidence. The original answer, markers and excerpts stay unchanged. An identifier such as `annual_capex_estimate` does not establish coverage.
+
 ## Figures across years
 
 When a figure fails verification, the existing retry identifies up to five verified markers on affected claims in numeric order. The hint asks for a check of amounts, signs, units, measures and years without repeating private values. A marker identifies a claim to review. It does not establish that every source on that claim is wrong.

@@ -205,6 +205,7 @@ def comparison_gaps(
 ) -> list[str]:
     from app.grounding.evidence import inline_markers
 
+    question = claim_text(question)
     periods: dict[str, set[str]] = {}
     endpoints: set[str] = set()
     group = asks_for_full_group(question)
@@ -245,7 +246,10 @@ def comparison_gaps(
     years = {issuer: set() for issuer in issuers}
     for part, unanswered, named in _comparison_parts(answer.answer, set(by_label)):
         local_years = {}
-        for marker in inline_markers(part):
+        # Read markers from the original text before normalizing measure names.
+        markers = inline_markers(part)
+        part = claim_text(part)
+        for marker in markers:
             citation = by_label.get(marker)
             if not citation or citation.ticker.upper() not in issuers:
                 continue
@@ -268,15 +272,16 @@ def comparison_gaps(
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
+            excerpt = claim_text(citation.snippet)
             matches = {
                 name
                 for name, pattern in topics.items()
-                if pattern.search(part) and pattern.search(citation.snippet)
+                if pattern.search(part) and pattern.search(excerpt)
             }
             seen.update(matches)
             if periods and matches:
                 # A later filing may contain several historical comparison columns.
-                source_years = set(_PERIOD.findall(citation.snippet))
+                source_years = set(_PERIOD.findall(excerpt))
                 if not source_years:
                     source_years.add(str(citation.fiscal_year))
                 claimed = _PERIOD.findall(part)

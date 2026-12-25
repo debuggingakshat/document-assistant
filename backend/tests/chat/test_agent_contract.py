@@ -766,3 +766,30 @@ def test_rejected_marker_cannot_detach_an_unnamed_clause_from_its_issuer():
     assert comparison_gaps(
         "Compare Apple and NVIDIA capex.", draft, verified=draft.citations[1:]
     ) == ["AAPL (capital expenditures)", "NVDA (capital expenditures)"]
+
+
+@pytest.mark.parametrize(("question", "claim", "excerpt", "missing"), [
+    ("capex", "_capex_", "capex", False),
+    ("capex", "capital **expenditures**", "capex", False),
+    ("capex", "capex", "__capital expenditures__", False),
+    ("_capex_", "sales", "sales", True),
+    ("capex", "capex", "annual_capex_estimate", True),
+    ("capex", "sales", "_capex_", True),
+])
+def test_comparison_measure_emphasis(question, claim, excerpt, missing):
+    from app.assistant.coverage import comparison_gaps
+
+    draft = GroundedAnswer(
+        answer=f"Apple reported {claim} [^1]. NVIDIA reported capex [^2].",
+        citations=[
+            CitationItem(
+                chunk_id=uuid4(), ticker=ticker, fiscal_year=2024,
+                citation_label=f"[^{index}]", snippet=snippet,
+            )
+            for index, (ticker, snippet) in enumerate([("AAPL", excerpt), ("NVDA", "capex")], 1)
+        ],
+    )
+    original = draft.model_dump()
+    gaps = comparison_gaps(f"Compare Apple and NVIDIA {question}.", draft)
+    assert gaps == (["AAPL (capital expenditures)"] if missing else [])
+    assert draft.model_dump() == original
