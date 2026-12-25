@@ -1059,3 +1059,45 @@ def test_flattened_percentage_sign_is_specific_to_year(value, valid):
     answer = _quote(passage, passage.text)
     answer.answer = f"FY2024 operating margin was {value} [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("Operating loss was $100", "Operating profit was $100", False),
+    ("Operating profit was $100", "Operating loss was $100", False),
+    ("Net loss of $100", "Net income was $100", False),
+    ("Net income was ($100)", "Net loss was $100", True),
+    ("Net loss was $100", "Net income was −$100", True),
+    ("A $100 loss", "A $100 profit", False),
+    ("Sales declined by 12%", "Sales rose by 12%", False),
+    ("Sales increased 12%", "Sales fell 12%", False),
+    ("Sales declined by 12%", "Sales fell 12%", True),
+    ("Sales fell to $100", "Sales rose to $100", False),
+    ("Sales fell to $100", "Sales were $100", True),
+    ("Operating loss narrowed to $10", "Operating profit was $10", False),
+    ("Operating loss narrowed to $10", "Operating loss was $10", True),
+    ("Operating loss narrowed by $10", "Operating loss widened by $10", False),
+    ("Sales increased 12% and expenses fell 8%", "Expenses rose 8%", False),
+    ("Sales increased 12% and expenses fell 8%", "Expenses declined 8%", True),
+])
+def test_direction_words_are_local_to_the_figure(source, claim, valid):
+    passage = _make_passage(text=source + ".")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("text", [
+    "Operating loss, 2024 = $100. Operating income, 2023 = $100.",
+    "| Metric | 2024 | 2023 |\n| Operating loss | $100 | $80 |\n| Operating income | $80 | $100 |",
+])
+@pytest.mark.parametrize("claim,valid", [
+    ("Operating income was $100", False),
+    ("Operating income was −$100", True),
+    ("Operating loss was $100", True),
+    ("Operating loss was $80", False),
+])
+def test_loss_label_applies_only_to_matching_cell(text, claim, valid):
+    passage = _make_passage(text=text)
+    answer = _quote(passage, text)
+    answer.answer = f"FY2024 {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

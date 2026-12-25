@@ -98,17 +98,49 @@ def _signed_number(match: re.Match[str]) -> str:
     return "-" + number if match["sign"] or match["inner"] or parenthesized else number
 
 
-def _amounts(text: str, *, claim: bool) -> list[tuple[str, str]]:
+_MOVEMENT = re.compile(
+    r"\b(?:(?P<down>fell|declined?|decreased?|dropped|narrowed|down)|"
+    r"rose|grew|increased?|widened|up|growth|rise)"
+    r"(?:\s+(?:by|of|to))?\s*$",
+    re.IGNORECASE,
+)
+_LOSS = re.compile(
+    r"\bloss(?:es)?(?:\s+(?:of|was|were|totaled|reached))?\s*[:=]?\s*$", re.IGNORECASE
+)
+
+
+def _loss_amount(number: str, label: str) -> str:
+    if _LOSS.search(label):
+        return "-" + number.removeprefix("-")
+    return number
+
+
+def _direction(match: re.Match[str]) -> tuple[str, int]:
+    # A loss is negative income, but a narrowing loss describes a movement.
+    before = match.string[max(0, match.start() - 60) : match.start()].rstrip(" *")
+    after = match.string[match.end() : match.end() + 20]
+    number = _signed_number(match)
+    movement = _MOVEMENT.search(before)
+    if movement:
+        if movement[0].lower().endswith(" to"):
+            number = _loss_amount(number, before[: movement.start()])
+        return number, -1 if movement["down"] else 1
+    if re.match(r"\s+(?:(?:net|operating) )?loss\b", after, re.IGNORECASE):
+        number = "-" + number.removeprefix("-")
+    return _loss_amount(number, before), 0
+
+
+def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int]]:
     values = []
     table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
     for match in _AMOUNT.finditer(text):
-        number = match["number"]
         unit = (match["unit"] or "").lower()
-        if claim and not (match["currency"] or unit or "," in number):
+        if claim and not (match["currency"] or unit or "," in match["number"]):
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
-        values.append((_signed_number(match), _SCALE.get(unit, unit)))
+        number, movement = _direction(match)
+        values.append((number, _SCALE.get(unit, unit), movement))
     return values
 
 
@@ -186,9 +218,10 @@ def _matches_column(
                     continue
                 candidates = [cells[column]]
             if any(
-                n == number and (u == unit or (not u and unit not in {"%", "bps"}))
+                _loss_amount(n, cells[0]) == number
+                and (u == unit or (not u and unit not in {"%", "bps"}))
                 for cell in candidates
-                for n, u in _amounts(cell, claim=False)
+                for n, u, _ in _amounts(cell, claim=False)
             ):
                 return True
     return False
@@ -210,7 +243,9 @@ def _matches_flattened(
         return True
     for cell in cells:
         label, period = cell.group(1, 2)
-        if _signed_number(cell) != number or (year and year != period):
+        if _loss_amount(_signed_number(cell), label) != number or (
+            year and year != period
+        ):
             continue
         suffix = (cell["unit"] or "").lower()
         if suffix in {"%", "bps"} or unit in {"%", "bps"}:
@@ -234,11 +269,22 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
     years = _amount_years(statement, len(figures))
     if not years:
         return False
-    for (number, unit), year in zip(figures, years, strict=True):
+    for (number, unit, movement), year in zip(figures, years, strict=True):
         for quote in quotes:
-            amounts = _amounts(quote, claim=False)
-            if (number, unit) not in amounts and not (
-                unit not in {"%", "bps"} and "|" in quote and (number, "") in amounts
+            amounts = {
+                (n, u)
+                for n, u, direction in _amounts(quote, claim=False)
+                if not movement or not direction or movement == direction
+            }
+            # A loss row may display unsigned magnitudes. The row checks below
+            # resolve the sign from the actual label, never a neighboring cell.
+            numbers = {number}
+            if "|" in quote or _FLAT_CELL.search(quote):
+                numbers.add(number.removeprefix("-"))
+            if not any(
+                (n, unit) in amounts
+                or (unit not in {"%", "bps"} and "|" in quote and (n, "") in amounts)
+                for n in numbers
             ):
                 continue
             if not _matches_flattened(statement, quote, year, number, unit):
