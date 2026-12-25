@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.assistant.agent import DocumentAgentDeps, create_document_agent
+from app.assistant.coverage import comparison_gaps
 from app.chat.orchestrator import (
     _classify_query_intent,
     _execute_retrieval,
@@ -154,6 +155,9 @@ async def run_single_question(
         answer, deps.all_retrieved_passages, requires_evidence=True
     )
     citations = val.verified_citations
+    gaps = comparison_gaps(
+        q.query, answer.model_copy(update={"citations": citations})
+    )
     if q.check_refusal:
         # A mention of correlation alone does not reject a causal conclusion.
         refusal_pass = any(
@@ -174,6 +178,7 @@ async def run_single_question(
         refusal_pass = None
         passed = (
             val.is_valid
+            and not gaps
             and bool(citations)
             and answer.has_sufficient_evidence
             and not answer.refusal_reason
@@ -184,6 +189,8 @@ async def run_single_question(
         )
 
     print(f"Model: {model}")
+    if gaps:
+        print("Missing comparison evidence: " + ", ".join(gaps))
     for error in val.errors:
         print(f"Grounding error: {error}")
     print(
@@ -209,6 +216,7 @@ async def run_single_question(
         "latency_s": round(total_dur, 2),
         "passed": passed,
         "refusal_pass": refusal_pass,
+        "coverage_gaps": gaps,
     }
 
 

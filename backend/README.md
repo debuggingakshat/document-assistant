@@ -80,3 +80,5 @@ uv run --locked python -m scripts.smoke_test_client_brief --live --quick
 # Run retrieval verification
 uv run --locked python -m scripts.verify_retrieval
 ```
+
+The client brief runner checks verified citations for each explicitly named issuer in comparisons. For capital expenditures and purchase commitments it also checks matching terms in the claim and excerpt. Missing coverage fails the case and lists the gaps. A pass still requires human review for meaning, period coverage and accuracy. Questions that refer to the whole group without naming companies need a separate issuer review.

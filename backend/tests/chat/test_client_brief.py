@@ -57,6 +57,23 @@ def fixture_answer(ticker):
     )
 
 
+def comparison_fixture(tickers):
+    rows = []
+    citations = []
+    claims = []
+    for i, ticker in enumerate(tickers, 1):
+        passage, answer = fixture_answer(ticker)
+        text = f"{ticker} reported capital expenditures and purchase commitments."
+        passage.text = passage.full_context_text = text
+        citation = answer.citations[0]
+        citation.snippet = text
+        citation.citation_label = f"[^{i}]"
+        claims.append(f"{text[:-1]} [^{i}].")
+        citations.append(citation)
+        rows.append(passage)
+    return rows, GroundedAnswer(answer=" ".join(claims), citations=citations)
+
+
 @pytest.mark.parametrize(
     ("args", "numbers"),
     [
@@ -76,7 +93,12 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
                 answer="The retrieved passages do not prove causation.",
                 has_sufficient_evidence=False,
             )
-        passages.append([passage])
+        rows = [passage]
+        if case.number == 7:
+            rows, answer = comparison_fixture(["AAPL", "NVDA"])
+        if case.number == 8:
+            rows, answer = comparison_fixture(["MSFT", "GOOGL", "AMZN", "NVDA"])
+        passages.append(rows)
         results.append(MagicMock(output=answer))
     retriever.retrieve_async.side_effect = passages
     agent.run.side_effect = results
@@ -139,3 +161,42 @@ async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
         assert "Status: [FAIL]" in output
     if problem == "orphan marker":
         assert "Grounding error" in output
+
+
+@pytest.mark.parametrize("number", [7, 8])
+async def test_missing_comparison_coverage_fails_even_with_valid_citation(
+    providers, number
+):
+    retriever, agent = providers
+    passage, answer = fixture_answer("AAPL" if number == 7 else "MSFT")
+    retriever.retrieve_async.return_value = [passage]
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        smoke.QUESTIONS[number - 1], retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["citations"] == 1
+    assert not result["passed"]
+    assert any("NVDA" in gap for gap in result["coverage_gaps"])
+
+
+async def test_all_issuers_present_but_acquisition_is_not_capex(providers, capsys):
+    retriever, agent = providers
+    passages, answer = comparison_fixture(["MSFT", "GOOGL", "AMZN", "NVDA"])
+    text = "NVDA completed an acquisition."
+    passages[-1].text = passages[-1].full_context_text = text
+    answer.citations[-1].snippet = text
+    answer.answer = (
+        answer.answer.split("NVDA")[0] + "NVDA completed an acquisition [^4]."
+    )
+    retriever.retrieve_async.return_value = passages
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        smoke.QUESTIONS[7], retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["citations"] == 4
+    assert result["invalid_citations"] == 0
+    assert not result["passed"]
+    assert result["coverage_gaps"] == [
+        "NVDA (capital expenditures, purchase commitments)"
+    ]
+    assert "Missing comparison evidence: NVDA" in capsys.readouterr().out
