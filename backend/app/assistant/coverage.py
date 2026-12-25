@@ -135,12 +135,18 @@ _CLAIM_BOUNDARY = re.compile(
 )
 
 
-def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool]]:
+_ISSUER_REFERENCE = re.compile(
+    r"^(?:(?:while|whereas|but)\s+)?(?:its|the company(?:['’]s)?|it(?=\s+(?:reported|spent|disclosed|recorded)))\b",
+    re.IGNORECASE,
+)
+
+
+def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
     for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
         if "?" in sentence:
-            yield sentence, True
+            yield sentence, True, covered_tickers(sentence)
             continue
         # Contrast words separate claims. A comma or "and" needs a preceding
         # citation so shared subjects and lists of measures stay together.
@@ -160,10 +166,17 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool]]
             sum(bool(covered_tickers(clause)) for clause in clauses) >= 2
             or sum(bool(inline_markers(clause) & labels) for clause in clauses) >= 2
         ):
+            previous: set[str] = set()
             for clause in clauses:
-                yield clause, states_evidence_gap(clause.replace("**", ""))
+                plain = clause.replace("**", "").strip()
+                named = covered_tickers(plain)
+                # A marker cannot silently change the subject of a direct reference.
+                if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
+                    named = previous
+                yield clause, states_evidence_gap(plain), named
+                previous = named
         else:
-            yield sentence, states_evidence_gap(sentence.replace("**", ""))
+            yield sentence, states_evidence_gap(sentence.replace("**", "")), covered_tickers(sentence)
 
 
 def comparison_gaps(
@@ -209,8 +222,7 @@ def comparison_gaps(
     by_label = {c.citation_label: c for c in citations}
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
-    for part, unanswered in _comparison_parts(answer.answer, set(by_label)):
-        named = covered_tickers(part)
+    for part, unanswered, named in _comparison_parts(answer.answer, set(by_label)):
         local_years = {}
         for marker in inline_markers(part):
             citation = by_label.get(marker)
