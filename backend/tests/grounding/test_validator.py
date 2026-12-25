@@ -1716,3 +1716,44 @@ def test_forecast_table_label_applies_to_all_years(crop):
     answer = _quote(passage, row if crop else table)
     answer.answer = "Reported revenue was $100 [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("prefix", "row"), [
+    ("Forecast:\n", "| Metric | 2024 |\n| Revenue | $100 |"),
+    ("Projected results:\n", "| Revenue | $100 |"),
+    ("| Metric | 2024 |\n| Guidance | |\n", "| Revenue | $100 |"),
+    ("Outlook:\n", "Revenue, 2024 = $100."),
+    ("Forecast, 2024 = . ", "Revenue, 2024 = $100."),
+    ("Projected ", "Revenue, 2024 = $100."),
+])
+@pytest.mark.parametrize("crop", [False, True])
+def test_table_forecast_context(prefix, row, crop):
+    passage = _make_passage(text=prefix + row)
+    answer = _quote(passage, row if crop else passage.text)
+    answer.answer = "Reported revenue was $100 [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("table", [
+    "| Metric | 2024 |\n| Revenue (forecast) | $100 |\n| Revenue | $80 |",
+    "| Metric | 2024 |\n| Guidance | |\n| Revenue | $100 |\n| Actual | |\n| Revenue | $80 |",
+    "Forecast:\nRevenue, 2024 = $100.\nActual:\nRevenue, 2024 = $80.",
+    "Projected revenue, 2024 = $100. Revenue, 2024 = $80.",
+    "Forecast:\n| Metric | 2024 |\n| Revenue | $100 |\nActual:\n| Metric | 2024 |\n| Revenue | $80 |",
+])
+@pytest.mark.parametrize(("amount", "valid"), [("$100", False), ("$80", True)])
+def test_forecast_and_actual_rows(table, amount, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Reported revenue was {amount} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+def test_actual_excerpt_after_forecast_section():
+    row = "| Revenue | $80 |"
+    passage = _make_passage(text=(
+        "| Metric | 2024 |\n| Forecast | |\n| Revenue | $100 |\n| Actual | |\n" + row
+    ))
+    answer = _quote(passage, row)
+    answer.answer = "Reported revenue was $80 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid

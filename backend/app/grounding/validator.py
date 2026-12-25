@@ -16,7 +16,7 @@ from app.grounding.evidence import (
     cropped_qualification,
     evidence_errors,
     inline_markers,
-    missing_table_units,
+    missing_table_context,
     valid_label,
 )
 from app.retrieval.models import RetrievedPassage
@@ -100,7 +100,7 @@ def _contains_quote(text: str, snippet: str, *, partial_cell: bool = False) -> b
             position = words[offset] + start - source.rfind(" ", 0, start) - 1
             prefix = text[:position]
             first_line = text[position:].partition("\n")[0]
-            if missing_table_units(prefix, quote, first_line):
+            if missing_table_context(prefix, quote, first_line):
                 return False
         found = True
         if not table:

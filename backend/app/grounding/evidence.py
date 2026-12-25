@@ -356,7 +356,7 @@ def _table_scale(label: str, fallback: str = "") -> str:
     return "/".join(sorted(scales)) if scales else fallback
 
 
-_FORECAST_COLUMN = re.compile(
+_FORECAST_LABEL = re.compile(
     r"\b(?:forecast(?:ed|s)?|est(?:imate[ds]?)?|project(?:ed|ions?)|guidance|outlook)\b"
     r"|\b(?:FY\s*)?20\d\d\s*(?:[EF]\b|\([EF]\))",
     re.IGNORECASE,
@@ -401,12 +401,14 @@ def _matches_column(
     table_scale = section_scale = ""
     columns = []
     forecasts = set()
+    forecast_caption = False
     in_table = False
     for line in quote.splitlines():
         if "|" not in line:
             column = None
             caption = line.strip(" *\t")
             heading = caption[:-1] if caption.endswith(":") else ""
+            forecast_caption = bool(_FORECAST_LABEL.search(heading))
             table_currency = section_currency = _table_currency(heading)
             table_scale = section_scale = _table_scale(caption)
             in_table = False
@@ -424,15 +426,16 @@ def _matches_column(
         parsed = [_YEAR_COLUMN.fullmatch(cell) for cell in cells]
         headers = [m[1] if m else None for m in parsed]
         projected = {
-            i for i, cell in enumerate(cells) if i and _FORECAST_COLUMN.search(cell)
+            i for i, cell in enumerate(cells) if i and _FORECAST_LABEL.search(cell)
         }
-        if any(headers) and _FORECAST_COLUMN.search(cells[0]):
+        if any(headers) and _FORECAST_LABEL.search(cells[0]):
             projected.update(range(1, len(cells)))
         if not in_table or generic or any(headers) or projected:
             forecasts = projected
             columns = []
             if in_table:
                 heading = ""
+                forecast_caption = False
                 table_currency = table_scale = ""
             table_currency = section_currency = _table_currency(
                 cells[0], table_currency
@@ -454,6 +457,12 @@ def _matches_column(
             heading = cells[0]
             section_currency = _table_currency(heading, table_currency)
             section_scale = _table_scale(heading, table_scale)
+            continue
+        if (
+            forecast_caption
+            or _FORECAST_LABEL.search(heading)
+            or _FORECAST_LABEL.search(cells[0])
+        ):
             continue
         if matches_row(statement, cells[0], heading):
             row_currency = _table_currency(cells[0], section_currency)
@@ -497,51 +506,61 @@ _FLAT_HEADING = re.compile(
 )
 
 
-def _has_units(label: str) -> bool:
-    return bool(_TABLE_CODE.search(label) or _table_scale(label))
+def _required_heading(label: str) -> bool:
+    return bool(
+        _FORECAST_LABEL.search(label)
+        or _TABLE_CODE.search(label)
+        or _table_scale(label)
+    )
 
 
-def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
+def missing_table_context(prefix: str, excerpt: str, first_line: str) -> bool:
     """Check the local heading without adding other rows to a citation."""
     if "|" not in first_line and first_line.rstrip(" *\t").endswith(":"):
         # A quoted caption starts a new table unless the quote cut off
         # the beginning of that very caption.
-        return _has_units(prefix.rsplit("\n", 1)[-1])
+        return _required_heading(prefix.rsplit("\n", 1)[-1])
     if "|" not in excerpt:
         if not _FLAT_CELL.search(excerpt):
             return False
+        # A quote may begin inside a label such as "Projected revenue".
+        partial = re.split(r"[.\n]", prefix)[-1]
+        if _FORECAST_LABEL.search(partial):
+            return True
         headings = _FLAT_HEADING.findall(prefix.rsplit("\n\n", 1)[-1])
-        return bool(headings and _has_units(headings[-1]))
+        return bool(headings and _required_heading(headings[-1]))
 
     # A new year header starts a new table, even without a blank line.
     def year_header(line: str) -> bool:
         return any(
-            _YEAR_COLUMN.fullmatch(cell.strip(" *\t")) or _FORECAST_COLUMN.search(cell)
-            for cell in line.split("|")[1:]
+            _YEAR_COLUMN.fullmatch(cell.strip(" *\t")) or _FORECAST_LABEL.search(cell)
+            for cell in line.strip().strip("|").split("|")[1:]
         )
 
     new_table = year_header(first_line)
+    section_seen = False
     for line in reversed(prefix.rstrip(" \t").splitlines()):
         line = line.strip(" *\t")
         if "|" not in line:
-            return line.endswith(":") and _has_units(line)
+            return line.endswith(":") and _required_heading(line)
         if new_table:
             return False
         cells = line.strip("|").split("|")
         if year_header(line):
-            if (
-                _FORECAST_COLUMN.search(cells[0])
-                or _has_units(cells[0])
-                or any(
-                    _FORECAST_COLUMN.search(c)
-                    or ("(" in c and _YEAR_COLUMN.fullmatch(c.strip(" *\t")))
-                    for c in cells[1:]
-                )
+            if _required_heading(cells[0]) or any(
+                _FORECAST_LABEL.search(c)
+                or ("(" in c and _YEAR_COLUMN.fullmatch(c.strip(" *\t")))
+                for c in cells[1:]
             ):
                 return True
             new_table = True
-        elif not any(cell.strip() for cell in cells[1:]) and _has_units(cells[0]):
-            return True
+        elif not section_seen and cells[0].strip() and not any(
+            cell.strip() for cell in cells[1:]
+        ):
+            # Only the nearest section applies. Still check the table header.
+            if _required_heading(cells[0]):
+                return True
+            section_seen = True
     return False
 
 
@@ -574,6 +593,8 @@ def _matches_flattened(
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)
         heading = headings[-1] if headings else ""
+        if _FORECAST_LABEL.search(label) or _FORECAST_LABEL.search(heading):
+            continue
         if not suffix:
             # Retrieved scale metadata appears on its own first line.
             first_line = block.partition("\n")[0]
