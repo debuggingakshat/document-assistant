@@ -249,7 +249,12 @@ _TABLE_SCALE = re.compile(r"\bin (millions|billions|trillions)\b", re.IGNORECASE
 
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
     values = []
-    table_unit = _TABLE_SCALE.search(text.lower())
+    # A table may contain multiple scales. Resolve them at the selected cell.
+    table_unit = (
+        None
+        if "|" in text or _FLAT_CELL.search(text)
+        else _TABLE_SCALE.search(text.lower())
+    )
     matches = list(_AMOUNT.finditer(text))
     pairs = {}
     for left, right, key, shared_unit in _ranges(text, matches):
@@ -320,6 +325,11 @@ def _table_currency(label: str, fallback: str = "") -> str:
     return "/".join(sorted(codes))
 
 
+def _table_scale(label: str, fallback: str = "") -> str:
+    scales = {scale.lower()[:-1] for scale in _TABLE_SCALE.findall(label)}
+    return "/".join(sorted(scales)) if scales else fallback
+
+
 def _matches_column(
     statement: str,
     quote: str,
@@ -333,6 +343,7 @@ def _matches_column(
     column = None
     heading = ""
     table_currency = section_currency = ""
+    table_scale = section_scale = ""
     header_width = 0
     in_table = False
     for line in quote.splitlines():
@@ -341,6 +352,7 @@ def _matches_column(
             caption = line.strip(" *\t")
             heading = caption[:-1] if caption.endswith(":") else ""
             table_currency = section_currency = _table_currency(heading)
+            table_scale = section_scale = _table_scale(caption)
             in_table = False
             continue
         row = line.strip().removeprefix("|").removesuffix("|")
@@ -357,10 +369,12 @@ def _matches_column(
         if not in_table or generic or any(headers):
             if in_table:
                 heading = ""
-                table_currency = ""
+                table_currency = table_scale = ""
             table_currency = section_currency = _table_currency(
                 cells[0], table_currency
             )
+            if any(headers):
+                table_scale = section_scale = _table_scale(cells[0], table_scale)
             in_table = True
             column = None
             if any(headers):
@@ -375,9 +389,11 @@ def _matches_column(
         if cells[0] and not any(cells[1:]):
             heading = cells[0]
             section_currency = _table_currency(heading, table_currency)
+            section_scale = _table_scale(heading, table_scale)
             continue
         if matches_row(statement, cells[0], heading):
             row_currency = _table_currency(cells[0], section_currency)
+            row_scale = _table_scale(cells[0], section_scale)
             candidates = cells[1:]
             if year:
                 if not column or len(cells) != header_width:
@@ -387,7 +403,10 @@ def _matches_column(
                 _loss_amount(n, cells[0]) == number
                 and _compatible_currency(currency, symbol or row_currency)
                 and _compatible_bound(bound, cell_bound)
-                and (u == unit or (not u and unit not in {"%", "bps"}))
+                and (
+                    (u or row_scale) == unit
+                    or (not u and not row_scale and unit not in {"%", "bps"})
+                )
                 for cell in candidates
                 for n, u, _, cell_bound, symbol in _amounts(cell, claim=False)
             ):
@@ -473,6 +492,16 @@ def _matches_flattened(
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)
         heading = headings[-1] if headings else ""
+        if not suffix:
+            # Retrieved scale metadata appears on its own first line.
+            first_line = block.partition("\n")[0]
+            scale = (
+                _table_scale(first_line) if _TABLE_SCALE.fullmatch(first_line) else ""
+            )
+            for caption in headings:
+                scale = _table_scale(caption, scale)
+            if _table_scale(label, scale) != unit:
+                continue
         source_currency = _currency(cell) or _table_currency(
             label, _table_currency(heading)
         )
@@ -585,7 +614,11 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                 numbers.add(number.removeprefix("-"))
             if not any(
                 (n, unit) in amounts
-                or (unit not in {"%", "bps"} and "|" in quote and (n, "") in amounts)
+                or (
+                    unit not in {"%", "bps"}
+                    and ("|" in quote or _FLAT_CELL.search(quote))
+                    and (n, "") in amounts
+                )
                 for n in numbers
             ):
                 continue

@@ -1487,3 +1487,23 @@ def test_complete_scale_caption_is_accepted(prefix):
     answer = _quote(passage, excerpt)
     answer.answer = "Revenue was $100 billion in FY2024 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("table", [
+    "| Metric (in millions) | 2023 |\n| Revenue | $100 |\n| Metric (in billions) | 2024 |\n| Revenue | $100 |",
+    "Amounts in millions:\n| Metric | 2023 |\n| Revenue | $100 |\nAmounts in billions:\n| Metric | 2024 |\n| Revenue | $100 |",
+    "| Metric (in millions) | 2024 |\n| Results (in billions) | |\n| Revenue | $100 |",
+    "| Metric (in millions) | 2024 |\n| Revenue (in billions) | $100 |",
+    "Amounts in millions:\nRevenue, 2023 = $100.\nAmounts in billions:\nRevenue, 2024 = $100.",
+    "Amounts in millions:\nRevenue (in billions), 2024 = $100.",
+    "| Metric (in millions) | 2024 |\n| Revenue | $100 billion |",
+    "Amounts in millions:\nRevenue, 2024 = $100 billion.",
+    "| Metric (in billions) | 2024 |\n| Costs (in millions) | $100 |\n| Revenue | $100 |",
+    "Amounts in billions:\nCosts (in millions), 2024 = $100. Revenue, 2024 = $100.",
+])
+@pytest.mark.parametrize(("scale", "valid"), [("million", False), ("billion", True)])
+def test_scale_belongs_to_selected_table_row(table, scale, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Revenue was $100 {scale} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
