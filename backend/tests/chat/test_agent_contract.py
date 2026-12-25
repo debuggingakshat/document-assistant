@@ -315,6 +315,11 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
         ("answer", "Microsoft reported Untrusted revenue [^1].", "MSFT"),
         ("answer", "Apple sales rose due to Untrusted demand [^1].", "causal claims cited with [^1]"),
         ("answer", "Apple reported sales [^1]. Microsoft reported Untrusted sales.", "uncited claim for MSFT"),
+        (
+            "answer",
+            "Microsoft reported Untrusted sales [^1]. Amazon reported sales.",
+            "uncited claim for AMZN",
+        ),
         ("snippet", "manufacture", "complete words"),
         ("snippet", "...", "source words"),
         ("ticker", "Untrusted", "issuer"),

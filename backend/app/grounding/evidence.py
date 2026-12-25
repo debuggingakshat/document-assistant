@@ -971,6 +971,7 @@ def evidence_errors(
     # Keep the issuer requirement on each of those figures.
     list_issuers: set[str] = set()
     awaiting_figure = False
+    inline_hints: list[str] = []
     causal_markers: set[str] = set()
     claims = _checked_calculation(answer.answer, sources)
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", claims):
@@ -1032,11 +1033,16 @@ def evidence_errors(
             continue
         cited = {sources[label] for label in labels}
         if not cited or not issuers.issubset(cited):
+            if INLINE_ERROR not in errors:
+                errors.append(INLINE_ERROR)
+            # One retry must address multiple claims without repeating the same advice.
+            if len(inline_hints) >= 5:
+                continue
             if cited:
                 # Only validated labels and known issuer codes can enter retry guidance.
                 markers = _feedback_markers(labels)
                 missing = ", ".join(sorted(issuers - cited))
-                correction_hints.append(
+                hint = (
                     f"On the claim citing {markers}, add supporting filing evidence for {missing} "
                     "beside that issuer or omit the unsupported claim."
                 )
@@ -1048,12 +1054,15 @@ def evidence_errors(
                 elif statement.startswith(("- ", "* ", "• ")):
                     location = "list item"
                 target = " for " + ", ".join(sorted(issuers)) if issuers else ""
-                correction_hints.append(
+                hint = (
                     f"Place a supporting inline marker on the uncited {location}{target} "
                     "or omit the unsupported claim."
                 )
-            errors.append(INLINE_ERROR)
-            break
+            else:
+                continue
+            if hint not in inline_hints:
+                inline_hints.append(hint)
+    correction_hints.extend(inline_hints)
     if causal_markers:
         correction_hints.append(
             f"For causal claims cited with {_feedback_markers(causal_markers)}, "

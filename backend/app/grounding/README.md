@@ -56,7 +56,7 @@ A Markdown year header can include a parenthesized rate, currency code or scale,
 
 ## Missing inline evidence
 
-At the first failed inline check, a claim without a marker gets guidance identifying the claim, list item or table row and any recognized issuers. The retry must cite supporting evidence there or omit the claim. It receives no suggested source from a neighboring sentence.
+The single retry receives up to five distinct inline corrections in reading order across uncited claims and issuer mismatches. Repeated advice uses one slot. For an uncited claim the guidance identifies the claim, list item or table row and any recognized issuers. The retry must cite supporting evidence there or omit the claim. It receives no suggested source from a neighboring sentence.
 
 ## Causal claims
 

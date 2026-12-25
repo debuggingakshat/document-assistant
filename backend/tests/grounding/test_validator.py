@@ -2049,3 +2049,33 @@ def test_uncited_claim_feedback_targets_location_without_copying_text(claim, tar
     hint = result.correction_hints[0]
     assert f"uncited {target}" in hint
     assert all(value not in hint.lower() for value in ("private", "987", "12%", "[^1]"))
+
+
+def test_inline_retry_collects_distinct_gaps_after_repeated_claims():
+    passage = _make_passage(text="Apple reported sales.")
+    answer = _quote(passage, passage.text)
+    answer.answer = (
+        "Microsoft reported private sales.\n" * 7
+        + "Nvidia reported private sales [^1].\nAmazon reported private sales."
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid and result.failure_reason == "inline"
+    assert len(result.correction_hints) == 3
+    first, second, third = result.correction_hints
+    assert "MSFT" in first and "NVDA" in second and "AMZN" in third
+    assert "[^1]" in second and "private" not in str(result.correction_hints)
+    assert len(result.errors) == 1
+
+
+def test_inline_retry_caps_distinct_hints_in_encounter_order():
+    passage = _make_passage(text="Apple reported sales.")
+    answer = _quote(passage, passage.text)
+    answer.answer = "Apple reported sales [^1].\n" + "\n".join(
+        f"{issuer} reported sales."
+        for issuer in ("Microsoft", "Amazon", "Apple", "Google", "Nvidia", "Apple and Amazon")
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert len(result.correction_hints) == 5
+    assert "MSFT" in result.correction_hints[0]
+    assert "NVDA" in result.correction_hints[-1]
