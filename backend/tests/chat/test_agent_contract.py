@@ -458,3 +458,47 @@ def test_unknown_verification_reason_fails_closed(code):
         "ai_sdk_metadata": {"grounding_failed": True, "grounding_reason": code},
     }
     assert visible_message(row)["content"] == WITHHELD_ANSWER
+
+
+@pytest.mark.anyio
+async def test_full_group_missing_issuers_stay_partial_after_one_retry():
+    p = source("Apple reported geographic revenue in Europe.")
+    p.fiscal_year = 2025
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        draft = GroundedAnswer(
+            answer="Apple reported geographic revenue in Europe [^1].",
+            citations=[
+                CitationItem(
+                    chunk_id=p.chunk_id,
+                    ticker=p.ticker,
+                    fiscal_year=p.fiscal_year,
+                    citation_label="[^1]",
+                    snippet=p.text,
+                )
+            ],
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+            ]
+        )
+
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)),
+        "For each company, summarize geographic revenue in the latest 10-K.",
+        deps,
+    )
+    answer, validation, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert validation.is_valid and len(calls) == 2
+    assert "Check all five issuers" in calls[1]
+    assert not answer.has_sufficient_evidence
+    gaps = answer.answer.split("Partial coverage")[1]
+    assert "AAPL" not in gaps
+    for ticker in ("MSFT", "GOOGL", "AMZN", "NVDA"):
+        assert f"{ticker} (FY2025 filing evidence)" in gaps

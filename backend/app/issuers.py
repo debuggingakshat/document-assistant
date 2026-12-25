@@ -18,5 +18,8 @@ _ISSUERS = {
 }
 
 
+COVERED_TICKERS = frozenset(_ISSUERS)
+
+
 def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}

@@ -3,7 +3,8 @@
 import re
 
 from app.assistant.schemas import GroundedAnswer
-from app.issuers import covered_tickers
+from app.issuers import COVERED_TICKERS, covered_tickers
+from app.periods import asks_for_latest_filing, fiscal_filter
 
 _TOPICS = {
     "capital expenditures": re.compile(
@@ -40,10 +41,41 @@ def asks_about_urgency(question: str) -> bool:
     )
 
 
+def asks_for_full_group(question: str) -> bool:
+    if re.search(
+        r"\b(?:all|the) (?:five|5) (?:covered )?(?:companies|issuers)\b",
+        question,
+        re.IGNORECASE,
+    ):
+        return True
+    # A named subset takes precedence over an unqualified "each company".
+    return not covered_tickers(question) and bool(
+        re.search(
+            r"^\s*for each (?:covered )?(?:company|issuer),", question, re.IGNORECASE
+        )
+    )
+
+
+def _group_filings(question: str) -> set[int]:
+    if asks_for_latest_filing(question):
+        year = fiscal_filter(question)
+        return {year} if year else set()
+    # A numerical comparison can come from a single filing's historical columns.
+    if _LANGUAGE.search(question):
+        span = re.search(
+            r"\bbetween (?:FY)?(20\d\d) and (?:FY)?(20\d\d)\b", question, re.IGNORECASE
+        )
+        if span:
+            return {int(year) for year in span.groups()}
+    return set()
+
+
 def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     from app.grounding.evidence import inline_markers
 
-    issuers = covered_tickers(question)
+    group = asks_for_full_group(question)
+    issuers = COVERED_TICKERS if group else covered_tickers(question)
+    filings = _group_filings(question) if group else set()
     urgency = asks_about_urgency(question)
     if (len(issuers) < 2 and not urgency) or not answer.citations:
         return []
@@ -65,6 +97,8 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
+            if citation.fiscal_year in filings:
+                seen.add(f"FY{citation.fiscal_year} filing evidence")
             for name, pattern in topics.items():
                 if pattern.search(part) and pattern.search(citation.snippet):
                     seen.add(name)
@@ -81,7 +115,7 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
             for issuer, periods in local_years.items():
                 if len(periods) >= 2 and (not named or issuer in named):
                     covered[issuer].add("urgency comparison")
-    required = set(topics)
+    required = set(topics) | {f"FY{year} filing evidence" for year in filings}
     if urgency:
         required.update({"two filing years", "urgency comparison"})
         for issuer, periods in years.items():

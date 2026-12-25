@@ -74,6 +74,43 @@ def comparison_fixture(tickers):
     return rows, GroundedAnswer(answer=" ".join(claims), citations=citations)
 
 
+def group_fixture(number):
+    tickers = ["AAPL", "AMZN", "GOOGL", "MSFT", "NVDA"]
+    years = [2021, 2025] if number == 6 else [2025]
+    rows, answer = comparison_fixture(tickers * len(years))
+    claims = []
+    for i, (row, citation) in enumerate(zip(rows, answer.citations, strict=True)):
+        row.fiscal_year = citation.fiscal_year = years[i // len(tickers)]
+        text = "Geographic revenue increased in Europe."
+        if number == 6:
+            text = (
+                "Export controls could limit supply."
+                if row.fiscal_year == 2021
+                else "Export controls could severely limit supply."
+            )
+        row.text = row.full_context_text = citation.snippet = text
+        claims.append(f"{row.ticker}: {text[:-1]} {citation.citation_label}.")
+    answer.answer = " ".join(claims)
+    return rows, answer
+
+
+@pytest.mark.parametrize("number", [6, 9])
+def test_group_requires_requested_filings_for_every_issuer(number):
+    _, answer = group_fixture(number)
+    query = smoke.QUESTIONS[number - 1].query
+    assert not smoke.comparison_gaps(query, answer)
+    answer.citations[-1].fiscal_year = 2024
+    assert smoke.comparison_gaps(query, answer) == ["NVDA (FY2025 filing evidence)"]
+
+
+def test_group_scope_does_not_expand_named_subset_or_any_company():
+    _, answer = comparison_fixture(["AAPL", "NVDA"])
+    assert not smoke.comparison_gaps(
+        "For Apple and NVIDIA, compare each company's revenue", answer
+    )
+    assert not smoke.comparison_gaps(smoke.QUESTIONS[9].query, answer)
+
+
 def wording_fixture():
     rows, answer = comparison_fixture(["AAPL", "AAPL", "NVDA", "NVDA"])
     for i, (row, citation) in enumerate(zip(rows, answer.citations, strict=True)):
@@ -138,6 +175,8 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
                 has_sufficient_evidence=False,
             )
         rows = [passage]
+        if case.number in (6, 9):
+            rows, answer = group_fixture(case.number)
         if case.number == 7:
             rows, answer = wording_fixture()
         if case.number == 8:
@@ -207,7 +246,7 @@ async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
         assert "Grounding error" in output
 
 
-@pytest.mark.parametrize("number", [7, 8])
+@pytest.mark.parametrize("number", [6, 7, 8, 9])
 async def test_missing_comparison_coverage_fails_even_with_valid_citation(
     providers, number
 ):
@@ -244,3 +283,14 @@ async def test_all_issuers_present_but_acquisition_is_not_capex(providers, capsy
         "NVDA (capital expenditures, purchase commitments)"
     ]
     assert "Missing comparison evidence: NVDA" in capsys.readouterr().out
+
+
+def test_group_language_comparison_requires_earlier_filing_too():
+    _, answer = group_fixture(6)
+    answer.citations[0].fiscal_year = 2025
+    assert smoke.comparison_gaps(smoke.QUESTIONS[5].query, answer) == [
+        "AAPL (FY2021 filing evidence)"
+    ]
+    assert not smoke.comparison_gaps(
+        "Compare revenue between 2021 and 2025 across all five companies", answer
+    )

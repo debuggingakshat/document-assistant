@@ -14,7 +14,11 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 
-from app.assistant.coverage import asks_about_urgency, comparison_gaps
+from app.assistant.coverage import (
+    asks_about_urgency,
+    asks_for_full_group,
+    comparison_gaps,
+)
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
@@ -157,6 +161,8 @@ def create_document_agent(
                 if asks_about_urgency(deps.question)
                 else "Cite each requested measure separately. Exclude unrelated costs. "
             )
+            if asks_for_full_group(deps.question):
+                guidance += "Check all five issuers. Cite the requested filings for each supported claim. "
             deps.correction_prompt = (
                 "Missing comparison evidence for " + ", ".join(gaps) + ". "
                 f"Use only supplied passages. {guidance}"

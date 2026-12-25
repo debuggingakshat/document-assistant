@@ -20,6 +20,10 @@ def year_only(text: str) -> bool:
     return bool(_YEAR_ONLY.fullmatch(text.strip()))
 
 
+def asks_for_latest_filing(text: str) -> bool:
+    return bool(_LATEST.search(text))
+
+
 def has_period(text: str) -> bool:
     return bool(_YEAR.search(text) or _LATEST.search(text))
 
@@ -32,7 +36,7 @@ def fiscal_filter(text: str) -> int | None:
     for match in _YEAR.finditer(text):
         digits = match[1] or match[2]
         years.add(int(digits) + (2000 if len(digits) == 2 else 0))
-    if _LATEST.search(text):
+    if asks_for_latest_filing(text):
         years.add(2025)
     return next(iter(years)) if len(years) == 1 else None
 
