@@ -346,7 +346,9 @@ def test_fiscal_year_identifies_the_filing_not_the_comparison_column():
     assert not result.is_valid
     assert "year" in result.errors[0]
     assert not result.verified_citations
-    answer = _quote(passage, IPHONE.replace(" | ", "  |\t"))
+    header = "| Item | 2024 | Change | 2023 | Change | 2022 |"
+    passage.text = header + "\n" + IPHONE
+    answer = _quote(passage, passage.text.replace(" | ", "  |\t"))
     answer.answer = "In 2023 iPhone sales were $200,583 million [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
 
@@ -883,4 +885,61 @@ def test_undated_claim_still_requires_matching_row(claim, valid):
     )
     answer = _quote(passage, passage.text)
     answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    "claim,valid",
+    [
+        ("Apple iPhone sales were $100", True),
+        ("Apple Mac sales were $80", True),
+        ("Apple iPhone sales were $80", False),
+        ("Apple Mac sales were $100", False),
+        ("FY2024 iPhone sales were $100", False),
+        ("FY2023 Mac sales were $80", False),
+    ],
+)
+def test_headerless_markdown_still_checks_rows(claim, valid):
+    passage = _make_passage(text="| iPhone | $100 | $90 |\n| Mac | $80 | $70 |")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    "header,valid",
+    [
+        ("| Item | FY2024 | FY2023 |", True),
+        ("| Item | FY2023 | FY2024 |", False),
+        ("| Item | 2024 | 2024 |", False),
+        ("| Item | Current | Prior |", False),
+    ],
+)
+def test_dated_table_claim_requires_unambiguous_header(header, valid):
+    passage = _make_passage(text=header + "\n| iPhone | $100 | $90 |")
+    answer = _quote(passage, passage.text)
+    answer.answer = "FY2024 iPhone sales were $100 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    "quote,valid",
+    [
+        ("| Item | 2024 | 2023 |\n| iPhone | $100 |", False),
+        ("| Item | 2024 | 2023 |\n| Item | Prior | Current |\n| iPhone | $100 | $90 |", False),
+        ("| Item | 2024 | 2023 |\n| iPhone | $100 ||", True),
+        (
+            "| Item | 2024 | 2023 |\n| Mac | $70 | $60 |\n\n| iPhone | $100 | $90 |",
+            False,
+        ),
+        (
+            "| Item | 2024 | 2023 |\n| Mac | $70 | $60 |\n| Item | 2023 | 2024 |\n| iPhone | $100 | $90 |",
+            False,
+        ),
+    ],
+)
+def test_markdown_year_column_cannot_shift_or_leak_between_tables(quote, valid):
+    passage = _make_passage(text=quote)
+    answer = _quote(passage, quote)
+    answer.answer = "FY2024 iPhone sales were $100 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid

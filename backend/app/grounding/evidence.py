@@ -130,32 +130,40 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
 def _matches_column(
     statement: str, quote: str, year: str | None, number: str, unit: str
 ) -> bool:
-    """For Markdown tables with a year header, check the corresponding column."""
+    """Require a matching row and, for dated claims, one explicit year column."""
     column = None
-    has_header = False
+    header_width = 0
     in_table = False
     for line in quote.splitlines():
         if "|" not in line:
             column = None
             in_table = False
             continue
-        cells = [cell.strip(" *") for cell in line.strip().strip("|").split("|")]
-        headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
-        if not in_table and any(headers):
-            has_header = True
-            column = headers.index(year) if year and year in headers else None
-        elif in_table and matches_row(statement, cells[0]):
+        row = line.strip().removeprefix("|").removesuffix("|")
+        cells = [cell.strip(" *\t") for cell in row.split("|")]
+        if not in_table or cells[0].lower() in {"", "item", "metric", "year"}:
+            in_table = True
+            column = None
+            headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
+            if any(headers):
+                header_width = len(cells)
+                column = (
+                    headers.index(year) if year and headers.count(year) == 1 else None
+                )
+                continue
+        if matches_row(statement, cells[0]):
             candidates = cells[1:]
             if year:
-                candidates = cells[column : column + 1] if column is not None else []
+                if not column or len(cells) != header_width:
+                    continue
+                candidates = [cells[column]]
             if any(
                 n == number and (u == unit or (not u and unit not in {"%", "bps"}))
                 for cell in candidates
                 for n, u in _amounts(cell, claim=False)
             ):
                 return True
-        in_table = True
-    return not has_header
+    return False
 
 
 def supports_figures(statement: str, quotes: list[str]) -> bool:
