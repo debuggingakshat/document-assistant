@@ -836,3 +836,51 @@ def test_ambiguous_ranges_and_year_like_currency(claim, valid):
     answer = _quote(passage, passage.text)
     answer.answer = claim + " [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("layout", ["flattened", "markdown"])
+@pytest.mark.parametrize(
+    ("label", "other", "claim", "valid"),
+    [
+        ("iPhone", "Mac", "iPhone sales were $100", True),
+        ("iPhone", "Mac", "iPhone sales were $80", False),
+        ("iPhone", "Mac", "Mac sales were $100", False),
+        ("Services (1)", "iPad", "Services sales were $80", False),
+        ("Amazon Web Services", "International", "AWS operating income was $100", True),
+        ("Amazon Web Services", "International", "AWS operating income was $80", False),
+        ("Google Cloud", "Google Search", "Google Cloud sales were $80", False),
+        ("Operating income", "Net income", "Operating income was $80", False),
+        ("Revenue", "Cost of revenue", "Revenue was $80", False),
+        ("Revenue", "Cost of revenue", "Revenue was $100", True),
+    ],
+)
+def test_amount_requires_matching_financial_row(layout, label, other, claim, valid):
+    text = (
+        f"{label}, 2024 = $100. {other}, 2024 = $80."
+        if layout == "flattened"
+        else f"| Item | 2024 | 2023 |\n|---|---|---|\n| {label} | $100 | $80 |\n| {other} | $80 | $100 |"
+    )
+    ticker = "AMZN" if "AWS" in claim else "GOOGL" if "Google" in claim else "AAPL"
+    passage = _make_passage(text=text, ticker=ticker)
+    answer = _quote(passage, text)
+    answer.citations[0].ticker = ticker
+    answer.answer = f"FY2024 {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    "claim,valid",
+    [
+        ("Total sales were $100", False),
+        ("Total sales were $180", True),
+        ("Mac sales were $100", False),
+        ("Mac sales were $80", True),
+    ],
+)
+def test_undated_claim_still_requires_matching_row(claim, valid):
+    passage = _make_passage(
+        text="| Item | 2024 |\n|---|---|\n| iPhone | $100 |\n| Mac | $80 |\n| Total sales | $180 |"
+    )
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

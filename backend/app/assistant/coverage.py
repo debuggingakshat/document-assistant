@@ -3,6 +3,7 @@
 import re
 
 from app.assistant.schemas import GroundedAnswer
+from app.financial_rows import BREAKDOWNS
 from app.issuers import COVERED_TICKERS, covered_tickers
 from app.periods import asks_for_latest_filing, fiscal_filter
 
@@ -17,29 +18,6 @@ _TOPICS = {
         r"committed .{0,60}for (?:the )?construction)\b",
         re.IGNORECASE,
     ),
-}
-
-
-_BREAKDOWNS = {
-    "AAPL": {
-        "iPhone": "iPhone",
-        "Services": "Services",
-        "Mac": "Macs?",
-        "iPad": "iPads?",
-        "Wearables": "Wearables",
-    },
-    "AMZN": {
-        "AWS": "AWS|Amazon Web Services",
-        "North America": "North America",
-        "International": "International",
-    },
-    "GOOGL": {
-        "Google Search": "Google Search",
-        "YouTube ads": "YouTube (?:ads|advertising)",
-        "Google Network": "Google Network",
-        "subscriptions, platforms and devices": r"subscriptions[\s,/]+platforms[\s,/]+(?:and )?devices",
-        "Google Cloud": "Google Cloud",
-    },
 }
 
 
@@ -96,7 +74,7 @@ def _breakdown_topics(question: str, issuer: str) -> dict[str, re.Pattern[str]]:
         r"\b(?:revenues?|sales|operating income|margins?)\b", question, re.IGNORECASE
     ):
         return {}
-    return _requested_topics(question, _BREAKDOWNS.get(issuer, {}))
+    return _requested_topics(question, BREAKDOWNS.get(issuer, {}))
 
 
 _LANGUAGE = re.compile(r"\b(?:wording|language|tone|warnings?)\b", re.IGNORECASE)

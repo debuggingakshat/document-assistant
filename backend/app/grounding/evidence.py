@@ -5,6 +5,7 @@ import uuid
 from bisect import bisect_left
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.financial_rows import matches_row
 from app.issuers import covered_tickers
 from app.retrieval.models import RetrievedPassage
 
@@ -126,7 +127,9 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
     return [m[1] for m in years]
 
 
-def _matches_column(quote: str, year: str, number: str, unit: str) -> bool:
+def _matches_column(
+    statement: str, quote: str, year: str | None, number: str, unit: str
+) -> bool:
     """For Markdown tables with a year header, check the corresponding column."""
     column = None
     has_header = False
@@ -136,20 +139,21 @@ def _matches_column(quote: str, year: str, number: str, unit: str) -> bool:
             column = None
             in_table = False
             continue
-        cells = [cell.strip(" *") for cell in line.strip("|").split("|")]
+        cells = [cell.strip(" *") for cell in line.strip().strip("|").split("|")]
         headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
         if not in_table and any(headers):
             has_header = True
-            column = headers.index(year) if year in headers else None
-        elif (
-            column is not None
-            and column < len(cells)
-            and any(
+            column = headers.index(year) if year and year in headers else None
+        elif in_table and matches_row(statement, cells[0]):
+            candidates = cells[1:]
+            if year:
+                candidates = cells[column : column + 1] if column is not None else []
+            if any(
                 n == number and (u == unit or (not u and unit not in {"%", "bps"}))
-                for n, u in _amounts(cells[column], claim=False)
-            )
-        ):
-            return True
+                for cell in candidates
+                for n, u in _amounts(cell, claim=False)
+            ):
+                return True
         in_table = True
     return not has_header
 
@@ -170,16 +174,20 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
             ):
                 continue
             cells = re.findall(
-                r", (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?", quote
+                r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?",
+                quote,
             )
             if cells and not any(
                 value.replace(",", "") == number
                 and (not year or year == period)
                 and (suffix or "") == (unit if unit in {"%", "bps"} else "")
-                for period, value, suffix in cells
+                and matches_row(statement, label)
+                for label, period, value, suffix in cells
             ):
                 continue
-            if year and not _matches_column(quote, year, number, unit):
+            if "|" in quote and not _matches_column(
+                statement, quote, year, number, unit
+            ):
                 continue
             if re.search(r"\brevenues?\b", statement, re.IGNORECASE):
                 if not re.search(

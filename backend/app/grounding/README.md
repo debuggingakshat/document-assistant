@@ -13,7 +13,7 @@ In strict mode an error replaces the draft with a withholding message. The publi
 
 ## Figures across years
 
-When a claim compares multiple years, pair each reported amount with its year in alternating order, such as “$100 in FY2023 and $120 in FY2024”. A range followed by an unpaired list of amounts fails verification. The validator checks these pairs against recognized flattened cells and Markdown year columns, including percentages. It cannot establish the intended row when multiple metrics share a value or reliably pair figures in free-form source prose.
+When a claim compares multiple years, pair each reported amount with its year in alternating order, such as “$100 in FY2023 and $120 in FY2024”. A range followed by an unpaired list of amounts fails verification. The validator checks these pairs against recognized flattened cells and Markdown year columns, including percentages. For recognized Apple, Amazon and Alphabet categories, the row label must match the claim. Recognized measures such as operating income and net income must agree when both are present. Put separate categories on separate lines. Unrecognized labels, missing headings, and free-form prose still need review.
 
 ## Imported filing tables
 
