@@ -2105,6 +2105,11 @@ def test_repeated_source_repairs_preserve_other_guidance_and_counts(count):
 
 @pytest.mark.parametrize(("claim", "source_text", "valid"), [
     ("Apple reported purchases from NVIDIA.", "Apple reported purchases from NVIDIA.", True),
+    ("Apple reported purchases from NVIDIA Corporation.", "Apple reported purchases from NVIDIA Corporation.", True),
+    ("Apple reported contracts with Microsoft Corp.", "Apple reported contracts with Microsoft Corp.", True),
+    ("Apple reported agreements with Alphabet, Inc.", "Apple reported agreements with Alphabet, Inc.", True),
+    ("Apple reported contracts with Microsoft Corporation and NVIDIA Corporation.",
+     "Apple reported contracts with Microsoft Corporation and NVIDIA Corporation.", True),
     ("Apple reported contracts with NVIDIA and Amazon.", "Apple reported contracts with NVIDIA and Amazon.", True),
     ("Apple reported purchases from NVIDIA.", "Apple reported purchases.", False),
     ("Apple and NVIDIA reported purchases.", "Apple and NVIDIA reported purchases.", False),
@@ -2124,6 +2129,8 @@ def test_partner_claim_requires_full_statement_in_reporting_filing(claim, source
     "Apple reported a partnership with NVIDIA, whose sales grew.",
     "Apple reported contracts with NVIDIA and Amazon, which disclosed higher capex.",
     "Apple reported purchases from NVIDIA’s subsidiary.",
+    "Apple reported purchases from NVIDIA Corporation’s subsidiary.",
+    "Apple reported contracts with Microsoft Corporation, which reported higher sales.",
 ])
 def test_partner_exception_stops_at_ambiguous_or_additional_claims(claim):
     passage = _make_passage(text=claim)

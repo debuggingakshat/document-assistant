@@ -690,6 +690,7 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
     ("Apple reported capex [^1] but NVIDIA capex was not disclosed [^2] whereas Amazon reported capex [^3].", ["NVDA"]),
     ("Apple reported capex [^1], NVIDIA reported revenue [^2], and Amazon reported capex [^3].", ["NVDA"]),
     ("Apple, NVIDIA and Amazon reported capex [^1][^2][^3].", []),
+    ("Apple reported capex for agreements with NVIDIA Corporation and Amazon [^1][^2][^3].", ["AMZN", "NVDA"]),
     ("The company reported capex for contracts with NVIDIA [^2].", ["AAPL", "AMZN", "NVDA"]),
     ("Apple reported revenue [^1].\nIts capex on purchases from NVIDIA rose [^2].", ["AAPL", "AMZN", "NVDA"]),
     ("Apple reported revenue [^1]. It reported capex for contracts with NVIDIA [^1][^2].", ["AMZN", "NVDA"]),

@@ -25,12 +25,14 @@ def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
 
 
+_PARTNER_NAME = r"(\w+)\b(?:,?\s+(?:corporation|corp|incorporated|inc|llc)\b)?"
 _COUNTERPARTY = re.compile(
-    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+(\w+)",
+    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+" + _PARTNER_NAME,
     re.IGNORECASE,
 )
 _NEXT_PARTNER = re.compile(
-    r"(?:,\s*(?:and\s+)?|\s+and\s+)(\w+)\b(?=\s*(?:[,.;:]|\[\^|and\b|$))",
+    r"(?:,\s*(?:and\s+)?|\s+and\s+)" + _PARTNER_NAME
+    + r"(?=\s*(?:[,.;:]|\[\^|and\b|$))",
     re.IGNORECASE,
 )
 
