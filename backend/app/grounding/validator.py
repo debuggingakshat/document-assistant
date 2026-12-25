@@ -12,6 +12,7 @@ from app.grounding.evidence import (
     CAUSE_ERROR,
     FIGURE_ERROR,
     INLINE_ERROR,
+    MALFORMED_MARKER,
     NO_SOURCE_ERROR,
     cropped_qualification,
     evidence_errors,
@@ -284,6 +285,17 @@ class GroundingValidator:
         if requires_evidence is None:
             requires_evidence = bool(retrieved_passages)
         errors.extend(evidence_errors(answer, verified, requires_evidence, passage_map))
+
+        # Rejected items already have a repair hint. Only target absent definitions.
+        missing = markers - counts.keys()
+        if MALFORMED_MARKER in errors or any(not valid_label(label) for label in missing):
+            hints.append("Use positive integer markers from [^1] through [^2147483647].")
+        # Bound retry feedback even for a draft containing many distinct markers.
+        for label in sorted(filter(valid_label, missing), key=lambda item: int(item[2:-1]))[:5]:
+            hints.append(
+                f"{label}: add a matching citation item from the supplied passages "
+                "or remove the unsupported claim and marker."
+            )
 
         # 4. Fail-closed decision
         is_valid = not self.strict or not errors

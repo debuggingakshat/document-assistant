@@ -1892,7 +1892,7 @@ def test_citation_diagnostics_are_fixed_and_private(change, reason, monkeypatch)
         "cropped_qualification": "qualifying language",
         "missing_table_context": "table heading",
     }
-    assert len(result.correction_hints) == 1
+    assert len(result.correction_hints) == (2 if reason in {"invalid_label", "unused_label"} else 1)
     assert expected[reason] in result.correction_hints[0]
     assert "private" not in result.correction_hints[0].lower()
     assert result.citation_failures == {reason: 1}
@@ -1916,3 +1916,32 @@ def test_rejections_count_each_definition_once():
     assert "one definition" in result.correction_hints[0]
     assert result.citation_failures == {"duplicate_label": 2, "unused_label": 1}
     assert sum(result.citation_failures.values()) == len(result.invalid_citations)
+
+
+@pytest.mark.parametrize("marker", ["[^3]", "[^2147483647]", "[^2147483648]", "[^private]"])
+def test_missing_marker_guidance_only_names_valid_indices(marker):
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Apple reported revenue [^1] {marker} {marker}."
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert not result.citation_failures
+    assert len(result.correction_hints) == 1
+    hint = result.correction_hints[0]
+    if marker in {"[^3]", "[^2147483647]"}:
+        assert hint.startswith(f"{marker}: add a matching citation item")
+    else:
+        assert marker not in hint
+        assert "positive integer" in hint
+
+
+def test_missing_marker_feedback_is_bounded_but_all_errors_are_checked():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    answer.answer = "Apple revenue [^1] [^10] [^2] [^3] [^4] [^5] [^6]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert [hint.split(":")[0] for hint in result.correction_hints] == [
+        "[^2]", "[^3]", "[^4]", "[^5]", "[^6]"
+    ]
+    assert any("marker [^10]" in error for error in result.errors)
+    assert not result.is_valid

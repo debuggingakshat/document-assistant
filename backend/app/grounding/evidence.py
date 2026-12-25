@@ -13,6 +13,7 @@ from app.retrieval.models import RetrievedPassage
 
 FIGURE_ERROR = "A reported figure lacks support in its cited excerpt."
 CAUSE_ERROR = "A causal assertion must quote its cited statement verbatim."
+MALFORMED_MARKER = "Malformed citation marker."
 INLINE_ERROR = "A filing claim lacks a matching inline issuer citation."
 NO_SOURCE_ERROR = "A filing answer requires at least one verified citation."
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
@@ -936,7 +937,7 @@ def evidence_errors(
         errors.append("Trading recommendations are outside the permitted scope.")
     sources = {c.citation_label: c.ticker.upper() for c in verified}
     if "[^" in _MARKER.sub("", answer.answer):
-        errors.append("Malformed citation marker.")
+        errors.append(MALFORMED_MARKER)
     for label in sorted(set(_MARKER.findall(answer.answer)) - sources.keys()):
         errors.append(
             f"In-text citation marker {label} has no valid matching citation item."

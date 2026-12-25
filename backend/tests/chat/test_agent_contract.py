@@ -310,6 +310,7 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
     [
         ("fiscal_year", 2023, "filing year"),
         ("snippet", "Untrusted invented text", "continuous excerpt"),
+        ("citation_label", "[^2]", "add a matching citation item"),
         ("snippet", "manufacture", "complete words"),
         ("snippet", "...", "source words"),
         ("ticker", "Untrusted", "issuer"),
@@ -352,7 +353,8 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert validation.is_valid and len(calls) == 2
-    assert f"[^1]: check {hint}" in deps.correction_prompt
+    prefix = "[^1]: " if field == "citation_label" else "[^1]: check "
+    assert prefix + hint in deps.correction_prompt
     assert "Untrusted" not in deps.correction_prompt
     log.warning.assert_called_once()
     assert log.warning.call_args.kwargs["phase"] == "draft"
