@@ -115,9 +115,29 @@ def _loss_amount(number: str, label: str) -> str:
     return number
 
 
-def _direction(match: re.Match[str]) -> tuple[str, int]:
+_QUALIFIER = re.compile(
+    r"(?P<minimum>\b(?:at least|no less than)|≥|>=)|"
+    r"(?P<maximum>\b(?:at most|no more than|up to)|≤|<=)|"
+    r"(?P<above>\b(?:more than|greater than|over|above)|>)|"
+    r"(?P<below>\b(?:less than|under|below)|<)|"
+    r"(?P<estimate>\b(?:approximately|approx\.?|about|around|roughly)|[~≈])",
+    re.IGNORECASE,
+)
+
+
+def _qualifier(prefix: str) -> re.Match[str] | None:
+    return next(
+        (m for m in _QUALIFIER.finditer(prefix) if m.end() == len(prefix)), None
+    )
+
+
+def _compatible_bound(claim: str | None, source: str | None) -> bool:
+    # Rounding an exact figure is conservative. Dropping an estimate is not.
+    return claim == source or (source is None and claim == "estimate")
+
+
+def _direction(match: re.Match[str], before: str) -> tuple[str, int]:
     # A loss is negative income, but a narrowing loss describes a movement.
-    before = match.string[max(0, match.start() - 60) : match.start()].rstrip(" *")
     after = match.string[match.end() : match.end() + 20]
     number = _signed_number(match)
     movement = _MOVEMENT.search(before)
@@ -130,7 +150,7 @@ def _direction(match: re.Match[str]) -> tuple[str, int]:
     return _loss_amount(number, before), 0
 
 
-def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int]]:
+def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]]:
     values = []
     table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
     for match in _AMOUNT.finditer(text):
@@ -139,8 +159,19 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int]]:
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
-        number, movement = _direction(match)
-        values.append((number, _SCALE.get(unit, unit), movement))
+        before = text[max(0, match.start() - 60) : match.start()].rstrip(" *")
+        bound = _qualifier(before)
+        if bound:
+            before = before[: bound.start()].rstrip()
+        number, movement = _direction(match, before)
+        values.append(
+            (
+                number,
+                _SCALE.get(unit, unit),
+                movement,
+                bound.lastgroup if bound else None,
+            )
+        )
     return values
 
 
@@ -169,7 +200,12 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
 
 
 def _matches_column(
-    statement: str, quote: str, year: str | None, number: str, unit: str
+    statement: str,
+    quote: str,
+    year: str | None,
+    number: str,
+    unit: str,
+    bound: str | None,
 ) -> bool:
     """Require a matching row and, for dated claims, one explicit year column."""
     column = None
@@ -219,16 +255,20 @@ def _matches_column(
                 candidates = [cells[column]]
             if any(
                 _loss_amount(n, cells[0]) == number
+                and _compatible_bound(bound, cell_bound)
                 and (u == unit or (not u and unit not in {"%", "bps"}))
                 for cell in candidates
-                for n, u, _ in _amounts(cell, claim=False)
+                for n, u, _, cell_bound in _amounts(cell, claim=False)
             ):
                 return True
     return False
 
 
 _FLAT_CELL = re.compile(
-    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = " + _AMOUNT.pattern, re.IGNORECASE
+    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = "
+    + rf"(?:(?:{_QUALIFIER.pattern})[ \t]*)?"
+    + _AMOUNT.pattern,
+    re.IGNORECASE,
 )
 _FLAT_HEADING = re.compile(
     r"(?:^|(?<=\n)|(?<=\. ))([^\n.=]+?)(?:, 20\d\d = \.|:[ \t]*\n)"
@@ -236,13 +276,21 @@ _FLAT_HEADING = re.compile(
 
 
 def _matches_flattened(
-    statement: str, quote: str, year: str | None, number: str, unit: str
+    statement: str,
+    quote: str,
+    year: str | None,
+    number: str,
+    unit: str,
+    bound: str | None,
 ) -> bool:
     cells = list(_FLAT_CELL.finditer(quote))
     if not cells:
         return True
     for cell in cells:
         label, period = cell.group(1, 2)
+        cell_bound = next((key for key in _QUALIFIER.groupindex if cell[key]), None)
+        if not _compatible_bound(bound, cell_bound):
+            continue
         if _loss_amount(_signed_number(cell), label) != number or (
             year and year != period
         ):
@@ -265,9 +313,14 @@ _CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|\s+(?:but|while|whereas)\s+", re.IGNOR
 _NEGATED = re.compile(r"\b(?:not(?! only\b)|never)\b|n['’]t\b", re.IGNORECASE)
 
 
-def cropped_negation(prefix: str, excerpt: str) -> bool:
+def cropped_qualification(prefix: str, excerpt: str) -> bool:
     """Check the start of a numeric quote against its original clause."""
     lead = _contexts(prefix)[-1]
+    first = _AMOUNT.search(excerpt)
+    if first:
+        original = _qualifier((lead + excerpt[: first.start()]).rstrip(" *"))
+        if original and original.start() < len(lead):
+            return True
     if not _NEGATED.search(lead):
         return False
     return bool(_amounts(_CLAUSE.split(excerpt)[0], claim=True))
@@ -311,7 +364,7 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
     years = _amount_years(statement, len(figures))
     if not years:
         return False
-    for (number, unit, movement), year in zip(figures, years, strict=True):
+    for (number, unit, movement, bound), year in zip(figures, years, strict=True):
         for quote in quotes:
             if bool(_NEGATED.search(statement)) != bool(_NEGATED.search(quote)):
                 continue
@@ -322,8 +375,9 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                     continue
             amounts = {
                 (n, u)
-                for n, u, direction in _amounts(quote, claim=False)
-                if not movement or not direction or movement == direction
+                for n, u, direction, source_bound in _amounts(quote, claim=False)
+                if _compatible_bound(bound, source_bound)
+                and (not movement or not direction or movement == direction)
             }
             # A loss row may display unsigned magnitudes. The row checks below
             # resolve the sign from the actual label, never a neighboring cell.
@@ -336,10 +390,10 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                 for n in numbers
             ):
                 continue
-            if not _matches_flattened(statement, quote, year, number, unit):
+            if not _matches_flattened(statement, quote, year, number, unit, bound):
                 continue
             if "|" in quote and not _matches_column(
-                statement, quote, year, number, unit
+                statement, quote, year, number, unit, bound
             ):
                 continue
             if re.search(r"\brevenues?\b", statement, re.IGNORECASE):

@@ -13,7 +13,7 @@ from app.grounding.evidence import (
     FIGURE_ERROR,
     INLINE_ERROR,
     NO_SOURCE_ERROR,
-    cropped_negation,
+    cropped_qualification,
     evidence_errors,
     inline_markers,
     valid_label,
@@ -83,7 +83,7 @@ def _contains_quote(text: str, snippet: str) -> bool:
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
     return any(
-        not cropped_negation(source[max(0, m.start() - 100):m.start()], quote)
+        not cropped_qualification(source[max(0, m.start() - 100):m.start()], quote)
         for m in re.finditer(pattern, source)
     )
 

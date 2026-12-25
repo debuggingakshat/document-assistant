@@ -1148,3 +1148,54 @@ def test_compound_figure_context(source, claim, valid):
     answer = _quote(passage, passage.text)
     answer.answer = claim + " [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("at least $100 million", "$100 million", False),
+    ("at least $100 million", "at most $100 million", False),
+    ("less than 12%", "12%", False),
+    ("approximately $100 million", "$100 million", False),
+    ("around $100 million", "about $100 million", True),
+    ("more than 12%", "over 12%", True),
+    ("no more than 12%", "up to 12%", True),
+    ("more than 12%", "at least 12%", False),
+    ("up to 12%", "less than 12%", False),
+    ("below 12%", "above 12%", False),
+    ("$100 million", "more than $100 million", False),
+    ("$100 million", "approximately $100 million", True),
+    ("≥12%", "at least 12%", True),
+    ("≤12%", "12%", False),
+    ("~12%", "12%", False),
+])
+def test_figure_qualifiers(source, claim, valid):
+    passage = _make_passage(text=f"Change was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Change was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("prefix", ["at least ", "no more than ", "about ", "<"])
+def test_numeric_excerpt_cannot_omit_bound(prefix):
+    passage = _make_passage(text=f"Sales were {prefix}$100 million.")
+    answer = _quote(passage, "$100 million")
+    answer.answer = "Sales were $100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("text", [
+    "Operating margin, 2024 = ~12%. Operating margin, 2023 = 12%.",
+    "| Metric | 2024 | 2023 |\n| Operating margin | ~12% | 12% |",
+])
+@pytest.mark.parametrize("year,valid", [(2024, False), (2023, True)])
+def test_estimate_is_specific_to_year(text, year, valid):
+    passage = _make_passage(text=text)
+    answer = _quote(passage, text)
+    answer.answer = f"FY{year} operating margin was 12% [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+def test_excerpt_cannot_turn_upper_limit_into_lower_limit():
+    passage = _make_passage(text="Sales were no more than $100 million.")
+    answer = _quote(passage, "more than $100 million")
+    answer.answer = "Sales were more than $100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
