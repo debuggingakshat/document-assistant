@@ -16,7 +16,7 @@ def table_units(markdown: str) -> dict[Cell, str]:
             scale = ""
             if line.strip():
                 match = re.search(
-                    r"\((?:dollars )?in (millions|billions|trillions)\):\s*$",
+                    r"\((?:dollars )?in (thousands|millions|billions|trillions)\):\s*$",
                     line.lower(),
                 )
                 caption = match[1] if match else ""
@@ -24,7 +24,7 @@ def table_units(markdown: str) -> dict[Cell, str]:
         cells = [field.strip(" *$").lower() for field in line.strip("|").split("|")]
         if not cells:
             continue
-        header = re.search(r"\bin (millions|billions|trillions)\b", cells[0])
+        header = re.search(r"\bin (thousands|millions|billions|trillions)\b", cells[0])
         if header or caption:
             columns = {i: c for i, c in enumerate(cells) if re.fullmatch(r"20\d\d", c)}
             if columns or header:

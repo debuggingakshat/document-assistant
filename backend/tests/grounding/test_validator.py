@@ -1507,3 +1507,55 @@ def test_scale_belongs_to_selected_table_row(table, scale, valid):
     answer = _quote(passage, table)
     answer.answer = f"Revenue was $100 {scale} in FY2024 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("Revenue was $100 thousand.", "$100", False),
+    ("Revenue was $100.", "$100 thousand", False),
+    ("Revenue was $5–10K.", "$5 to $10 thousand", True),
+    ("Revenue was $10K.", "$10 thousand", True),
+    ("Revenue was $100K.", "$100 thousand", True),
+    ("Revenue was $100k.", "$100", False),
+    ("Revenue was $100 thousand.", "$100K", True),
+    ("Revenue was $100 to $120 thousand.", "$100 to $120", False),
+    ("Revenue was $100–120K.", "$100 to $120 thousand", True),
+    ("| Metric (in thousands) | 2024 |\n| Revenue | $100 |", "$100 million", False),
+    ("| Metric (in thousands) | 2024 |\n| Revenue | $100 |", "$100 thousand", True),
+    ("Amounts in thousands:\nRevenue, 2024 = $100.", "$100", False),
+    ("Amounts in thousands:\nRevenue, 2024 = $100.", "$100 thousand", True),
+])
+def test_thousand_scale(source, claim, valid):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = f"Revenue was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("source", ["$100 thousand", "$100 K"])
+def test_quote_preserves_thousand_scale(source):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, "$100")
+    answer.answer = "Revenue was $100 [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("heading", ["| Revenue (in thousands) | 2024 |",
+                                     "Revenue (in thousands):\n| Metric | 2024 |"])
+def test_recover_thousands_from_original_table(heading):
+    from app.retrieval.table_units import table_units
+
+    passage = _make_passage(text="Revenue, 2024 = $12,345.")
+    passage.is_table = True
+    passage.table_units = table_units(heading + "\n| Revenue | $12,345 |")
+    answer = _quote(passage, passage.text)
+    answer.answer = "Revenue was $12,345 thousand in FY2024 [^1]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid
+    assert result.verified_citations[0].section.endswith("In thousands")
+
+
+def test_filing_reference_is_not_ten_thousand():
+    passage = _make_passage(text="Revenue was $100 million.")
+    answer = _quote(passage, passage.text)
+    answer.answer = "The 10K reported revenue of $100 million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid

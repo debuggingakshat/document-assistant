@@ -17,7 +17,7 @@ INLINE_ERROR = "A filing claim lacks a matching inline issuer citation."
 NO_SOURCE_ERROR = "A filing answer requires at least one verified citation."
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
 _FIGURE = re.compile(
-    r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:million|billion|trillion|bps)\b)",
+    r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:thousand|million|billion|trillion|bps)\b)",
     re.IGNORECASE,
 )
 _REPORTED = re.compile(
@@ -88,12 +88,12 @@ _AMOUNT = re.compile(
     r"(?<![\d.,])(?P<open>\([ \t]*)?(?P<sign>[-−])?"
     rf"(?P<currency>(?:[$€£¥₹]|\b{_CODE})[ \t]*)?"
     r"(?P<inner>[-−])?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
-    r"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:million|billion|trillion|bps|[mbt])\b))?"
+    r"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:thousand|million|billion|trillion|bps|[kmbt])\b))?"
     rf"(?:[ \t]+(?P<code>{_CODE})\b(?![ \t]+[-−]?\d))?"
     r"(?P<end_paren>[ \t]*\))?",
     re.IGNORECASE,
 )
-_SCALE = {"m": "million", "b": "billion", "t": "trillion"}
+_SCALE = {"k": "thousand", "m": "million", "b": "billion", "t": "trillion"}
 
 
 def _signed_number(match: re.Match[str]) -> str:
@@ -244,7 +244,7 @@ def _compatible_currency(claim: str, source: str) -> bool:
     return not claim or not source or claim == source
 
 
-_TABLE_SCALE = re.compile(r"\bin (millions|billions|trillions)\b", re.IGNORECASE)
+_TABLE_SCALE = re.compile(r"\bin (thousands|millions|billions|trillions)\b", re.IGNORECASE)
 
 
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
@@ -261,6 +261,9 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None,
         pairs[left] = pairs[right] = (key, shared_unit)
     for index, match in enumerate(matches):
         pair, shared_unit = pairs.get(match.start(), (None, ""))
+        # A standalone 10K can name a filing. Keep $10K and endpoints like 5–10K.
+        if not pair and match[0].lower() == "10k":
+            continue
         unit = (match["unit"] or shared_unit).lower()
         if claim and not (pair or _currency(match) or unit or "," in match["number"]):
             continue
@@ -644,7 +647,7 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
 
 
 def scaled_quote(section: str | None, quote: str) -> str:
-    scale = re.search(r"(?:^| · )(In (?:millions|billions|trillions))$", section or "")
+    scale = re.search(r"(?:^| · )(In (?:thousands|millions|billions|trillions))$", section or "")
     return f"{scale[1]}\n{quote}" if scale else quote
 
 
@@ -660,7 +663,7 @@ def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
 
 # Only an explicitly labelled subtraction of two cited consecutive-year totals
 # can stand without its own filing marker. All other claims use the normal checks.
-_MONEY = r"\$(\d{1,3}(?:,\d{3})*|\d{1,15}) (million|billion|trillion)"
+_MONEY = r"\$(\d{1,3}(?:,\d{3})*|\d{1,15}) (thousand|million|billion|trillion)"
 _TOTAL = re.compile(
     r"Total Revenue \((20\d\d)\): " + _MONEY + r" ((?:\[\^\d+\])+)", re.IGNORECASE
 )

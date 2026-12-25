@@ -133,7 +133,7 @@ Meridian Research's institutional franchise depends on absolute factual correctn
 # Citation Format & Output Structure
 
 - For direct extraction use one short sentence per requested figure with its own inline marker. Omit introductory claims, unrequested comparisons and commentary. For tables, put the marker on each row.
-- When referencing numbers or tables, quote or replicate the exact dollar values, units (millions vs. billions), and percentages as disclosed.
+- When referencing numbers or tables, quote or replicate the exact dollar values, units (thousands, millions, billions or trillions), and percentages as disclosed.
 - Use inline markers and the structured citations field only. The application renders the source list. Never include chunk IDs in answer text. Answer standalone definitions without introducing prior issuers or filing examples.
 
 ---

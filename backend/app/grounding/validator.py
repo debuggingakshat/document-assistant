@@ -135,7 +135,7 @@ def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> Citatio
     start = text.index(cells[0])
     prefix = text[:start]
     headers = list(
-        re.finditer(r"\bin (?:millions|billions|trillions)\b", prefix, re.IGNORECASE)
+        re.finditer(r"\bin (?:thousands|millions|billions|trillions)\b", prefix, re.IGNORECASE)
     )
     if len(headers) == 1:
         start = prefix.rfind("\n", 0, headers[0].start()) + 1
