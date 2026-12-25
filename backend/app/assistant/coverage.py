@@ -156,7 +156,7 @@ _PAREN_CITATION = (
 _CLAIM_BOUNDARY = re.compile(
     rf",?\s+(?P<contrast>{_STYLE})(?:but|whereas|while)(?P=contrast)\s+"
     rf"|(?P<citation>{_PAREN_CITATION}|(?P<style>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=style)|{_LABEL})"
-    rf"(?:,?\s+(?P<join>{_STYLE})and(?P=join)\s+|,\s+)",
+    rf"(?:,?\s+(?P<join>{_STYLE})and(?P=join)\s+|,\s+|[ \t]*[—–][ \t]*)",
     re.IGNORECASE,
 )
 
@@ -188,13 +188,13 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
             previous = set()
             yield sentence, True, covered_tickers(sentence)
             continue
-        # Contrast words separate claims. A comma or "and" needs a preceding
+        # Contrast words separate claims. A comma, dash or "and" needs a preceding
         # citation so shared subjects and lists of measures stay together.
         clauses = []
         start = 0
         for boundary in _CLAIM_BOUNDARY.finditer(sentence):
             citation = boundary["citation"]
-            # A comma or "and" between citations is part of the evidence list.
+            # Keep separators between citations inside the evidence list.
             if citation and _CITATION_START.match(sentence, boundary.end()):
                 continue
             if citation and not all(valid_label(label) for label in re.findall(_LABEL, citation)):
