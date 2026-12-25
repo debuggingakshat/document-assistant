@@ -200,12 +200,19 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
 
 
 
+def _comparison_text(text: str) -> str:
+    # Only unwrap paired italics at word boundaries, not arithmetic or footnotes.
+    return re.sub(
+        r"(?<![\w\\])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)", r"\1", claim_text(text)
+    )
+
+
 def comparison_gaps(
     question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
 ) -> list[str]:
     from app.grounding.evidence import inline_markers
 
-    question = claim_text(question)
+    question = _comparison_text(question)
     periods: dict[str, set[str]] = {}
     endpoints: set[str] = set()
     group = asks_for_full_group(question)
@@ -248,7 +255,7 @@ def comparison_gaps(
         local_years = {}
         # Read markers from the original text before normalizing measure names.
         markers = inline_markers(part)
-        part = claim_text(part)
+        part = _comparison_text(part)
         for marker in markers:
             citation = by_label.get(marker)
             if not citation or citation.ticker.upper() not in issuers:
@@ -272,7 +279,7 @@ def comparison_gaps(
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
-            excerpt = claim_text(citation.snippet)
+            excerpt = _comparison_text(citation.snippet)
             matches = {
                 name
                 for name, pattern in topics.items()

@@ -770,6 +770,12 @@ def test_rejected_marker_cannot_detach_an_unnamed_clause_from_its_issuer():
 
 @pytest.mark.parametrize(("question", "claim", "excerpt", "missing"), [
     ("capex", "_capex_", "capex", False),
+    ("capital *expenditures*", "sales", "sales", True),
+    ("capex", "*capital* expenditures", "capex", False),
+    ("capex", "capex", "capital *expenditures*", False),
+    ("capex", "capital *expenditures", "capex", True),
+    ("capex", "capital * expenditures * rate", "capex", True),
+    ("capex", "capital *expenditures*", "sales", True),
     ("capex", "capital **expenditures**", "capex", False),
     ("capex", "capex", "__capital expenditures__", False),
     ("_capex_", "sales", "sales", True),
