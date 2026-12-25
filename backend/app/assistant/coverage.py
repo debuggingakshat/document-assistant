@@ -146,13 +146,17 @@ _PAREN_LIST = (
     rf"(?P<first>{_STYLE}){_LABEL}(?P=first)"
     rf"(?:{_LABEL_SEPARATOR}(?P<item>{_STYLE}){_LABEL}(?P=item))*"
 )
-_CITATION_START = re.compile(r"(?:\([ \t]*)?(?:\*{1,2}|_{1,2})?" + _LABEL)
+_CITATION_START = re.compile(rf"{_STYLE}(?:\([ \t]*{_STYLE})?{_LABEL}")
+# Match the outer emphasis independently of styles inside the parentheses.
+_PAREN_CITATION = (
+    rf"(?P<outer>{_STYLE})\([ \t]*"
+    rf"(?:(?P<inner>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=inner)|{_PAREN_LIST})"
+    r"[ \t]*\)(?P=outer)"
+)
 _CLAIM_BOUNDARY = re.compile(
-    r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
-    r"|(?P<citation>(?P<paren>\([ \t]*)?"
-    rf"(?:(?P<style>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=style)"
-    rf"|(?(paren){_PAREN_LIST}|{_LABEL}))(?(paren)[ \t]*\)))"
-    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
+    rf",?\s+(?P<contrast>{_STYLE})(?:but|whereas|while)(?P=contrast)\s+"
+    rf"|(?P<citation>{_PAREN_CITATION}|(?P<style>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=style)|{_LABEL})"
+    rf"(?:,?\s+(?P<join>{_STYLE})and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
 
