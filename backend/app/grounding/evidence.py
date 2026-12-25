@@ -924,6 +924,10 @@ def _sentences(text: str) -> set[str]:
     }
 
 
+def _feedback_markers(labels: set[str]) -> str:
+    return " ".join(sorted(labels, key=lambda label: int(label[2:-1]))[:5])
+
+
 def evidence_errors(
     answer: GroundedAnswer,
     verified: list[CitationItem],
@@ -950,10 +954,17 @@ def evidence_errors(
     if requires_evidence and not refusal and not sources:
         errors.append(NO_SOURCE_ERROR)
 
-    if unsupported_markers(
+    unsupported = unsupported_markers(
         answer.answer,
         {c.citation_label: scaled_quote(c.section, c.snippet) for c in verified},
-    ):
+    )
+    if unsupported:
+        # The claim can also contain undefined markers. Name only verified sources.
+        markers = _feedback_markers(unsupported & sources.keys())
+        correction_hints.append(
+            f"Recheck figures cited with {markers}. Match each amount, sign, unit, measure "
+            "and year to the cited excerpt or omit the unsupported figure."
+        )
         errors.append(FIGURE_ERROR)
 
     # A non-claim lead-in can introduce figures on the following lines.
@@ -1021,7 +1032,7 @@ def evidence_errors(
         if not cited or not issuers.issubset(cited):
             if cited:
                 # Only validated labels and known issuer codes can enter retry guidance.
-                markers = " ".join(sorted(labels)[:5])
+                markers = _feedback_markers(labels)
                 missing = ", ".join(sorted(issuers - cited))
                 correction_hints.append(
                     f"On the claim citing {markers}, add supporting filing evidence for {missing} "

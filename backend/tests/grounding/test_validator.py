@@ -1963,3 +1963,36 @@ def test_verified_source_on_wrong_claim_names_only_missing_issuer(claim):
     hint = result.correction_hints[0]
     assert "MSFT" in hint and "[^1]" in hint
     assert "AAPL" not in hint and "private" not in hint.lower()
+
+
+@pytest.mark.parametrize("extra", ["", "[^2147483648]", "[^private]"])
+def test_figure_feedback_targets_only_verified_markers_on_failed_claim(extra):
+    passage = _make_passage(text="Apple revenue was $100 million.")
+    answer = _quote(passage, passage.text)
+    answer.citations.append(answer.citations[0].model_copy(update={"citation_label": "[^2]"}))
+    answer.answer = (
+        "Apple revenue was $100 million [^1].\n"
+        f"Apple revenue was $987 million [^2]{extra}."
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid and result.failure_reason == "figure"
+    assert not result.citation_failures
+    hints = [hint for hint in result.correction_hints if "Recheck figures" in hint]
+    assert len(hints) == 1
+    assert "[^2]" in hints[0] and "[^1]" not in hints[0]
+    assert all(value not in hints[0] for value in ("private", "2147483648", "987", "100"))
+
+
+def test_figure_feedback_limits_verified_markers_in_numeric_order():
+    passage = _make_passage(text="Apple revenue was $100 million.")
+    answer = _quote(passage, passage.text)
+    labels = ["[^10]", "[^6]", "[^5]", "[^4]", "[^3]", "[^2]"]
+    answer.citations = [
+        answer.citations[0].model_copy(update={"citation_label": label}) for label in labels
+    ]
+    answer.answer = "Apple revenue was $987 million " + "".join(labels) + "."
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert len(result.correction_hints) == 1
+    assert "[^2] [^3] [^4] [^5] [^6]" in result.correction_hints[0]
+    assert "[^10]" not in result.correction_hints[0]

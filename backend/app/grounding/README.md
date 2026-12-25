@@ -56,6 +56,8 @@ A Markdown year header can include a parenthesized rate, currency code or scale,
 
 ## Figures across years
 
+When a figure fails verification, the existing retry identifies up to five verified markers on affected claims in numeric order. The hint asks for a check of amounts, signs, units, measures and years without repeating private values. A marker identifies a claim to review. It does not establish that every source on that claim is wrong.
+
 When a claim compares multiple years, pair each reported amount with its year in alternating order, such as “$100 in FY2023 and $120 in FY2024”. A range followed by an unpaired list of amounts fails verification. The validator checks these pairs against recognized flattened cells and Markdown year columns, including percentages. For recognized Apple, Amazon and Alphabet categories, the row label must match the claim. A recognized measure such as operating income cannot use a figure from an unrelated or unrecognized detail row. A bare total needs a matching year-table heading, flattened group label or caption. For a recognized financial measure, product and segment rows must name the measure or inherit it from a matching local caption, column heading or section row. A segment label by itself cannot distinguish sales from operating income. Put separate categories on separate lines. A dated Markdown claim needs a unique matching year column in the quoted header and a supporting row with the same column count. An undated claim still needs a matching row. The citation filing year cannot substitute for a missing column heading. Unrecognized labels, complex headers and free-form prose still need review.
 
 ## Imported filing tables

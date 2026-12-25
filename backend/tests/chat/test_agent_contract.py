@@ -311,6 +311,7 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
         ("fiscal_year", 2023, "filing year"),
         ("snippet", "Untrusted invented text", "continuous excerpt"),
         ("citation_label", "[^2]", "add a matching citation item"),
+        ("answer", "Apple reported Untrusted revenue of $987 million [^1].", "Recheck figures cited with [^1]"),
         ("answer", "Microsoft reported Untrusted revenue [^1].", "MSFT"),
         ("snippet", "manufacture", "complete words"),
         ("snippet", "...", "source words"),
