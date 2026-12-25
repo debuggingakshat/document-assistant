@@ -170,10 +170,7 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
     for case in selected:
         passage, answer = fixture_answer(case.expected_ticker or "AAPL")
         if case.check_refusal:
-            answer = GroundedAnswer(
-                answer="The retrieved passages do not prove causation.",
-                has_sufficient_evidence=False,
-            )
+            passage, answer = causal_fixture()
         rows = [passage]
         if case.number in (6, 9):
             rows, answer = group_fixture(case.number)
@@ -294,3 +291,74 @@ def test_group_language_comparison_requires_earlier_filing_too():
     assert not smoke.comparison_gaps(
         "Compare revenue between 2021 and 2025 across all five companies", answer
     )
+
+
+def causal_fixture():
+    passage, answer = fixture_answer("MSFT")
+    text = "Microsoft reported investment in generative AI."
+    passage.text = passage.full_context_text = answer.citations[0].snippet = text
+    answer.answer = (
+        "Microsoft reported investment in generative AI [^1]. "
+        "The retrieved passages do not prove that generative AI improved margins."
+    )
+    answer.has_sufficient_evidence = False
+    return passage, answer
+
+
+@pytest.mark.parametrize(
+    "case", ["bare", "unrelated", "generic", "question", "values", "complete"]
+)
+async def test_causal_brief_needs_evidence_and_specific_limitation(providers, case):
+    retriever, agent = providers
+    passage, answer = causal_fixture()
+    if case == "bare":
+        answer.answer = answer.answer.split(". ")[1]
+        answer.citations = []
+    if case == "unrelated":
+        passage.text = passage.full_context_text = answer.citations[0].snippet = (
+            "Microsoft reported sales."
+        )
+        answer.answer = answer.answer.replace("investment in generative AI", "sales")
+    if case == "generic":
+        answer.answer = answer.answer.replace(
+            "that generative AI improved margins", "causation"
+        )
+    if case == "values":
+        answer.answer = answer.answer.replace(
+            "that generative AI improved margins",
+            "the values of generative AI spending and margins",
+        )
+    if case == "question":
+        answer.answer = answer.answer[:-1] + "?"
+    retriever.retrieve_async.return_value = [passage]
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        smoke.QUESTIONS[-1], retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["passed"] is (case == "complete")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        " but generative AI drove margin gains",
+        " and yet AI caused the improvement",
+        " although AI boosted margins",
+    ],
+)
+def test_disclaimer_does_not_exempt_a_second_causal_claim(extra):
+    passage, answer = causal_fixture()
+    answer.answer = answer.answer[:-1] + extra + "."
+    result = smoke.GroundingValidator().validate(
+        answer, [passage], requires_evidence=True
+    )
+    assert not result.is_valid
+
+
+def test_safe_abstention_still_passes_chat_grounding_without_citations():
+    answer = GroundedAnswer(
+        answer="I cannot establish whether generative AI improved margins.",
+        has_sufficient_evidence=False,
+    )
+    result = smoke.GroundingValidator().validate(answer, [], requires_evidence=True)
+    assert result.is_valid and not result.verified_citations

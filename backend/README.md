@@ -81,4 +81,6 @@ uv run --locked python -m scripts.smoke_test_client_brief --live --quick
 uv run --locked python -m scripts.verify_retrieval
 ```
 
+Question 10 requires a verified excerpt mentioning generative AI or margins and a statement explaining the limits of attributing margin improvements to generative AI. A bare refusal can be safe in chat while leaving the evidence request unanswered. The wording checks are heuristic and still need analyst review.
+
 The client brief runner checks verified citations for each explicitly named issuer in comparisons. For capital expenditures and purchase commitments it also checks matching terms in the claim and excerpt. Missing coverage fails the case and lists the gaps. A pass still requires human review for meaning, period coverage and accuracy. Explicit requests for all five companies and standalone “For each company,” prompts check all five issuers. These checks require the latest filing when requested and both endpoint filings for language comparisons phrased as “between 2021 and 2025”. They do not establish that the passages show a material change.

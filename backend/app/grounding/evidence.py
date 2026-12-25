@@ -253,6 +253,19 @@ _CAUSAL_GAP = re.compile(
 )
 
 
+def is_causal_gap(statement: str) -> bool:
+    # A disclaimer cannot cover a second assertion later in the sentence.
+    return bool(
+        _CAUSAL_GAP.fullmatch(statement)
+        and not re.search(
+            r"\b(?:but|yet|although|however|nevertheless|whereas|despite|though)\b|[—:]",
+            statement,
+            re.IGNORECASE,
+        )
+        and len(_CAUSE.findall(statement)) <= 1
+    )
+
+
 def _sentences(text: str) -> set[str]:
     return {
         " ".join(sentence.strip(' -*".“”').split()).casefold()
@@ -304,7 +317,7 @@ def evidence_errors(
         if (
             requires_evidence
             and _CAUSE.search(plain)
-            and not _CAUSAL_GAP.fullmatch(plain)
+            and not is_causal_gap(plain)
             # A model-selected substring can omit a negation in the original.
             and not any(
                 _sentences(plain) <= _sentences(c.snippet)

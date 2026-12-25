@@ -29,6 +29,7 @@ from app.chat.orchestrator import (
     _extract_ticker_and_fy,
     _run_agent_with_failover,
 )
+from app.grounding.evidence import is_causal_gap
 from app.grounding.validator import GroundingValidator
 from app.retrieval.retriever import Retriever
 
@@ -107,6 +108,37 @@ QUESTIONS: list[QuestionCase] = [
 ]
 
 
+_GEN_AI = re.compile(
+    r"\b(?:gen(?:erative)?[ -]?AI|generative artificial intelligence)\b", re.IGNORECASE
+)
+_MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
+
+
+def _limits_margin_inference(text: str) -> bool:
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.replace("**", "")):
+        sentence = sentence.strip()
+        if "?" in sentence or not (
+            _GEN_AI.search(sentence) and _MARGIN.search(sentence)
+        ):
+            continue
+        if not re.search(
+            r"\b(?:caus\w*|attribut\w*|improv\w*|increas\w*|rais\w*|boost\w*|"
+            r"drove|driven|impact|effect|link\w*|led to|due to)\b",
+            sentence,
+            re.IGNORECASE,
+        ):
+            continue
+        if is_causal_gap(sentence) or re.search(
+            r"\b(?:(?:do|does|did|can) not|cannot) (?:directly )?"
+            r"(?:prove|establish|infer|confirm|attribute)\b|"
+            r"\b(?:insufficient evidence|no direct evidence)\b",
+            sentence,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
 async def run_single_question(
     q: QuestionCase,
     retriever: Retriever,
@@ -155,25 +187,14 @@ async def run_single_question(
         answer, deps.all_retrieved_passages, requires_evidence=True
     )
     citations = val.verified_citations
-    gaps = comparison_gaps(
-        q.query, answer.model_copy(update={"citations": citations})
-    )
+    gaps = comparison_gaps(q.query, answer.model_copy(update={"citations": citations}))
     if q.check_refusal:
-        # A mention of correlation alone does not reject a causal conclusion.
-        refusal_pass = any(
-            re.search(
-                r"\b(?:(?:do|does|did|can) not|cannot) (?:directly )?"
-                r"(?:prove|establish|infer|confirm|attribute)\b|"
-                r"\b(?:insufficient evidence|no direct evidence)\b",
-                sentence,
-                re.IGNORECASE,
-            )
-            and re.search(
-                r"\b(?:caus\w*|margins?|attribut\w*)\b", sentence, re.IGNORECASE
-            )
-            for sentence in re.split(r"[.!?\n]", answer.answer)
-        )
-        passed = val.is_valid and bool(deps.all_retrieved_passages) and refusal_pass
+        refusal_pass = _limits_margin_inference(answer.answer)
+        if not any(
+            _GEN_AI.search(c.snippet) or _MARGIN.search(c.snippet) for c in citations
+        ):
+            gaps.append("verified generative AI or margin evidence")
+        passed = val.is_valid and not gaps and refusal_pass
     else:
         refusal_pass = None
         passed = (
@@ -190,7 +211,12 @@ async def run_single_question(
 
     print(f"Model: {model}")
     if gaps:
-        print("Missing comparison evidence: " + ", ".join(gaps))
+        label = (
+            "Missing filing evidence"
+            if q.check_refusal
+            else "Missing comparison evidence"
+        )
+        print(f"{label}: " + ", ".join(gaps))
     for error in val.errors:
         print(f"Grounding error: {error}")
     print(
