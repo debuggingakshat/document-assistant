@@ -1387,3 +1387,35 @@ def test_excerpt_retains_currency_code(source):
     answer = _quote(passage, "100 million")
     answer.answer = "Revenue was 100 million [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("table", [
+    "| Metric (USD) | 2024 |\n| Revenue (EUR) | 100 |",
+    "| Metric (USD) | 2024 |\n| Revenue | EUR 100 |",
+    "| Metric | 2024 |\n| Results (EUR) | |\n| Revenue | 100 |",
+    "Amounts in USD:\nRevenue (EUR), 2024 = 100.",
+    "Amounts in EUR:\n| Metric | 2024 |\n| Revenue | 100 |",
+    "| Metric (EUR) | 2024 |\n| Revenue | 100 |",
+    "| Metric | 2024 |\n| Revenue (EUR) | 100 |",
+    "Amounts in EUR:\nRevenue, 2024 = 100.",
+    "Revenue (EUR), 2024 = 100.",
+    "| Metric (USD) | 2023 |\n| Revenue | 100 |\n| Metric (EUR) | 2024 |\n| Revenue | 100 |",
+])
+@pytest.mark.parametrize(("code", "valid"), [("USD", False), ("EUR", True)])
+def test_table_currency_context(table, code, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Revenue was {code} 100 in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("table", "valid"), [
+    ("| Metric (USD/EUR) | 2024 |\n| Revenue | 100 |", False),
+    ("| Metric (EUR) | 2023 |\n| Revenue | 99 |\n| Metric | 2024 |\n| Revenue | 100 |", True),
+    ("Prior figures used EUR.\n| Metric | 2024 |\n| Revenue | 100 |", True),
+])
+def test_table_currency_scope(table, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = "Revenue was USD 100 in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

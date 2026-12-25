@@ -306,6 +306,17 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
     return [m[1] for m in years]
 
 
+_TABLE_CODE = re.compile(rf"\b{_CODE}\b", re.IGNORECASE)
+
+
+def _table_currency(label: str, fallback: str = "") -> str:
+    codes = {code.upper() for code in _TABLE_CODE.findall(label)}
+    if not codes:
+        return fallback
+    # Multiple codes cannot identify a single unlabeled amount.
+    return "/".join(sorted(codes))
+
+
 def _matches_column(
     statement: str,
     quote: str,
@@ -318,6 +329,7 @@ def _matches_column(
     """Require a matching row and, for dated claims, one explicit year column."""
     column = None
     heading = ""
+    table_currency = section_currency = ""
     header_width = 0
     in_table = False
     for line in quote.splitlines():
@@ -325,6 +337,7 @@ def _matches_column(
             column = None
             caption = line.strip(" *\t")
             heading = caption[:-1] if caption.endswith(":") else ""
+            table_currency = section_currency = _table_currency(heading)
             in_table = False
             continue
         row = line.strip().removeprefix("|").removesuffix("|")
@@ -341,6 +354,10 @@ def _matches_column(
         if not in_table or generic or any(headers):
             if in_table:
                 heading = ""
+                table_currency = ""
+            table_currency = section_currency = _table_currency(
+                cells[0], table_currency
+            )
             in_table = True
             column = None
             if any(headers):
@@ -354,8 +371,10 @@ def _matches_column(
         # Section rows within a table replace the preceding measure.
         if cells[0] and not any(cells[1:]):
             heading = cells[0]
+            section_currency = _table_currency(heading, table_currency)
             continue
         if matches_row(statement, cells[0], heading):
+            row_currency = _table_currency(cells[0], section_currency)
             candidates = cells[1:]
             if year:
                 if not column or len(cells) != header_width:
@@ -363,7 +382,7 @@ def _matches_column(
                 candidates = [cells[column]]
             if any(
                 _loss_amount(n, cells[0]) == number
-                and _compatible_currency(currency, symbol)
+                and _compatible_currency(currency, symbol or row_currency)
                 and _compatible_bound(bound, cell_bound)
                 and (u == unit or (not u and unit not in {"%", "bps"}))
                 for cell in candidates
@@ -397,8 +416,6 @@ def _matches_flattened(
     if not cells:
         return True
     for cell in cells:
-        if not _compatible_currency(currency, _currency(cell)):
-            continue
         label, period = cell.group(1, 2)
         cell_bound = next((key for key in _QUALIFIER.groupindex if cell[key]), None)
         if not _compatible_bound(bound, cell_bound or _trailing(cell)):
@@ -416,7 +433,12 @@ def _matches_flattened(
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)
         heading = headings[-1] if headings else ""
-        if matches_row(statement, label, heading):
+        source_currency = _currency(cell) or _table_currency(
+            label, _table_currency(heading)
+        )
+        if _compatible_currency(currency, source_currency) and matches_row(
+            statement, label, heading
+        ):
             return True
     return False
 
