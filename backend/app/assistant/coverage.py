@@ -138,13 +138,12 @@ def _group_filings(question: str) -> set[int]:
 # Capture an empty style for plain conjunctions, otherwise require the same
 # closing delimiter. Keep the original text and marker offsets intact.
 _LABEL = r"\[\^[0-9]{1,10}\]"
+_CITATION_START = re.compile(r"(?:\*{1,2}|_{1,2})?" + _LABEL)
 _CLAIM_BOUNDARY = re.compile(
     r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
     r"|(?P<citation>(?P<style>\*{1,2}|_{1,2})"
-    rf"{_LABEL}(?:,?[ \t]*{_LABEL})*(?P=style)|{_LABEL})"
-    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+"
-    # A comma followed by another citation belongs to the same claim.
-    rf"|,(?![ \t]*(?:\*{{1,2}}|_{{1,2}})?{_LABEL})\s+)",
+    rf"{_LABEL}(?:,?(?:[ \t]+and)?[ \t]*{_LABEL})*(?P=style)|{_LABEL})"
+    r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
 
@@ -182,6 +181,9 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         start = 0
         for boundary in _CLAIM_BOUNDARY.finditer(sentence):
             citation = boundary["citation"]
+            # A comma or "and" between citations is part of the evidence list.
+            if citation and _CITATION_START.match(sentence, boundary.end()):
+                continue
             if citation and not all(valid_label(label) for label in re.findall(_LABEL, citation)):
                 continue
             end = boundary.end("citation") if citation else boundary.start()
