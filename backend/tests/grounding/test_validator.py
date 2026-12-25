@@ -1855,3 +1855,46 @@ def test_mixed_claim_preserves_actual_and_forecast(actual, forecast, valid):
     answer = _quote(passage, source)
     answer.answer = f"Revenue was ${actual} million versus projected revenue of ${forecast} million [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"citation_label": "private-label"}, "invalid_label"),
+    ({"citation_label": "[^2]"}, "unused_label"),
+    ({"chunk_id": uuid.uuid4()}, "unknown_chunk"),
+    ({"ticker": "private-issuer"}, "issuer_mismatch"),
+    ({"fiscal_year": 2023}, "filing_year_mismatch"),
+    ({"snippet": "..."}, "empty_excerpt"),
+    ({"snippet": "private-invention"}, "excerpt_not_found"),
+    ({"snippet": "$10"}, "excerpt_boundary"),
+    ({"snippet": "$100 million"}, "cropped_qualification"),
+    ({"snippet": "| Revenue | 100 |"}, "missing_table_context"),
+])
+def test_citation_diagnostics_are_fixed_and_private(change, reason, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.grounding import validator
+
+    log = Mock()
+    monkeypatch.setattr(validator, "logger", log)
+    passage = _make_passage(text="Private about $100 million.\nAmounts in EUR:\n| Revenue | 100 |")
+    answer = _quote(passage, "Private about $100 million.")
+    answer.citations[0] = answer.citations[0].model_copy(update=change)
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.citation_failures == {reason: 1}
+    assert result.failure_reason == "citation"
+    assert result.sanitized_answer == validator.WITHHOLDING_MESSAGES["citation"]
+    log.warning.assert_called_once_with(
+        "citation_rejected", phase="offline", reasons={reason: 1}, verified=0
+    )
+    assert "private" not in str(log.mock_calls).lower()
+    assert str(passage.chunk_id) not in str(log.mock_calls)
+
+
+def test_rejections_count_each_definition_once():
+    passage = _make_passage()
+    answer = _quote(passage, passage.text)
+    item = answer.citations[0]
+    answer.citations.extend([item, item.model_copy(update={"citation_label": "[^2]"})])
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.citation_failures == {"duplicate_label": 2, "unused_label": 1}
+    assert sum(result.citation_failures.values()) == len(result.invalid_citations)

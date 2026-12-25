@@ -147,7 +147,7 @@ def create_document_agent(
         from app.grounding.validator import GroundingValidator
 
         result = GroundingValidator().validate(
-            draft, deps.all_retrieved_passages, requires_evidence=True
+            draft, deps.all_retrieved_passages, requires_evidence=True, phase="draft",
         )
         if result.is_valid:
             gaps = comparison_gaps(

@@ -313,7 +313,9 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
         ("ticker", "Untrusted", "issuer"),
     ],
 )
-async def test_citation_repair_targets_marker_without_echoing_input(field, value, hint):
+async def test_citation_repair_targets_marker_without_echoing_input(field, value, hint, monkeypatch):
+    log = Mock()
+    monkeypatch.setattr("app.grounding.validator.logger", log)
     p = source("Apple relies on third-party manufacturers.")
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
     calls = []
@@ -350,6 +352,9 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
     assert validation.is_valid and len(calls) == 2
     assert f"[^1]: check {hint}" in deps.correction_prompt
     assert "Untrusted" not in deps.correction_prompt
+    log.warning.assert_called_once()
+    assert log.warning.call_args.kwargs["phase"] == "draft"
+    assert not validation.citation_failures
 
 
 @pytest.mark.anyio
@@ -509,3 +514,25 @@ async def test_missing_comparison_evidence_stays_partial_after_one_retry(breakdo
     assert "AAPL" not in gaps
     for ticker in ("MSFT", "GOOGL", "AMZN", "NVDA"):
         assert f"{ticker} (FY2025 filing evidence)" in gaps
+
+
+def test_publication_logs_only_fixed_counts_and_keeps_public_fallback(monkeypatch):
+    log = Mock()
+    monkeypatch.setattr("app.grounding.validator.logger", log)
+    p = source("Private source")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    draft = GroundedAnswer(answer="Private answer [^1].", citations=[CitationItem(
+        chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=p.fiscal_year,
+        citation_label="[^1]", snippet="Private invention",
+    )])
+    published, validation, metadata = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    log.warning.assert_called_once_with(
+        "citation_rejected", phase="publication", reasons={"excerpt_not_found": 1}, verified=0
+    )
+    assert validation.citation_failures == {"excerpt_not_found": 1}
+    assert metadata["grounding_reason"] == "citation"
+    assert not published.citations
+    payload = published.model_dump_json() + json.dumps(metadata)
+    assert "excerpt_not_found" not in payload and "Private" not in payload

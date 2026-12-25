@@ -560,7 +560,7 @@ def _prepare_answer(
     val_result: ValidationResult = validator.validate(
         answer=grounded_answer,
         retrieved_passages=deps.all_retrieved_passages,
-        requires_evidence=is_filing_query,
+        requires_evidence=is_filing_query, phase="publication",
     )
 
     grounded_answer = _publishable_answer(grounded_answer, val_result)

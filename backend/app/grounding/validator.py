@@ -1,11 +1,11 @@
 """Grounding enforcement validator verifying citations against retrieved passages."""
 
-import logging
 import re
 import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.grounding.evidence import (
@@ -19,10 +19,11 @@ from app.grounding.evidence import (
     missing_table_context,
     valid_label,
 )
+from app.logging import get_logger
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.table_units import cell_scale
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 WITHHELD_ANSWER = (
     "I could not verify this answer against the retrieved filings. "
@@ -62,13 +63,14 @@ class ValidationResult:
     sanitized_answer: str = ""
     failure_reason: str | None = None
     correction_hints: list[str] = field(default_factory=list)
+    citation_failures: dict[str, int] = field(default_factory=dict)
 
 
-def _contains_quote(text: str, snippet: str, *, partial_cell: bool = False) -> bool:
+def _quote_failure(text: str, snippet: str, *, partial_cell: bool = False) -> str | None:
     """Match a contiguous quote in the cited chunk, preserving financial notation."""
     quote = " ".join(snippet.split())
     if not any(char.isalnum() for char in quote):
-        return False
+        return "empty_excerpt"
     source = " ".join(text.split())
 
     # A substring can drop a negative sign or turn $201,183 into $201.
@@ -88,11 +90,13 @@ def _contains_quote(text: str, snippet: str, *, partial_cell: bool = False) -> b
     table = not partial_cell and ("|" in quote or re.search(r", 20\d\d = ", quote))
     words = [m.start() for m in re.finditer(r"\S+", text)] if table else []
     found = False
+    cropped = False
     for match in re.finditer(pattern, source):
         start, end = match.span()
         if cropped_qualification(
             source[max(0, start - 100):start], quote, source[end:end + 100]
         ):
+            cropped = True
             continue
         if table:
             # Recover original line breaks after whitespace-normalized matching.
@@ -101,11 +105,15 @@ def _contains_quote(text: str, snippet: str, *, partial_cell: bool = False) -> b
             prefix = text[:position]
             first_line = text[position:].partition("\n")[0]
             if missing_table_context(prefix, quote, first_line):
-                return False
+                return "missing_table_context"
         found = True
         if not table:
             break
-    return found
+    if found:
+        return None
+    if cropped:
+        return "cropped_qualification"
+    return "excerpt_boundary" if quote in source else "excerpt_not_found"
 
 
 def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> CitationItem:
@@ -120,7 +128,7 @@ def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> Citatio
         cells = re.split(r"(?<=\.)\s+(?=[^.\n]+, 20\d\d = )", snippet)
     end = 0
     for cell in cells:
-        if text.count(cell) != 1 or not _contains_quote(text, cell, partial_cell=True):
+        if text.count(cell) != 1 or _quote_failure(text, cell, partial_cell=True):
             return citation
         offset = text.index(cell)
         if offset < end:
@@ -154,10 +162,12 @@ class GroundingValidator:
         retrieved_passages: Sequence[RetrievedPassage],
         *,
         requires_evidence: bool | None = None,
+        phase: Literal["offline", "draft", "publication"] = "offline",
     ) -> ValidationResult:
         """Validate that all citations in the answer map to real retrieved context.
 
         Args:
+            phase: Distinguishes repair attempts from publication in diagnostics.
             answer: The model's structured GroundedAnswer.
             retrieved_passages: All passages that were provided to the model in context.
             requires_evidence: Filing intent, including when retrieval returned no passages.
@@ -175,20 +185,24 @@ class GroundingValidator:
         errors: list[str] = []
         hints: list[str] = []
 
+        failures: Counter[str] = Counter()
         counts = Counter(c.citation_label for c in answer.citations)
         markers = inline_markers(answer.answer)
         for cit in answer.citations:
             label = cit.citation_label
             if not valid_label(label):
                 errors.append("Invalid citation label.")
+                failures["invalid_label"] += 1
                 invalid.append(cit)
                 continue
             if counts[label] > 1:
                 errors.append(f"Duplicate citation definition for {label}.")
+                failures["duplicate_label"] += 1
                 invalid.append(cit)
                 continue
             if label not in markers:
                 errors.append(f"Unused citation definition for {label}.")
+                failures["unused_label"] += 1
                 invalid.append(cit)
                 continue
 
@@ -196,8 +210,8 @@ class GroundingValidator:
                 hints.append(f"{label}: check chunk ID against the supplied passages.")
                 msg = f"Citation {cit.citation_label} references non-existent chunk ID {cit.chunk_id}."
                 errors.append(msg)
+                failures["unknown_chunk"] += 1
                 invalid.append(cit)
-                logger.warning("Unverified citation")
                 continue
 
             passage = passage_map[cit.chunk_id]
@@ -210,22 +224,25 @@ class GroundingValidator:
                     f"claimed {cit.ticker}, actual {passage.ticker}."
                 )
                 errors.append(msg)
+                failures["issuer_mismatch"] += 1
                 invalid.append(cit)
-                logger.warning("Unverified citation")
                 continue
 
             if cit.fiscal_year != passage.fiscal_year:
                 hints.append(f"{label}: check filing year, not the comparison column year.")
                 errors.append(f"Citation {cit.citation_label} filing year mismatch.")
+                failures["filing_year_mismatch"] += 1
                 invalid.append(cit)
                 continue
 
             cit = _table_excerpt(passage, cit)
-            if not _contains_quote(passage.text, cit.snippet):
+            failure = _quote_failure(passage.text, cit.snippet)
+            if failure:
                 hints.append(f"{label}: check continuous excerpt against the exact chunk.")
                 errors.append(
                     f"Citation {cit.citation_label} snippet does not match the cited chunk."
                 )
+                failures[failure] += 1
                 invalid.append(cit)
                 continue
 
@@ -248,6 +265,11 @@ class GroundingValidator:
                 section = f"{section} · In {scale}" if section else f"In {scale}"
             verified.append(cit.model_copy(update={"section": section}))
 
+        # One count per rejected definition. Error strings can contain private inputs.
+        if failures:
+            logger.warning(
+                "citation_rejected", phase=phase, reasons=dict(failures), verified=len(verified)
+            )
         if requires_evidence is None:
             requires_evidence = bool(retrieved_passages)
         errors.extend(evidence_errors(answer, verified, requires_evidence, passage_map))
@@ -260,7 +282,8 @@ class GroundingValidator:
         if not is_valid:
             reason = _failure_reason(errors, invalid)
             sanitized_text = WITHHOLDING_MESSAGES[reason] if reason else WITHHELD_ANSWER
-            logger.error("Grounding validation failed with %d errors.", len(errors))
+            if not failures:
+                logger.error("grounding_failed", phase=phase, error_count=len(errors))
 
         return ValidationResult(
             is_valid=is_valid,
@@ -268,6 +291,7 @@ class GroundingValidator:
             invalid_citations=invalid,
             errors=errors,
             correction_hints=hints,
+            citation_failures=dict(failures),
             failure_reason=reason,
             sanitized_answer=sanitized_text,
         )

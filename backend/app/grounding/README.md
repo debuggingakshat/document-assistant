@@ -11,6 +11,21 @@ The [orchestrator](../chat/orchestrator.py) supplies the [validator](validator.p
 
 In strict mode an error replaces the draft with a withholding message. The publication path discards the failed draft's citations and suggestions. A fixed explanation identifies one failed check (citation, figure, causation or missing inline support) and suggests a narrower question. A rejected citation takes priority because it can also leave a figure unsupported. History reconstructs the message from a known reason code. Unknown or absent codes get the generic message. Public snapshots include only the message, without the code or validation details. Passing these checks cannot establish that every claim is complete or that a quote supports the analyst's interpretation. Compare the cited row, period and scale with the filing.
 
+## Diagnosing rejected citations
+
+Look for the structured event `citation_rejected`. A `draft` event can precede a successful correction. Use `publication` to identify final rejections, and `offline` for standalone validator checks. The phase identifies the caller, even when a local test simulates publication. Each event reports the number of verified citations and counts the first failed check for each rejected definition. Two definitions with the same label count twice. A single answer can therefore have several failures.
+
+| Reason | Check |
+| --- | --- |
+| `invalid_label`, `duplicate_label`, `unused_label` | Marker format, uniqueness and use in the answer |
+| `unknown_chunk`, `issuer_mismatch`, `filing_year_mismatch` | Retrieved chunk identity, issuer and filing year |
+| `empty_excerpt`, `excerpt_not_found` | Alphanumeric content and continuous text after whitespace normalization |
+| `excerpt_boundary` | Matching text cuts a word, sign, currency symbol or number |
+| `cropped_qualification` | The excerpt omits nearby context such as a bound, unit or forecast qualifier |
+| `missing_table_context` | The excerpt drops a required local table heading or label |
+
+The event excludes raw errors, answers, labels, chunk IDs and source text. Keep these counts internal. The user-facing reason stays `citation`. Unmatched inline references without a rejected definition and downstream figure errors are separate checks. Run the validator and agent contract tests with synthetic fixtures before considering another live evaluation.
+
 ## Estimates and bounds
 
 The validator compares common qualifiers immediately before figures, including approximate values, strict inequalities and inclusive bounds. An exact figure may be described as approximate at the same value. An estimate cannot establish an exact figure. A quoted excerpt cannot drop a recognized leading qualifier. The validator also checks trailing qualifiers such as “or more” and “or less”. It keeps both endpoints of common financial ranges together, including “between 10% and 12%” and “$100–120 million”. Excerpts must retain both endpoints and any recognized trailing bound. An estimated range cannot support an exact range. The check recognizes estimates before “between” or “from”, within a range or after it. It treats these estimates as applying to the range as a whole. Other bounds must match in meaning and position. Indirect wording and complex ranges still need review.

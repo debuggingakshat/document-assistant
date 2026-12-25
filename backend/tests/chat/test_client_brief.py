@@ -241,12 +241,15 @@ async def test_invalid_invocations_stop_before_setup(monkeypatch, providers, arg
 
 
 @pytest.mark.parametrize(
-    "problem", ["wrong issuer", "orphan marker", "causal claim", "wrong filter"]
+    "problem", ["wrong issuer", "orphan marker", "causal claim", "wrong filter", "private draft"]
 )
 async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
     retriever, agent = providers
     passage, answer = fixture_answer("AMZN" if problem == "wrong issuer" else "AAPL")
     case = smoke.QUESTIONS[0]
+    if problem == "private draft":
+        answer.citations[0].ticker = "PRIVATE_ISSUER"
+        answer.answer += " PRIVATE_DRAFT"
     if problem == "orphan marker":
         answer.answer += " Missing source [^2]."
     if problem == "causal claim":
@@ -269,6 +272,9 @@ async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
         assert "Status: [FAIL]" in output
     if problem == "orphan marker":
         assert "Grounding error" in output
+    if problem == "private draft":
+        assert "issuer_mismatch" in output
+        assert "PRIVATE_" not in output
 
 
 @pytest.mark.parametrize("number", [6, 7, 8, 9])

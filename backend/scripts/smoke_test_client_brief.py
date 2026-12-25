@@ -217,8 +217,10 @@ async def run_single_question(
             else "Missing comparison evidence"
         )
         print(f"{label}: " + ", ".join(gaps))
-    for error in val.errors:
-        print(f"Grounding error: {error}")
+    if val.errors:
+        print(f"Grounding error: {val.failure_reason or 'validation'} ({len(val.errors)})")
+    if val.citation_failures:
+        print(f"Citation failures: {val.citation_failures}")
     print(
         f"Completed in {total_dur:.2f}s (Retrieval: {retrieval_dur:.2f}s, LLM: {llm_dur:.2f}s)"
     )
@@ -228,7 +230,7 @@ async def run_single_question(
     if q.check_refusal:
         print(f"Causal limitation wording detected: {refusal_pass}")
 
-    preview = answer.answer[:300].replace("\n", " ")
+    preview = val.sanitized_answer[:300].replace("\n", " ")
     print(f"Excerpt: {preview}...")
     print(f"Status: {'[PASS]' if passed else '[FAIL]'}")
 
@@ -239,6 +241,7 @@ async def run_single_question(
         "passages": len(passages),
         "citations": len(val.verified_citations),
         "invalid_citations": len(val.invalid_citations),
+        "citation_failures": val.citation_failures,
         "latency_s": round(total_dur, 2),
         "passed": passed,
         "refusal_pass": refusal_pass,
