@@ -136,7 +136,10 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     issuers = COVERED_TICKERS if group else covered_tickers(question)
     filings = _group_filings(question) if group else set()
     urgency = asks_about_urgency(question)
-    if not issuers or not answer.citations:
+    # A draft claiming full coverage may have lost every citation in validation.
+    if not issuers or (
+        not answer.citations and (not answer.has_sufficient_evidence or answer.refusal_reason)
+    ):
         return []
     if len(issuers) == 1 and not urgency:
         issuer = next(iter(issuers))

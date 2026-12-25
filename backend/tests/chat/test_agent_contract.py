@@ -220,8 +220,8 @@ def test_rating_definition_is_distinct_from_recommendation():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("repair", [False, True])
-@pytest.mark.parametrize("bad_quote", [False, True])
-async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quote):
+@pytest.mark.parametrize("bad_quotes", [0, 1, 2])
+async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes):
     query = (
         "Compare capital expenditures and purchase commitments for Apple and NVIDIA."
     )
@@ -236,7 +236,7 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quote):
 
     def reply(messages, info):
         calls.append(str(messages))
-        broken = bad_quote and len(calls) == 1
+        broken = bad_quotes and len(calls) == 1
         second = right if broken or (repair and len(calls) > 1) else wrong
         draft = GroundedAnswer(
             answer=" ".join(
@@ -248,7 +248,7 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quote):
                     ticker=p.ticker,
                     fiscal_year=2024,
                     citation_label=f"[^{i}]",
-                    snippet=p.text + " private invention" if broken and i == 2 else p.text,
+                    snippet=p.text + " private invention" if broken and i > 2 - bad_quotes else p.text,
                 )
                 for i, p in enumerate([apple, second], 1)
             ],
@@ -267,10 +267,14 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quote):
     )
     assert validation.is_valid
     assert len(calls) == 2
-    if bad_quote:
+    if bad_quotes:
         assert "[^2]: check continuous excerpt" in deps.correction_prompt
         assert "private invention" not in deps.correction_prompt
-    assert "Missing comparison evidence for NVDA" in deps.correction_prompt
+    if bad_quotes == 2:
+        assert "Missing comparison evidence for AAPL" in deps.correction_prompt
+        assert "NVDA (" in deps.correction_prompt
+    else:
+        assert "Missing comparison evidence for NVDA" in deps.correction_prompt
     assert answer.has_sufficient_evidence is repair
     assert len(answer.citations) == 2
     assert ("Partial coverage" in answer.answer) is not repair
@@ -597,3 +601,16 @@ async def test_restart_after_failed_repair_uses_fresh_markers(monkeypatch, suppo
     assert "continuous verbatim excerpt" in calls[2]
     assert passage.text in calls[2]
     assert validation.is_valid is supported
+
+
+def test_uncited_comparison_abstention_keeps_original_message():
+    deps = DocumentAgentDeps(retriever=Mock(), question="Compare Apple and NVIDIA capex.")
+    draft = GroundedAnswer(
+        answer="The retrieved passages cannot confirm the comparison.",
+        has_sufficient_evidence=False,
+    )
+    answer, validation, _ = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    assert validation.is_valid
+    assert answer.answer == draft.answer
