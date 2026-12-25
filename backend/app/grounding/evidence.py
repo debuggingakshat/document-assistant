@@ -670,6 +670,40 @@ def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
     return bool(_amounts(_CLAUSE.split(excerpt)[0], claim=True))
 
 
+_COMPARISON = re.compile(
+    # Without a comma, "$80 million below forecast" describes a difference.
+    r"(?:,?\s+(?:versus|against|compared (?:with|to))|,\s+(?:short of|below|above))\s+",
+    re.IGNORECASE,
+)
+
+
+def _forecast_comparison(text: str) -> list[str]:
+    """Separate an actual from an explicitly contrasted forecast."""
+    link = _COMPARISON.search(text)
+    if not link:
+        return [text]
+    left, right = text[: link.start()], text[link.end() :]
+    if not _amounts(left, claim=True) or not _amounts(right, claim=True):
+        return [text]
+    if _PROJECTION.search(right) and not _PROJECTION.search(left):
+        # A comparison such as "revenue ... against guidance of ..." shares
+        # its subject. Keep the original label without copying either value.
+        if re.match(
+            r"(?:a |the )?(?:forecast|guidance|projection) of\b", right, re.IGNORECASE
+        ) or re.match(r"(?:the )?(?:projected )?[$€£¥₹\d]", right, re.IGNORECASE):
+            subject = re.match(
+                r"(.+?)\s+(?:was|were|reached|totaled)\b", left, re.IGNORECASE
+            )
+            if subject and not _AMOUNT.search(subject[1]):
+                right = f"{subject[1]} {right}"
+        return [left, right]
+    if _PROJECTION.search(left) and re.search(
+        r"\b(?:actual|reported)\b", right, re.IGNORECASE
+    ):
+        return [left, right]
+    return [text]
+
+
 def _contexts(text: str) -> list[str]:
     if "|" in text or _FLAT_CELL.search(text):
         return [text]
@@ -683,9 +717,9 @@ def _contexts(text: str) -> list[str]:
             ):
                 continue
             if _amounts(sentence[start : link.start()], claim=True):
-                parts.append(sentence[start : link.start()])
+                parts.extend(_forecast_comparison(sentence[start : link.start()]))
                 start = link.end()
-        parts.append(sentence[start:])
+        parts.extend(_forecast_comparison(sentence[start:]))
     return parts
 
 

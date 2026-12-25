@@ -31,7 +31,7 @@ The validator recognizes “thousand” and the abbreviation K. It treats a stan
 
 ## Forecasts in prose
 
-For numerical prose claims, the validator compares direct forecast language in the claim and cited clause. A projection can support a clearly labeled projection. It cannot establish reported revenue. The validator checks for omitted forecast wording within the same 100-character context used for other qualifiers. Mixed clauses and indirect predictions still need review.
+For numerical prose claims, the validator compares direct forecast language in the claim and cited clause. A projection can support a clearly labeled projection. It cannot establish reported revenue. The validator checks for omitted forecast wording within the same 100-character context used for other qualifiers. Direct comparisons such as “Revenue was $80 million versus projected revenue of $100 million” are checked on each side. A difference such as “$80 million below forecast” does not establish actual revenue of $80 million. More complex comparisons and indirect predictions still need review.
 
 ## Units in year columns
 

@@ -1815,3 +1815,43 @@ def test_actual_excerpt_next_to_forecast(source, excerpt):
     answer = _quote(passage, excerpt)
     answer.answer = "Revenue was $80 million [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize("source", [
+    "Revenue was $80 million versus projected revenue of $100 million.",
+    "Revenue was $80 million, compared with a forecast of $100 million.",
+    "Revenue was $80 million against guidance of $100 million.",
+    "Revenue was $80 million, below the $100 million forecast.",
+    "Revenue was $80 million, short of the projected $100 million.",
+    "Projected revenue was $100 million, compared to actual revenue of $80 million.",
+    "Revenue guidance was $100 million versus reported revenue of $80 million.",
+])
+@pytest.mark.parametrize(("claim", "valid"), [
+    ("Revenue was $80 million", True),
+    ("Revenue was $100 million", False),
+    ("Projected revenue was $100 million", True),
+    ("Projected revenue was $80 million", False),
+])
+def test_forecast_comparison_keeps_amounts_separate(source, claim, valid):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = f"{claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("relation", ["below", "above", "short of"])
+def test_forecast_difference_is_not_actual_revenue(relation):
+    source = f"Revenue was $80 million {relation} the forecast of $100 million."
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = "Revenue was $80 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("actual", "forecast", "valid"), [(80, 100, True), (100, 80, False)])
+def test_mixed_claim_preserves_actual_and_forecast(actual, forecast, valid):
+    source = "Revenue was $80 million versus projected revenue of $100 million."
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = f"Revenue was ${actual} million versus projected revenue of ${forecast} million [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
