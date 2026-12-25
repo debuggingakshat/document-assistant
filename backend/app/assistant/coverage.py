@@ -202,12 +202,14 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         subjects: set[str] = set()
         for clause in clauses:
             plain = clause.replace("**", "").strip()
-            named = covered_tickers(plain)
-            if len(named) > 1:
-                # A named trading partner need not be reporting its own figures.
-                named = _reporting_issuers(plain) or named
+            # A partner can be the only explicit name in a pronoun-led claim.
+            named = _reporting_issuers(plain)
             if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
                 named = previous
+            elif not named and covered_tickers(plain):
+                # Partner names alone cannot establish who reported the measure.
+                previous = set()
+                continue
             yield clause, states_evidence_gap(plain), named
             subjects.update(named)
             previous = named
