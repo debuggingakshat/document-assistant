@@ -154,7 +154,9 @@ def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
             clauses.append(sentence[start:end])
             start = boundary.end()
         clauses.append(sentence[start:])
-        if all(covered_tickers(clause) for clause in clauses):
+        # An unnamed aside must not merge independently attributed claims.
+        # Keep single-subject sentences intact for shared trailing citations.
+        if sum(bool(covered_tickers(clause)) for clause in clauses) >= 2:
             for clause in clauses:
                 yield clause, states_evidence_gap(clause.replace("**", ""))
         else:

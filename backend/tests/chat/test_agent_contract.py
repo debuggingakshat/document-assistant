@@ -685,6 +685,11 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
     ("Apple reported capex [^1] but NVIDIA capex was not disclosed [^2] whereas Amazon reported capex [^3].", ["NVDA"]),
     ("Apple reported capex [^1], NVIDIA reported revenue [^2], and Amazon reported capex [^3].", ["NVDA"]),
     ("Apple, NVIDIA and Amazon reported capex [^1][^2][^3].", []),
+    ("Apple reported capex [^1] and sales rose [^1] while NVIDIA reported revenue [^2] and Amazon reported capex [^3].", ["NVDA"]),
+    ("Apple reported capex [^1] but details were not disclosed while NVIDIA reported capex [^2] and Amazon reported capex [^3].", []),
+    ("Apple reported capex [^1] while revenue rose [^2] and Amazon reported capex [^3].", ["NVDA"]),
+    ("Apple reported capex [^1] while capex rose [^2] and Amazon reported capex [^3].", []),
+    ("Apple reported revenue [^1] and NVIDIA reported capex [^2] and Amazon reported capex [^3] but growth slowed.", ["AAPL"]),
     ("Apple reported capex [^1] and NVIDIA and Amazon reported capex [^2][^3].", []),
 ])
 def test_three_issuer_comparison_keeps_topics_and_markers_local(claim, missing):
