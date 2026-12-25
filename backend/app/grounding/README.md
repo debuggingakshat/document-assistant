@@ -21,6 +21,10 @@ For individual figures, explicit currency symbols must agree in prose and in the
 
 For ranges, the validator compares currency symbols at both endpoints. A single symbol applies to both, so “€10–12 million” can support “€10 million to €12 million”. A range without a symbol cannot establish a specific currency. The validator recognizes USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD and CHF before a figure or after its scale. It matches €, £ and ₹ with EUR, GBP and INR respectively. A bare $ or ¥ cannot identify a specific code. An explicit suffix such as CAD in “$100 CAD” disambiguates the symbol. No conversion is performed. Numeric excerpts must retain recognized units such as “million” and “bps” even for individual figures.
 
+## Rate units
+
+The validator matches percent with %, percentage points with pp, and basis points with bp or bps. It checks the reported number and unit together in prose, ranges and table cells. Use the filing’s original unit even when an equivalent conversion exists. For example, a quotation reporting 100 basis points cannot directly verify a claim stated as 1 percentage point.
+
 ## Scale in tables
 
 The validator recognizes “thousand” and the abbreviation K. It treats a standalone 10K as a possible filing reference while retaining $10K and range endpoints. For Markdown and flattened tables, the validator checks the scale of the selected row and period. An explicit cell unit takes precedence over the row label, which takes precedence over the local heading. A change from millions to billions in a later table therefore matters even when both tables report the same digits. These checks compare reported units without converting values.

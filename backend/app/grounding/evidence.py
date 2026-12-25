@@ -16,8 +16,11 @@ CAUSE_ERROR = "A causal assertion must quote its cited statement verbatim."
 INLINE_ERROR = "A filing claim lacks a matching inline issuer citation."
 NO_SOURCE_ERROR = "A filing answer requires at least one verified citation."
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
+_RATE_PATTERN = r"percent(?:age)?\s+points?|basis\s+points?|percent|bps?|pp"
+_RATE_UNITS = {"%", "bps", "pp"}
 _FIGURE = re.compile(
-    r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:thousand|million|billion|trillion|bps)\b)",
+    r"[$€£¥]\s*\d|\d,\d{3}\b"
+    rf"|\d\s*(?:%|(?:thousand|million|billion|trillion|{_RATE_PATTERN})\b)",
     re.IGNORECASE,
 )
 _REPORTED = re.compile(
@@ -88,12 +91,23 @@ _AMOUNT = re.compile(
     r"(?<![\d.,])(?P<open>\([ \t]*)?(?P<sign>[-−])?"
     rf"(?P<currency>(?:[$€£¥₹]|\b{_CODE})[ \t]*)?"
     r"(?P<inner>[-−])?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
-    r"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:thousand|million|billion|trillion|bps|[kmbt])\b))?"
+    rf"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:thousand|million|billion|trillion|{_RATE_PATTERN}|[kmbt])\b))?"
     rf"(?:[ \t]+(?P<code>{_CODE})\b(?![ \t]+[-−]?\d))?"
     r"(?P<end_paren>[ \t]*\))?",
     re.IGNORECASE,
 )
 _SCALE = {"k": "thousand", "m": "million", "b": "billion", "t": "trillion"}
+
+
+def _unit(raw: str) -> str:
+    unit = raw.lower()
+    if unit.startswith("percent") and unit != "percent":
+        return "pp"
+    if unit.startswith("basis") or unit == "bp":
+        return "bps"
+    if unit == "percent":
+        return "%"
+    return _SCALE.get(unit, unit)
 
 
 def _signed_number(match: re.Match[str]) -> str:
@@ -198,12 +212,12 @@ def _ranges(
         last = _signed_number(right)
         if join == "-" and left.end() == right.start():
             last = last.removeprefix("-")
-        unit = (right["unit"] or left["unit"] or "").lower()
+        unit = _unit(right["unit"] or left["unit"] or "")
         # A single symbol can cover both endpoints. Keep distinct symbols
         # in order when a source explicitly supplies both.
         left_currency = _currency(left) or _currency(right)
         right_currency = _currency(right) or left_currency
-        key = f"range:{left_currency}{first}:{right_currency}{last}:{_SCALE.get(unit, unit)}"
+        key = f"range:{left_currency}{first}:{right_currency}{last}:{unit}"
         # Keep endpoint restrictions on the pair so neither end can be
         # borrowed from another occurrence with different bounds.
         leading = _leading_bound(prefix)
@@ -284,7 +298,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None,
         values.append(
             (
                 number,
-                _SCALE.get(unit, unit),
+                _unit(unit),
                 movement,
                 pair or (bound.lastgroup if bound else _trailing(match)),
                 _currency(match),
@@ -408,7 +422,7 @@ def _matches_column(
                 and _compatible_bound(bound, cell_bound)
                 and (
                     (u or row_scale) == unit
-                    or (not u and not row_scale and unit not in {"%", "bps"})
+                    or (not u and not row_scale and unit not in _RATE_UNITS)
                 )
                 for cell in candidates
                 for n, u, _, cell_bound, symbol in _amounts(cell, claim=False)
@@ -486,11 +500,11 @@ def _matches_flattened(
             year and year != period
         ):
             continue
-        suffix = (cell["unit"] or "").lower()
-        if suffix in {"%", "bps"} or unit in {"%", "bps"}:
+        suffix = _unit(cell["unit"] or "")
+        if suffix in _RATE_UNITS or unit in _RATE_UNITS:
             if suffix != unit:
                 continue
-        elif suffix and _SCALE.get(suffix, suffix) != unit:
+        elif suffix and suffix != unit:
             continue
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)
@@ -618,7 +632,7 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
             if not any(
                 (n, unit) in amounts
                 or (
-                    unit not in {"%", "bps"}
+                    unit not in _RATE_UNITS
                     and ("|" in quote or _FLAT_CELL.search(quote))
                     and (n, "") in amounts
                 )

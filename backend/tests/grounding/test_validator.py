@@ -1559,3 +1559,52 @@ def test_filing_reference_is_not_ten_thousand():
     answer = _quote(passage, passage.text)
     answer.answer = "The 10K reported revenue of $100 million [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("12%", "12 percent", True),
+    ("12 percent points", "12%", False),
+    ("10 basis   points", "10 bps", True),
+    ("12 percent", "12%", True),
+    ("12%", "12 percentage points", False),
+    ("12 percentage points", "12 percent", False),
+    ("12 basis points", "12 percentage points", False),
+    ("12 basis points", "12 bps", True),
+    ("1 bp", "1 basis point", True),
+    ("1 percentage point", "1 pp", True),
+    ("2 pp", "2 bps", False),
+    ("12 bps", "15 basis points", False),
+    ("12%", "15 percent", False),
+    ("1 percentage point", "100 basis points", False),
+    ("10 to 12 basis points", "10–12 bps", True),
+    ("10–12%", "10 to 12 percentage points", False),
+    ("about 10 basis points", "10 basis points", False),
+    ("10 percentage points or more", "at least 10 pp", True),
+])
+def test_rate_units(source, claim, valid):
+    passage = _make_passage(text=f"Margin rose by {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Margin rose by {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("table", [
+    "| Metric | 2024 | 2023 |\n| Margin | 10 basis points | 10% |",
+    "Margin, 2024 = 10 basis points. Margin, 2023 = 10%.",
+])
+@pytest.mark.parametrize(("claim", "valid"), [
+    ("10 bps", True), ("10 percentage points", False), ("10 percent", False),
+])
+def test_rate_units_by_year(table, claim, valid):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Margin was {claim} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("unit", ["percent", "basis points", "percentage points", "pp"])
+def test_excerpt_cannot_omit_rate_unit(unit):
+    passage = _make_passage(text=f"Margin rose by 12 {unit}.")
+    answer = _quote(passage, "Margin rose by 12")
+    answer.answer = "Margin rose by 12 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).invalid_citations
