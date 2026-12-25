@@ -141,6 +141,12 @@ _ISSUER_REFERENCE = re.compile(
 )
 
 
+_COUNTERPARTY = re.compile(
+    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+\w+",
+    re.IGNORECASE,
+)
+
+
 def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
@@ -178,6 +184,9 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         for clause in clauses:
             plain = clause.replace("**", "").strip()
             named = covered_tickers(plain)
+            if len(named) > 1:
+                # A named trading partner need not be reporting its own figures.
+                named = covered_tickers(_COUNTERPARTY.sub(" ", plain)) or named
             if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
                 named = previous
             yield clause, states_evidence_gap(plain), named
