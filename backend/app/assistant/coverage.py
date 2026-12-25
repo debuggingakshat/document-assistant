@@ -138,13 +138,20 @@ def _group_filings(question: str) -> set[int]:
 # Capture an empty style for plain conjunctions, otherwise require the same
 # closing delimiter. Keep the original text and marker offsets intact.
 _LABEL = r"\[\^[0-9]{1,10}\]"
-_LABEL_LIST = rf"{_LABEL}(?:,?(?:[ \t]+and)?[ \t]*{_LABEL})*"
+_LABEL_SEPARATOR = r",?(?:[ \t]+and)?[ \t]*"
+_LABEL_LIST = rf"{_LABEL}(?:{_LABEL_SEPARATOR}{_LABEL})*"
+# Each marker inside parentheses can have its own matching Markdown delimiters.
+_STYLE = r"(?:\*{1,2}|_{1,2})?"
+_PAREN_LIST = (
+    rf"(?P<first>{_STYLE}){_LABEL}(?P=first)"
+    rf"(?:{_LABEL_SEPARATOR}(?P<item>{_STYLE}){_LABEL}(?P=item))*"
+)
 _CITATION_START = re.compile(r"(?:\([ \t]*)?(?:\*{1,2}|_{1,2})?" + _LABEL)
 _CLAIM_BOUNDARY = re.compile(
     r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
     r"|(?P<citation>(?P<paren>\([ \t]*)?"
     rf"(?:(?P<style>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=style)"
-    rf"|(?(paren){_LABEL_LIST}|{_LABEL}))(?(paren)[ \t]*\)))"
+    rf"|(?(paren){_PAREN_LIST}|{_LABEL}))(?(paren)[ \t]*\)))"
     r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
