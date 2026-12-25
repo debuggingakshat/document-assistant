@@ -138,11 +138,13 @@ def _group_filings(question: str) -> set[int]:
 # Capture an empty style for plain conjunctions, otherwise require the same
 # closing delimiter. Keep the original text and marker offsets intact.
 _LABEL = r"\[\^[0-9]{1,10}\]"
-_CITATION_START = re.compile(r"(?:\*{1,2}|_{1,2})?" + _LABEL)
+_LABEL_LIST = rf"{_LABEL}(?:,?(?:[ \t]+and)?[ \t]*{_LABEL})*"
+_CITATION_START = re.compile(r"(?:\([ \t]*)?(?:\*{1,2}|_{1,2})?" + _LABEL)
 _CLAIM_BOUNDARY = re.compile(
     r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
-    r"|(?P<citation>(?P<style>\*{1,2}|_{1,2})"
-    rf"{_LABEL}(?:,?(?:[ \t]+and)?[ \t]*{_LABEL})*(?P=style)|{_LABEL})"
+    r"|(?P<citation>(?P<paren>\([ \t]*)?"
+    rf"(?:(?P<style>\*{{1,2}}|_{{1,2}}){_LABEL_LIST}(?P=style)"
+    rf"|(?(paren){_LABEL_LIST}|{_LABEL}))(?(paren)[ \t]*\)))"
     r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
