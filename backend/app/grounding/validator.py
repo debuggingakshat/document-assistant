@@ -284,7 +284,7 @@ class GroundingValidator:
             )
         if requires_evidence is None:
             requires_evidence = bool(retrieved_passages)
-        errors.extend(evidence_errors(answer, verified, requires_evidence, passage_map))
+        errors.extend(evidence_errors(answer, verified, requires_evidence, passage_map, hints))
 
         # Rejected items already have a repair hint. Only target absent definitions.
         missing = markers - counts.keys()

@@ -311,6 +311,7 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
         ("fiscal_year", 2023, "filing year"),
         ("snippet", "Untrusted invented text", "continuous excerpt"),
         ("citation_label", "[^2]", "add a matching citation item"),
+        ("answer", "Microsoft reported Untrusted revenue [^1].", "MSFT"),
         ("snippet", "manufacture", "complete words"),
         ("snippet", "...", "source words"),
         ("ticker", "Untrusted", "issuer"),
@@ -332,10 +333,10 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
             citation_label="[^1]",
             snippet=p.text,
         )
-        if len(calls) == 1:
+        if len(calls) == 1 and field != "answer":
             setattr(citation, field, value)
         draft = GroundedAnswer(
-            answer="Apple relies on third-party manufacturers [^1].",
+            answer=value if field == "answer" and len(calls) == 1 else "Apple relies on third-party manufacturers [^1].",
             citations=[citation],
         )
         return ModelResponse(
@@ -353,6 +354,10 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert validation.is_valid and len(calls) == 2
+    if field == "answer":
+        assert hint in deps.correction_prompt and "Untrusted" not in deps.correction_prompt
+        log.warning.assert_not_called()
+        return
     prefix = "[^1]: " if field == "citation_label" else "[^1]: check "
     assert prefix + hint in deps.correction_prompt
     assert "Untrusted" not in deps.correction_prompt

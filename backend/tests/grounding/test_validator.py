@@ -1945,3 +1945,21 @@ def test_missing_marker_feedback_is_bounded_but_all_errors_are_checked():
     ]
     assert any("marker [^10]" in error for error in result.errors)
     assert not result.is_valid
+
+
+@pytest.mark.parametrize("claim", [
+    "Microsoft reported private revenue [^1].",
+    "Apple and Microsoft reported private revenue [^1].",
+    "Microsoft reported the following revenue:\n- Private revenue $100 [^1].",
+])
+def test_verified_source_on_wrong_claim_names_only_missing_issuer(claim):
+    passage = _make_passage(text="Apple reported private revenue $100.")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert not result.citation_failures
+    assert len(result.correction_hints) == 1
+    hint = result.correction_hints[0]
+    assert "MSFT" in hint and "[^1]" in hint
+    assert "AAPL" not in hint and "private" not in hint.lower()

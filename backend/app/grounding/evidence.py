@@ -929,6 +929,7 @@ def evidence_errors(
     verified: list[CitationItem],
     requires_evidence: bool,
     passages: dict[uuid.UUID, RetrievedPassage],
+    correction_hints: list[str],
 ) -> list[str]:
     errors = []
     if not answer.answer.strip():
@@ -1015,8 +1016,17 @@ def evidence_errors(
             statement, issuers, filing=requires_evidence, refusal=refusal
         ):
             continue
-        cited = {sources[label] for label in inline_markers(part) if label in sources}
+        labels = inline_markers(part) & sources.keys()
+        cited = {sources[label] for label in labels}
         if not cited or not issuers.issubset(cited):
+            if cited:
+                # Only validated labels and known issuer codes can enter retry guidance.
+                markers = " ".join(sorted(labels)[:5])
+                missing = ", ".join(sorted(issuers - cited))
+                correction_hints.append(
+                    f"On the claim citing {markers}, add supporting filing evidence for {missing} "
+                    "beside that issuer or omit the unsupported claim."
+                )
             errors.append(INLINE_ERROR)
             break
     if awaiting_figure:
