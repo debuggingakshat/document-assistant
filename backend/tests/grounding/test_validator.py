@@ -783,3 +783,56 @@ def test_neighbor_row_requires_own_chunk_id():
     assert not validator.validate(answer, [adjacent, owner]).is_valid
     answer.citations[0].chunk_id = owner.chunk_id
     assert validator.validate(answer, [adjacent, owner]).is_valid
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Revenue, 2023 = $100. Revenue, 2024 = $120.",
+        "| Metric | 2024 | 2023 |\n|---|---|---|\n| Revenue | $120 | $100 |",
+    ],
+)
+@pytest.mark.parametrize(
+    ("claim", "valid"),
+    [
+        ("Revenue was $100 in FY2023 and $120 in FY2024", True),
+        ("Revenue was $120 in FY2023 and $100 in FY2024", False),
+        ("FY2024 revenue was $120 versus FY2023 revenue of $100", True),
+        ("FY2024 revenue was $100 versus FY2023 revenue of $120", False),
+        ("Revenue was $100 in FY2023 and $100 in FY2024", False),
+    ],
+)
+def test_multi_year_amounts_stay_with_their_period(quote, claim, valid):
+    passage = _make_passage(text=quote)
+    answer = _quote(passage, quote)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Operating margin, 2023 = 12%. Operating margin, 2024 = 15%.",
+        "| Metric | 2024 | 2023 |\n|---|---|---|\n| Operating margin | 15% | 12% |",
+    ],
+)
+@pytest.mark.parametrize(
+    ("year", "valid"), [(2023, True), (2024, False), (2022, False)]
+)
+def test_margin_percentages_respect_year_columns(quote, year, valid):
+    passage = _make_passage(text=quote)
+    answer = _quote(passage, quote)
+    answer.answer = f"Apple operating margin was 12% in FY{year} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("claim", "valid"), [
+    ("Revenue from FY2023 to FY2024 was $100 and $2023", False),
+    ("Revenue was $100 in FY2023 and $2023 in FY2024", True),
+    ("FY2023 revenue was $2023", False),
+])
+def test_ambiguous_ranges_and_year_like_currency(claim, valid):
+    passage = _make_passage(text="Revenue, 2023 = $100. Revenue, 2024 = $2023.")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid

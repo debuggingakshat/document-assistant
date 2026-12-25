@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from bisect import bisect_left
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.issuers import covered_tickers
@@ -87,8 +88,8 @@ _AMOUNT = re.compile(
 _SCALE = {"m": "million", "b": "billion", "t": "trillion"}
 
 
-def _amounts(text: str, *, claim: bool) -> set[tuple[str, str]]:
-    values = set()
+def _amounts(text: str, *, claim: bool) -> list[tuple[str, str]]:
+    values = []
     table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
     for match in _AMOUNT.finditer(text):
         number = match["number"]
@@ -97,56 +98,95 @@ def _amounts(text: str, *, claim: bool) -> set[tuple[str, str]]:
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
-        values.add((number.replace(",", ""), _SCALE.get(unit, unit)))
+        values.append((number.replace(",", ""), _SCALE.get(unit, unit)))
     return values
 
 
-def _matches_column(quote: str, year: str, number: str) -> bool:
+_YEAR = re.compile(r"(?<![\w$€£¥.,])(?:FY\s*)?(20\d\d)\b(?![.,]\d|\s*%)", re.IGNORECASE)
+
+
+def _amount_years(statement: str, count: int) -> list[str | None]:
+    years = list(_YEAR.finditer(statement))
+    if not years:
+        return [None] * count
+    if len({m[1] for m in years}) == 1:
+        return [years[0][1]] * count
+    # Pair only alternating year/value or value/year claims. A range followed
+    # by several figures does not tell us which amount belongs to which year.
+    positions = [
+        m.start("number")
+        for m in _AMOUNT.finditer(statement)
+        if m["currency"] or m["unit"] or "," in m["number"]
+    ]
+    if len(years) != count:
+        return []
+    before = [bisect_left(positions, year.start()) for year in years]
+    if before not in (list(range(count)), list(range(1, count + 1))):
+        return []
+    return [m[1] for m in years]
+
+
+def _matches_column(quote: str, year: str, number: str, unit: str) -> bool:
     """For Markdown tables with a year header, check the corresponding column."""
     column = None
+    has_header = False
+    in_table = False
     for line in quote.splitlines():
         if "|" not in line:
+            column = None
+            in_table = False
             continue
         cells = [cell.strip(" *") for cell in line.strip("|").split("|")]
-        if year in cells:
-            column = cells.index(year)
+        headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
+        if not in_table and any(headers):
+            has_header = True
+            column = headers.index(year) if year in headers else None
         elif (
             column is not None
             and column < len(cells)
-            and any(n == number for n, _ in _amounts(cells[column], claim=False))
+            and any(
+                n == number and (u == unit or (not u and unit not in {"%", "bps"}))
+                for n, u in _amounts(cells[column], claim=False)
+            )
         ):
             return True
-    return column is None
+        in_table = True
+    return not has_header
 
 
 def supports_figures(statement: str, quotes: list[str]) -> bool:
     """Check reported amounts against their own inline excerpts, never neighbors."""
-    for number, unit in _amounts(statement, claim=True):
+    figures = _amounts(statement, claim=True)
+    if not figures:
+        return True
+    years = _amount_years(statement, len(figures))
+    if not years:
+        return False
+    for (number, unit), year in zip(figures, years, strict=True):
         for quote in quotes:
             amounts = _amounts(quote, claim=False)
             if (number, unit) not in amounts and not (
                 unit not in {"%", "bps"} and "|" in quote and (number, "") in amounts
             ):
                 continue
-            cells = re.findall(r", (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)", quote)
-            years = re.findall(r"(?:FY|\b)(20\d\d)\b", statement, re.IGNORECASE)
-            if (
-                cells
-                and unit != "%"
-                and not any(
-                    value.replace(",", "") == number and (not years or year in years)
-                    for year, value in cells
-                )
+            cells = re.findall(
+                r", (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?", quote
+            )
+            if cells and not any(
+                value.replace(",", "") == number
+                and (not year or year == period)
+                and (suffix or "") == (unit if unit in {"%", "bps"} else "")
+                for period, value, suffix in cells
             ):
+                continue
+            if year and not _matches_column(quote, year, number, unit):
                 continue
             if re.search(r"\brevenues?\b", statement, re.IGNORECASE):
                 if not re.search(
                     r"(?<!cost of )\b(?:revenues?|sales)\b", quote, re.IGNORECASE
                 ):
                     continue
-                if years and not any(year in quote for year in years):
-                    continue
-                if len(years) == 1 and not _matches_column(quote, years[0], number):
+                if year and year not in quote:
                     continue
             break
         else:

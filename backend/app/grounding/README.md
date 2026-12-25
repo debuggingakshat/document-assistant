@@ -11,6 +11,10 @@ The [orchestrator](../chat/orchestrator.py) supplies the [validator](validator.p
 
 In strict mode an error replaces the draft with a withholding message. The publication path discards the failed draft's citations and suggestions. A fixed explanation identifies one failed check (citation, figure, causation or missing inline support) and suggests a narrower question. A rejected citation takes priority because it can also leave a figure unsupported. History reconstructs the message from a known reason code. Unknown or absent codes get the generic message. Public snapshots include only the message, without the code or validation details. Passing these checks cannot establish that every claim is complete or that a quote supports the analyst's interpretation. Compare the cited row, period and scale with the filing.
 
+## Figures across years
+
+When a claim compares multiple years, pair each reported amount with its year in alternating order, such as “$100 in FY2023 and $120 in FY2024”. A range followed by an unpaired list of amounts fails verification. The validator checks these pairs against recognized flattened cells and Markdown year columns, including percentages. It cannot establish the intended row when multiple metrics share a value or reliably pair figures in free-form source prose.
+
 ## Imported filing tables
 
 The model receives the cited chunk itself. The source viewer can also show neighboring context. When a model separates complete flattened table cells with spaces or ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
