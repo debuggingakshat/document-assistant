@@ -356,6 +356,27 @@ def _table_scale(label: str, fallback: str = "") -> str:
     return "/".join(sorted(scales)) if scales else fallback
 
 
+_YEAR_COLUMN = re.compile(
+    rf"(?:FY\s*)?(20\d\d)(?:\s*\((?:in\s+)?(?:"
+    rf"(?P<rate>%|{_RATE_PATTERN})|(?P<code>{_CODE})|"
+    rf"(?:(?P<currency>{_CODE})\s+)?(?P<scale>thousands|millions|billions|trillions)"
+    r")\))?",
+    re.IGNORECASE,
+)
+
+
+def _column_units(header: re.Match[str] | None) -> tuple[str, str]:
+    if not header:
+        return "", ""
+    currency = (header["currency"] or header["code"] or "").upper()
+    scale = (
+        _unit(header["rate"])
+        if header["rate"]
+        else (header["scale"] or "").lower()[:-1]
+    )
+    return currency, scale
+
+
 def _matches_column(
     statement: str,
     quote: str,
@@ -370,7 +391,7 @@ def _matches_column(
     heading = ""
     table_currency = section_currency = ""
     table_scale = section_scale = ""
-    header_width = 0
+    columns = []
     in_table = False
     for line in quote.splitlines():
         if "|" not in line:
@@ -391,8 +412,10 @@ def _matches_column(
             "segment",
             "category",
         }
-        headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
+        parsed = [_YEAR_COLUMN.fullmatch(cell) for cell in cells]
+        headers = [m[1] if m else None for m in parsed]
         if not in_table or generic or any(headers):
+            columns = []
             if in_table:
                 heading = ""
                 table_currency = table_scale = ""
@@ -406,7 +429,7 @@ def _matches_column(
             if any(headers):
                 if not generic:
                     heading = cells[0]
-                header_width = len(cells)
+                columns = [_column_units(m) for m in parsed]
                 column = (
                     headers.index(year) if year and headers.count(year) == 1 else None
                 )
@@ -420,24 +443,29 @@ def _matches_column(
         if matches_row(statement, cells[0], heading):
             row_currency = _table_currency(cells[0], section_currency)
             row_scale = _table_scale(cells[0], section_scale)
-            candidates = cells[1:]
-            if year:
-                if not column or len(cells) != header_width:
-                    continue
-                candidates = [cells[column]]
-            if any(
-                _loss_amount(n, cells[0]) == number
-                and not (symbol and unit in _RATE_UNITS)
-                and _compatible_currency(currency, symbol or row_currency)
-                and _compatible_bound(bound, cell_bound)
-                and (
-                    (u or row_scale) == unit
-                    or (not u and not row_scale and unit not in _RATE_UNITS)
-                )
-                for cell in candidates
-                for n, u, _, cell_bound, symbol in _amounts(cell, claim=False)
-            ):
-                return True
+            if columns and len(cells) != len(columns):
+                continue
+            if year and not column:
+                continue
+            for index in [column] if column else range(1, len(cells)):
+                col_currency, col_scale = columns[index] if columns else ("", "")
+                scale = col_scale or row_scale
+                if any(
+                    _loss_amount(n, cells[0]) == number
+                    and not (symbol and unit in _RATE_UNITS)
+                    and _compatible_currency(
+                        currency, symbol or col_currency or row_currency
+                    )
+                    and _compatible_bound(bound, cell_bound)
+                    and (
+                        (u or scale) == unit
+                        or (not u and not scale and unit not in _RATE_UNITS)
+                    )
+                    for n, u, _, cell_bound, symbol in _amounts(
+                        cells[index], claim=False
+                    )
+                ):
+                    return True
     return False
 
 
@@ -470,7 +498,9 @@ def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
 
     # A new year header starts a new table, even without a blank line.
     def year_header(line: str) -> bool:
-        return any(_YEAR.fullmatch(cell.strip(" *\t")) for cell in line.split("|")[1:])
+        return any(
+            _YEAR_COLUMN.fullmatch(cell.strip(" *\t")) for cell in line.split("|")[1:]
+        )
 
     new_table = year_header(first_line)
     for line in reversed(prefix.rstrip(" \t").splitlines()):
@@ -481,7 +511,9 @@ def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
             return False
         cells = line.strip("|").split("|")
         if year_header(line):
-            if _has_units(cells[0]):
+            if _has_units(cells[0]) or any(
+                "(" in c and _YEAR_COLUMN.fullmatch(c.strip(" *\t")) for c in cells[1:]
+            ):
                 return True
             new_table = True
         elif not any(cell.strip() for cell in cells[1:]) and _has_units(cells[0]):

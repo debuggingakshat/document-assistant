@@ -1640,3 +1640,37 @@ def test_rate_caption_must_be_quoted(excerpt):
     answer = _quote(passage, excerpt)
     answer.answer = "Margin was 10 bps in FY2024 [^1]."
     assert GroundingValidator().validate(answer, [passage]).invalid_citations
+
+
+@pytest.mark.parametrize(("header", "claim", "valid"), [
+    ("2024 (%) | 2023 (bps)", "10% in FY2024", True),
+    ("2024 (%) | 2023 (bps)", "10 bps in FY2024", False),
+    ("2024 (%) | 2023 (bps)", "10 basis points in FY2023", True),
+    ("2024 (%) | 2023 (bps)", "10% in FY2023", False),
+    ("FY2024 (percentage points) | FY2023 (%)", "10 pp in FY2024", True),
+    ("2024 (USD millions) | 2023 (EUR billions)", "USD 10 million in FY2024", True),
+    ("2024 (USD millions) | 2023 (EUR billions)", "USD 10 billion in FY2024", False),
+    ("2024 (USD millions) | 2023 (EUR billions)", "EUR 10 million in FY2024", False),
+    ("2024 (USD millions) | 2023 (EUR billions)", "EUR 10 billion in FY2023", True),
+    ("2024 (USD) | 2023 (EUR)", "USD 10 in FY2024", True),
+    ("2024 (USD) | 2023 (EUR)", "GBP 10", False),
+    ("2024 (in thousands) | 2023 (in millions)", "$10 thousand in FY2024", True),
+    ("2024 (in thousands) | 2023 (in millions)", "$10 billion", False),
+    ("2024 (%) | 2024 (bps)", "10% in FY2024", False),
+    ("2024 (forecast) | 2023 (%)", "10% in FY2024", False),
+])
+def test_units_in_year_columns(header, claim, valid):
+    table = f"| Metric | {header} |\n| Revenue | 10 | 10 |"
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Revenue was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("header", ["FY2024 (%)", "2024 (USD millions)", "2024 (EUR)"])
+def test_quote_keeps_year_column_units(header):
+    row = "| Revenue | 10 |"
+    passage = _make_passage(text=f"| Metric | {header} |\n{row}")
+    answer = _quote(passage, row)
+    answer.answer = "Revenue was GBP 10 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).invalid_citations
