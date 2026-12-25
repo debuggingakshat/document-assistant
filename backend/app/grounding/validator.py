@@ -83,7 +83,7 @@ def _contains_quote(text: str, snippet: str) -> bool:
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
     return any(
-        not cropped_qualification(source[max(0, m.start() - 100):m.start()], quote)
+        not cropped_qualification(source[max(0, m.start() - 100):m.start()], quote, source[m.end():m.end()+100])
         for m in re.finditer(pattern, source)
     )
 

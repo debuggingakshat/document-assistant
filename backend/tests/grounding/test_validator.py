@@ -1199,3 +1199,59 @@ def test_excerpt_cannot_turn_upper_limit_into_lower_limit():
     answer = _quote(passage, "more than $100 million")
     answer.answer = "Sales were more than $100 million [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("12% or more", "12%", False),
+    ("12% or less", "at most 12%", True),
+    ("12% or more", "at least 12%", True),
+    ("12% or less", "12% or more", False),
+    ("$100 million approximately", "$100 million", False),
+    ("between 10% and 12%", "10%", False),
+    ("between 10% and 12%", "12%", False),
+    ("10% to 12%", "10%", False),
+    ("10%–12%", "12%", False),
+    ("$100-$120 million", "$100 to $120 million", True),
+    ("10%-12%", "10%", False),
+    ("10%-12%", "10% to 12%", True),
+    ("10–12%", "10% to 12%", True),
+    ("$100 to $120 million", "$100 million to $120 million", True),
+    ("10–12%", "12%", False),
+    ("$100 to $120 million", "$120 million", False),
+    ("10% to 12%", "between 10% and 12%", True),
+    ("10% to 12%", "12% to 10%", False),
+    ("10% and 12%", "10% to 12%", False),
+    ("10% to 12% or 15% to 18%", "10% to 18%", False),
+])
+def test_bounds_after_figures_and_ranges(source, claim, valid):
+    passage = _make_passage(text=f"Guidance was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Guidance was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "excerpt"), [
+    ("12% or more", "12%"),
+    ("10% to 12%", "10%"),
+    ("10% to 12%", "12%"),
+    ("between 10% and 12%", "12%"),
+])
+def test_quote_cannot_remove_range_or_trailing_bound(source, excerpt):
+    passage = _make_passage(text=f"Guidance was {source}.")
+    answer = _quote(passage, excerpt)
+    answer.answer = f"Guidance was {excerpt} [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_complete_repeated_range_quote_is_allowed():
+    passage = _make_passage(text="Prior guidance was 10% to 12%. New guidance was 10% to 12%.")
+    answer = _quote(passage, "New guidance was 10% to 12%.")
+    answer.answer = "New guidance was 10% to 12% [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_historical_movement_is_not_a_range():
+    passage = _make_passage(text="Operating margin rose from 10% to 12%.")
+    answer = _quote(passage, passage.text)
+    answer.answer = "Operating margin reached 12% [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid

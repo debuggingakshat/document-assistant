@@ -3,6 +3,8 @@
 import re
 import uuid
 from bisect import bisect_left
+from collections.abc import Iterator
+from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
@@ -150,11 +152,58 @@ def _direction(match: re.Match[str], before: str) -> tuple[str, int]:
     return _loss_amount(number, before), 0
 
 
+_TRAILING = re.compile(
+    r"\s+(?:(?P<minimum>or (?:more|higher|above))|"
+    r"(?P<maximum>or (?:less|lower|below|fewer))|"
+    r"(?P<estimate>approximately|roughly))\b",
+    re.IGNORECASE,
+)
+
+
+def _ranges(
+    text: str, amounts: list[re.Match[str]]
+) -> Iterator[tuple[int, int, str, str]]:
+    """Bind both endpoints to the same pair, even when only the last has a unit."""
+    for left, right in pairwise(amounts):
+        if not (left["currency"] or right["currency"] or left["unit"] or right["unit"]):
+            continue
+        join = text[left.end() : right.start()].strip().lower()
+        prefix = text[max(0, left.start() - 50) : left.start()].lower().rstrip()
+        if not join and right["sign"] == "-" and left.end() == right.start():
+            join = "-"
+        if join == "and":
+            if not prefix.endswith("between"):
+                continue
+        elif join not in {"to", "–", "—", "-"}:
+            continue
+        if join == "to" and re.search(
+            r"\b(?:rose|fell|grew|increased|decreased|declined) from$", prefix
+        ):
+            continue
+        first = _signed_number(left)
+        last = _signed_number(right)
+        if join == "-" and left.end() == right.start():
+            last = last.removeprefix("-")
+        unit = (right["unit"] or left["unit"] or "").lower()
+        key = f"range:{first}:{last}:{_SCALE.get(unit, unit)}"
+        yield left.start(), right.start(), key, unit
+
+
+def _trailing(match: re.Match[str]) -> str | None:
+    suffix = _TRAILING.match(match.string, match.end())
+    return suffix.lastgroup if suffix else None
+
+
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]]:
     values = []
     table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
-    for match in _AMOUNT.finditer(text):
-        unit = (match["unit"] or "").lower()
+    matches = list(_AMOUNT.finditer(text))
+    pairs = {}
+    for left, right, key, shared_unit in _ranges(text, matches):
+        pairs[left] = pairs[right] = (key, shared_unit)
+    for index, match in enumerate(matches):
+        pair, shared_unit = pairs.get(match.start(), (None, ""))
+        unit = (match["unit"] or shared_unit).lower()
         if claim and not (match["currency"] or unit or "," in match["number"]):
             continue
         if not unit and table_unit:
@@ -164,12 +213,19 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]
         if bound:
             before = before[: bound.start()].rstrip()
         number, movement = _direction(match, before)
+        if (
+            pair
+            and match["sign"] == "-"
+            and index > 0
+            and matches[index - 1].end() == match.start()
+        ):
+            number = number.removeprefix("-")
         values.append(
             (
                 number,
                 _SCALE.get(unit, unit),
                 movement,
-                bound.lastgroup if bound else None,
+                pair or (bound.lastgroup if bound else _trailing(match)),
             )
         )
     return values
@@ -289,7 +345,7 @@ def _matches_flattened(
     for cell in cells:
         label, period = cell.group(1, 2)
         cell_bound = next((key for key in _QUALIFIER.groupindex if cell[key]), None)
-        if not _compatible_bound(bound, cell_bound):
+        if not _compatible_bound(bound, cell_bound or _trailing(cell)):
             continue
         if _loss_amount(_signed_number(cell), label) != number or (
             year and year != period
@@ -313,8 +369,19 @@ _CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|\s+(?:but|while|whereas)\s+", re.IGNOR
 _NEGATED = re.compile(r"\b(?:not(?! only\b)|never)\b|n['’]t\b", re.IGNORECASE)
 
 
-def cropped_qualification(prefix: str, excerpt: str) -> bool:
-    """Check the start of a numeric quote against its original clause."""
+def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
+    """Reject excerpts that drop a qualifier or cut a range in half."""
+    window = prefix + excerpt + suffix
+    start, end = len(prefix), len(prefix) + len(excerpt)
+    matches = list(_AMOUNT.finditer(window))
+    for left, right, _, _ in _ranges(window, matches):
+        if (start <= left < end) != (start <= right < end):
+            return True
+    for m in matches:
+        if start <= m.start() < end:
+            tail = _TRAILING.match(window, m.end())
+            if tail and tail.end() > end:
+                return True
     lead = _contexts(prefix)[-1]
     first = _AMOUNT.search(excerpt)
     if first:
@@ -334,6 +401,10 @@ def _contexts(text: str) -> list[str]:
         start = 0
         for link in re.finditer(r"\s+and\s+", sentence, re.IGNORECASE):
             # Preserve compound labels such as research and development.
+            if re.search(
+                r"\bbetween\s+[^,;]+$", sentence[start : link.start()], re.IGNORECASE
+            ):
+                continue
             if _amounts(sentence[start : link.start()], claim=True):
                 parts.append(sentence[start : link.start()])
                 start = link.end()
