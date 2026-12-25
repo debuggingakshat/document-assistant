@@ -2184,3 +2184,35 @@ def test_suffix_wraps_preserve_paragraphs_and_new_sentences():
 
     text = "Microsoft Corp.\n\nreported sales\nAlphabet Inc.\r\nSales rose."
     assert join_suffix_wraps(text) == text
+
+
+@pytest.mark.parametrize("claim", [
+    "Microsoft Corp. **reported** capex",
+    "Microsoft Corp.\n**reported** capex",
+    "**Microsoft Corp.**\nreported capex",
+    "**Microsoft Corp.**\r\n  **reported** capex",
+])
+@pytest.mark.parametrize("ticker", ["AAPL", "MSFT"])
+def test_bold_suffix_continuation_keeps_issuer(claim, ticker):
+    passage = _make_passage(ticker=ticker, text="Microsoft Corp. reported capex.")
+    answer = _quote(passage, passage.text)
+    answer.citations[0].ticker = ticker
+    answer.answer = f"{claim} [^1]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert result.is_valid is (ticker == "MSFT")
+
+
+@pytest.mark.parametrize("separator", [" ", "\n", "\r\n  "])
+def test_bold_qualification_cannot_be_cut_after_suffix(separator):
+    quote = "Apple reported contracts with Microsoft Corp."
+    passage = _make_passage(text=quote + separator + "**were terminated**.")
+    answer = _quote(passage, quote)
+    answer.answer = quote[:-1] + " [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+def test_suffix_wrap_preserves_bold_markers_and_paragraphs():
+    from app.issuers import join_suffix_wraps
+
+    text = "**Alphabet Inc.**\n**reported** sales.\n**Microsoft Corp.**\n\n**reported** sales."
+    assert join_suffix_wraps(text) == text.replace("**\n**reported", "** **reported")

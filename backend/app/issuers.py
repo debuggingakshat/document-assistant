@@ -26,18 +26,20 @@ def covered_tickers(text: str) -> set[str]:
 
 
 # A lowercase continuation can qualify the quote or supply the reporting verb.
-_SUFFIX_CONTINUATION = r"(?!(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]+(?:[a-z]|(?i:and)\b))"
+_AFTER_SUFFIX = r"(?i:(?<=\binc\.)|(?<=\bcorp\.))"
+_CONTINUATION = r"(?:\*\*)?(?:[a-z]|(?i:and)\b)"
+_SUFFIX_CONTINUATION = rf"(?!{_AFTER_SUFFIX}[ \t]+{_CONTINUATION})"
 CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
 QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
 
 _SUFFIX_WRAP = re.compile(
-    r"(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]*\r?\n[ \t]*(?=[a-z]|(?i:and)\b)"
+    rf"{_AFTER_SUFFIX}(\*\*)?[ \t]*\r?\n[ \t]*(?={_CONTINUATION})"
 )
 
 
 def join_suffix_wraps(text: str) -> str:
     """Join a single wrapped continuation, preserving paragraph boundaries."""
-    return _SUFFIX_WRAP.sub(" ", text)
+    return _SUFFIX_WRAP.sub(r"\1 ", text)
 
 
 _PARTNER_NAME = (
