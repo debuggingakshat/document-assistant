@@ -132,17 +132,16 @@ def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
     from app.grounding.evidence import states_evidence_gap
 
     for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
-        gap = states_evidence_gap(sentence.replace("**", ""))
-        if "?" in sentence or not gap:
-            yield sentence, "?" in sentence
+        if "?" in sentence:
+            yield sentence, True
             continue
-        # Keep citations local. An unnamed fragment may still be part of the gap.
+        # Separate named claims before matching topics and markers to issuers.
         clauses = re.split(r",?\s+(?:but|whereas|while)\s+", sentence, flags=re.IGNORECASE)
         if len(clauses) == 2 and all(covered_tickers(clause) for clause in clauses):
             for clause in clauses:
                 yield clause, states_evidence_gap(clause.replace("**", ""))
         else:
-            yield sentence, True
+            yield sentence, states_evidence_gap(sentence.replace("**", ""))
 
 
 def comparison_gaps(

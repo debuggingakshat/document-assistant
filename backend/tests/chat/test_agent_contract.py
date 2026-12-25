@@ -627,6 +627,11 @@ def test_uncited_comparison_abstention_keeps_original_message():
     ("Apple reported capex", "NVDA"),
     ("NVIDIA reported capex", "AAPL"),
     ("Apple and NVIDIA reported capex", None),
+    ("Apple reported capex while NVIDIA reported capex", "AAPL"),
+    ("Apple reported capex [^1], while NVIDIA reported revenue [^2]", "NVDA"),
+    ("Apple reported revenue [^1], but NVIDIA reported capex [^2]", "AAPL"),
+    ("Apple reported capex [^2] whereas NVIDIA reported capex [^1]", "both"),
+    ("Apple reported capex [^1] while NVIDIA reported capex [^2]", None),
     ("Apple reported capex, but NVIDIA capex was not disclosed", "both"),
     ("Did Apple report capex [^1] while NVIDIA capex was not disclosed?", "both"),
     ("Apple reported capex [^2], but NVIDIA capex was not disclosed", "both"),
@@ -646,7 +651,7 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
         retriever=Mock(), question="Compare Apple and NVIDIA capex.", initial_passages=passages
     )
     draft = GroundedAnswer(
-        answer=f"{claim} [^1][^2].",
+        answer=f"{claim}." if "[^1]" in claim and "[^2]" in claim else f"{claim} [^1][^2].",
         citations=[
             CitationItem(
                 chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=p.fiscal_year,
