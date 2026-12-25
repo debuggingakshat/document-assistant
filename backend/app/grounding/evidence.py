@@ -82,11 +82,20 @@ def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) 
 
 
 _AMOUNT = re.compile(
-    r"(?<![\d.,])(?P<currency>[$€£¥])?\s*(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
-    r"(?:\s*(?P<unit>%|(?:million|billion|trillion|bps|[mbt])\b))?",
+    r"(?<![\d.,])(?P<open>\([ \t]*)?(?P<sign>[-−])?"
+    r"(?P<currency>[$€£¥][ \t]*)?(?P<inner>[-−])?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+    r"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:million|billion|trillion|bps|[mbt])\b))?"
+    r"(?P<end_paren>[ \t]*\))?",
     re.IGNORECASE,
 )
 _SCALE = {"m": "million", "b": "billion", "t": "trillion"}
+
+
+def _signed_number(match: re.Match[str]) -> str:
+    # Accounting statements use both (12)% and (12%) for negative percentages.
+    parenthesized = match["open"] and (match["close"] or match["end_paren"])
+    number = match["number"].replace(",", "")
+    return "-" + number if match["sign"] or match["inner"] or parenthesized else number
 
 
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str]]:
@@ -99,7 +108,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str]]:
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
-        values.append((number.replace(",", ""), _SCALE.get(unit, unit)))
+        values.append((_signed_number(match), _SCALE.get(unit, unit)))
     return values
 
 
@@ -186,7 +195,7 @@ def _matches_column(
 
 
 _FLAT_CELL = re.compile(
-    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?"
+    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = " + _AMOUNT.pattern, re.IGNORECASE
 )
 _FLAT_HEADING = re.compile(
     r"(?:^|(?<=\n)|(?<=\. ))([^\n.=]+?)(?:, 20\d\d = \.|:[ \t]*\n)"
@@ -200,10 +209,14 @@ def _matches_flattened(
     if not cells:
         return True
     for cell in cells:
-        label, period, value, suffix = cell.groups()
-        if value.replace(",", "") != number or (year and year != period):
+        label, period = cell.group(1, 2)
+        if _signed_number(cell) != number or (year and year != period):
             continue
-        if (suffix or "") != (unit if unit in {"%", "bps"} else ""):
+        suffix = (cell["unit"] or "").lower()
+        if suffix in {"%", "bps"} or unit in {"%", "bps"}:
+            if suffix != unit:
+                continue
+        elif suffix and _SCALE.get(suffix, suffix) != unit:
             continue
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)

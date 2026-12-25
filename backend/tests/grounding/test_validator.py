@@ -1003,3 +1003,59 @@ def test_segment_measure_requires_local_support(ticker, segment, template, valid
     answer.citations[0].ticker = ticker
     answer.answer = f"FY2024 {segment} operating income was $100 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("source,claim,valid", [
+    ("−$100", "$100", False),
+    ("$100", "-$100", False),
+    ("($100)", "$100", False),
+    ("$100", "($100)", False),
+    ("($100)", "−$100", True),
+    ("$-100", "-$100", True),
+    ("$100", "$-100", False),
+    ("(12)%", "12%", False),
+    ("(12)%", "-12%", True),
+    ("(12%)", "12%", False),
+    ("−12.5%", "12.5%", False),
+    ("-25 bps", "25 bps", False),
+    ("($1,250 million)", "-$1,250 million", True),
+])
+def test_claim_must_preserve_source_sign(source, claim, valid):
+    passage = _make_passage(text=f"Change was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Change was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("text", [
+    "Operating income, 2024 = ($100). Operating income, 2023 = $100.",
+    "| Item | 2024 | 2023 |\n| Operating income | ($100) | $100 |",
+])
+@pytest.mark.parametrize("year,value,valid", [
+    (2024, "$100", False), (2024, "-$100", True),
+    (2023, "$100", True), (2023, "-$100", False),
+])
+def test_same_magnitude_opposite_signs_across_years(text, year, value, valid):
+    passage = _make_passage(text=text)
+    answer = _quote(passage, text)
+    answer.answer = f"Operating income was {value} in FY{year} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("claim,valid", [
+    ("- $100", True),
+    ("- −$100", False),
+])
+def test_bullet_is_not_an_accounting_sign(claim, valid):
+    passage = _make_passage(text="Change was $100.")
+    answer = _quote(passage, passage.text)
+    answer.answer = claim + " [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("value,valid", [("-12%", True), ("12%", False)])
+def test_flattened_percentage_sign_is_specific_to_year(value, valid):
+    passage = _make_passage(text="Operating margin, 2024 = (12)%. Operating margin, 2023 = 12%.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"FY2024 operating margin was {value} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
