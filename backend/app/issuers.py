@@ -26,7 +26,7 @@ def covered_tickers(text: str) -> set[str]:
 
 
 _COUNTERPARTY = re.compile(
-    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+\w+",
+    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+(\w+)",
     re.IGNORECASE,
 )
 _NEXT_PARTNER = re.compile(
@@ -35,16 +35,31 @@ _NEXT_PARTNER = re.compile(
 )
 
 
+def _partner_list_end(text: str, start: int) -> int:
+    while item := _NEXT_PARTNER.match(text, start):
+        if not covered_tickers(item[1]):
+            break
+        start = item.end()
+    return start
+
+
+def terminal_partner_reporter(text: str) -> str | None:
+    """Allow a sole filing only for an unambiguous trailing partner list."""
+    partner = _COUNTERPARTY.search(text)
+    if not partner or not covered_tickers(partner[1]):
+        return None
+    end = _partner_list_end(text, partner.end())
+    if text[end:].strip().removesuffix(".").strip():
+        return None
+    reporters = covered_tickers(text[:partner.start()])
+    return next(iter(reporters)) if len(reporters) == 1 else None
+
+
 def reporting_issuers(text: str) -> set[str]:
     parts = []
     start = 0
     for partner in _COUNTERPARTY.finditer(text):
         parts.append(text[start:partner.start()])
-        start = partner.end()
-        # A following reporting verb starts another claim, not another list item.
-        while item := _NEXT_PARTNER.match(text, start):
-            if not covered_tickers(item[1]):
-                break
-            start = item.end()
+        start = _partner_list_end(text, partner.end())
     parts.append(text[start:])
     return covered_tickers(" ".join(parts))

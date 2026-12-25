@@ -2117,3 +2117,18 @@ def test_partner_claim_requires_full_statement_in_reporting_filing(claim, source
     answer.answer = f"{claim[:-1]} [^1]."
     result = GroundingValidator().validate(answer, [passage], phase="publication")
     assert result.is_valid is valid
+
+
+@pytest.mark.parametrize("claim", [
+    "Apple reported purchases from NVIDIA, which reported higher revenue.",
+    "Apple reported a partnership with NVIDIA, whose sales grew.",
+    "Apple reported contracts with NVIDIA and Amazon, which disclosed higher capex.",
+    "Apple reported purchases from NVIDIA’s subsidiary.",
+])
+def test_partner_exception_stops_at_ambiguous_or_additional_claims(claim):
+    passage = _make_passage(text=claim)
+    answer = _quote(passage, claim)
+    answer.answer = f"{claim[:-1]} [^1]."
+    result = GroundingValidator().validate(answer, [passage], phase="publication")
+    assert not result.is_valid
+    assert result.failure_reason == "inline"

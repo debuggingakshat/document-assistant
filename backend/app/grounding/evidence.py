@@ -8,7 +8,7 @@ from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
-from app.issuers import covered_tickers, reporting_issuers
+from app.issuers import covered_tickers, terminal_partner_reporter
 from app.retrieval.models import RetrievedPassage
 
 FIGURE_ERROR = "A reported figure lacks support in its cited excerpt."
@@ -1008,15 +1008,15 @@ def evidence_errors(
             causal_markers.update(labels)
         issuers = covered_tickers(statement)
         if len(issuers) > 1:
-            reporters = reporting_issuers(plain)
+            reporter = terminal_partner_reporter(plain)
             # A partner's filing is unnecessary only for a complete statement
             # quoted from the sole reporting issuer, never a cropped substring.
-            if len(reporters) == 1 and any(
+            if reporter and any(
                 _quotes_statement(plain, c, passages)
                 for c in verified
-                if c.citation_label in labels and c.ticker.upper() in reporters
+                if c.citation_label in labels and c.ticker.upper() == reporter
             ):
-                issuers = reporters
+                issuers = {reporter}
         if (
             issuers
             and re.fullmatch(

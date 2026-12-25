@@ -62,7 +62,7 @@ A Markdown year header can include a parenthesized rate, currency code or scale,
 
 ## Partner mentions in filing statements
 
-A sole reporting issuer can support a statement mentioning its partners when the complete sentence matches both its verified excerpt and the original passage under sentence normalization. Paraphrases and joint reporting claims retain the ordinary issuer checks. The partner mention gives no comparison credit for the partner’s own activity.
+A sole reporting issuer can support a statement ending in a recognized partner name or list when the complete sentence matches both its verified excerpt and the original passage under sentence normalization. Possessives, trailing clauses, paraphrases and joint reporting claims retain the ordinary issuer checks. The partner mention gives no comparison credit for the partner’s own activity.
 
 ## Missing inline evidence
 
