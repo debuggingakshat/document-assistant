@@ -129,7 +129,7 @@ def _group_filings(question: str) -> set[int]:
 
 
 def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
-    from app.grounding.evidence import states_evidence_gap
+    from app.grounding.evidence import states_evidence_gap, valid_label
 
     for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
         if "?" in sentence:
@@ -137,6 +137,11 @@ def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
             continue
         # Separate named claims before matching topics and markers to issuers.
         clauses = re.split(r",?\s+(?:but|whereas|while)\s+", sentence, flags=re.IGNORECASE)
+        if len(clauses) == 1:
+            # A local citation distinguishes separate claims from a shared subject.
+            boundary = re.search(r"(\[\^[0-9]{1,10}\]),?\s+and\s+", sentence, re.IGNORECASE)
+            if boundary and valid_label(boundary[1]):
+                clauses = [sentence[:boundary.end(1)], sentence[boundary.end():]]
         if len(clauses) == 2 and all(covered_tickers(clause) for clause in clauses):
             for clause in clauses:
                 yield clause, states_evidence_gap(clause.replace("**", ""))
