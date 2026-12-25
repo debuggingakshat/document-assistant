@@ -1348,3 +1348,42 @@ def test_currency_matches_selected_row_and_year(table, amount, valid):
     answer = _quote(passage, table)
     answer.answer = f"Revenue was {amount} in FY2024 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("EUR 100", "USD 100", False),
+    ("100 million EUR", "USD 100 million", False),
+    ("100 million EUR", "€100 million", True),
+    ("GBP 100", "£100", True),
+    ("CAD 100", "USD 100", False),
+    ("$100 CAD", "CAD 100", True),
+    ("$100 CAD", "$100 USD", False),
+    ("¥100 JPY", "CNY 100", False),
+    ("$100", "USD 100", False),
+    ("EUR 100 USD", "EUR 100", False),
+    ("JPY 100", "CNY 100", False),
+    ("INR 100", "₹100", True),
+    ("₹100", "USD 100", False),
+    ("approximately USD 100", "USD 100", False),
+    ("USD 100", "100 USD", True),
+    ("EUR 10 to 12 million", "USD 10 to 12 million", False),
+    ("10–12 million EUR", "€10 to €12 million", True),
+    ("(USD 100)", "-100 USD", True),
+    ("| Metric | 2024 |\n| Revenue | CAD 100 |", "USD 100", False),
+    ("Revenue, 2024 = EUR 100.", "USD 100", False),
+])
+def test_currency_codes(source, claim, valid):
+    if "|" not in source and "=" not in source:
+        source = f"Revenue was {source}."
+    passage = _make_passage(text=source)
+    answer = _quote(passage, source)
+    answer.answer = f"Revenue was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("source", ["EUR 100 million", "100 million EUR"])
+def test_excerpt_retains_currency_code(source):
+    passage = _make_passage(text=source)
+    answer = _quote(passage, "100 million")
+    answer.answer = "Revenue was 100 million [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

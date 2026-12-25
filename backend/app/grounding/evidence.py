@@ -83,10 +83,13 @@ def _needs_marker(text: str, issuers: set[str], *, filing: bool, refusal: bool) 
     return figure and ("|" in text or refusal or text.startswith(("- ", "* ", "• ")))
 
 
+_CODE = r"(?:USD|EUR|GBP|JPY|CNY|INR|CAD|AUD|NZD|HKD|SGD|CHF)"
 _AMOUNT = re.compile(
     r"(?<![\d.,])(?P<open>\([ \t]*)?(?P<sign>[-−])?"
-    r"(?P<currency>[$€£¥][ \t]*)?(?P<inner>[-−])?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+    rf"(?P<currency>(?:[$€£¥₹]|\b{_CODE})[ \t]*)?"
+    r"(?P<inner>[-−])?(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
     r"(?P<close>[ \t]*\)(?=%))?(?:\s*(?P<unit>%|(?:million|billion|trillion|bps|[mbt])\b))?"
+    rf"(?:[ \t]+(?P<code>{_CODE})\b(?![ \t]+[-−]?\d))?"
     r"(?P<end_paren>[ \t]*\))?",
     re.IGNORECASE,
 )
@@ -173,7 +176,7 @@ def _ranges(
 ) -> Iterator[tuple[int, int, str, str]]:
     """Bind both endpoints to the same pair, even when only the last has a unit."""
     for left, right in pairwise(amounts):
-        if not (left["currency"] or right["currency"] or left["unit"] or right["unit"]):
+        if not (_currency(left) or _currency(right) or left["unit"] or right["unit"]):
             continue
         join = text[left.end() : right.start()].strip().lower()
         prefix = text[max(0, left.start() - 50) : left.start()].lower().rstrip()
@@ -198,8 +201,8 @@ def _ranges(
         unit = (right["unit"] or left["unit"] or "").lower()
         # A single symbol can cover both endpoints. Keep distinct symbols
         # in order when a source explicitly supplies both.
-        left_currency = (left["currency"] or right["currency"] or "").strip()
-        right_currency = (right["currency"] or "").strip() or left_currency
+        left_currency = _currency(left) or _currency(right)
+        right_currency = _currency(right) or left_currency
         key = f"range:{left_currency}{first}:{right_currency}{last}:{_SCALE.get(unit, unit)}"
         # Keep endpoint restrictions on the pair so neither end can be
         # borrowed from another occurrence with different bounds.
@@ -224,7 +227,16 @@ def _trailing(match: re.Match[str]) -> str | None:
 
 
 def _currency(match: re.Match[str]) -> str:
-    return (match["currency"] or "").strip()
+    raw = (match["currency"] or "").strip().upper()
+    prefix = {"€": "EUR", "£": "GBP", "₹": "INR"}.get(raw, raw)
+    code = (match["code"] or "").upper()
+    if not code or not prefix or prefix == code:
+        return prefix or code
+    if prefix == "$" and code in {"USD", "CAD", "AUD", "NZD", "HKD", "SGD"}:
+        return code
+    if prefix == "¥" and code in {"JPY", "CNY"}:
+        return code
+    return f"{prefix}/{code}"
 
 
 def _compatible_currency(claim: str, source: str) -> bool:
@@ -242,7 +254,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None,
     for index, match in enumerate(matches):
         pair, shared_unit = pairs.get(match.start(), (None, ""))
         unit = (match["unit"] or shared_unit).lower()
-        if claim and not (pair or match["currency"] or unit or "," in match["number"]):
+        if claim and not (pair or _currency(match) or unit or "," in match["number"]):
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
@@ -284,7 +296,7 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
     positions = [
         m.start("number")
         for m in _AMOUNT.finditer(statement)
-        if m["currency"] or m["unit"] or "," in m["number"]
+        if _currency(m) or m["unit"] or "," in m["number"]
     ]
     if len(years) != count:
         return []
@@ -422,7 +434,9 @@ def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
         if (start <= left < end) != (start <= right < end):
             return True
     for m in matches:
-        if start <= m.start() < end:
+        if start <= m.start("number") < end:
+            if m.start() < start or (m["code"] and m.end("code") > end):
+                return True
             if m["unit"] and m.end("unit") > end:
                 return True
             tail = _TRAILING.match(window, m.end())
