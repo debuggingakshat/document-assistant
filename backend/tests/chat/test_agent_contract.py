@@ -685,6 +685,11 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
     ("Apple reported capex [^1] but NVIDIA capex was not disclosed [^2] whereas Amazon reported capex [^3].", ["NVDA"]),
     ("Apple reported capex [^1], NVIDIA reported revenue [^2], and Amazon reported capex [^3].", ["NVDA"]),
     ("Apple, NVIDIA and Amazon reported capex [^1][^2][^3].", []),
+    ("Apple reported revenue [^1] while capex rose [^2].", ["AAPL", "AMZN"]),
+    ("Capex rose [^2] and Apple reported capex [^1].", ["AMZN"]),
+    ("Apple reported capex [^1] but details were not disclosed [^2].", ["AMZN", "NVDA"]),
+    ("Revenue rose [^1] while capex rose [^2].", ["AAPL", "AMZN"]),
+    ("Apple reported capex and revenue [^1].", ["AMZN", "NVDA"]),
     ("Apple reported capex [^1] and sales rose [^1] while NVIDIA reported revenue [^2] and Amazon reported capex [^3].", ["NVDA"]),
     ("Apple reported capex [^1] but details were not disclosed while NVIDIA reported capex [^2] and Amazon reported capex [^3].", []),
     ("Apple reported capex [^1] while revenue rose [^2] and Amazon reported capex [^3].", ["NVDA"]),
@@ -708,3 +713,21 @@ def test_three_issuer_comparison_keeps_topics_and_markers_local(claim, missing):
     assert comparison_gaps("Compare Apple, NVIDIA and Amazon capex.", draft) == [
         f"{ticker} (capital expenditures)" for ticker in missing
     ]
+
+
+def test_rejected_marker_cannot_detach_an_unnamed_clause_from_its_issuer():
+    from app.assistant.coverage import comparison_gaps
+
+    draft = GroundedAnswer(
+        answer="Apple reported sales [^1] while capex rose [^2].",
+        citations=[
+            CitationItem(
+                chunk_id=uuid4(), ticker=ticker, fiscal_year=2024,
+                citation_label=f"[^{index}]", snippet="Reported capex and sales.",
+            )
+            for index, ticker in enumerate(("AAPL", "NVDA"), 1)
+        ],
+    )
+    assert comparison_gaps(
+        "Compare Apple and NVIDIA capex.", draft, verified=draft.citations[1:]
+    ) == ["AAPL (capital expenditures)", "NVDA (capital expenditures)"]

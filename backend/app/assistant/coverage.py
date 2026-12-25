@@ -135,8 +135,8 @@ _CLAIM_BOUNDARY = re.compile(
 )
 
 
-def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
-    from app.grounding.evidence import states_evidence_gap, valid_label
+def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool]]:
+    from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
     for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
         if "?" in sentence:
@@ -155,8 +155,11 @@ def _comparison_parts(text: str) -> Iterator[tuple[str, bool]]:
             start = boundary.end()
         clauses.append(sentence[start:])
         # An unnamed aside must not merge independently attributed claims.
-        # Keep single-subject sentences intact for shared trailing citations.
-        if sum(bool(covered_tickers(clause)) for clause in clauses) >= 2:
+        # A shared trailing citation alone does not establish separate claims.
+        if len(clauses) > 1 and (
+            sum(bool(covered_tickers(clause)) for clause in clauses) >= 2
+            or sum(bool(inline_markers(clause) & labels) for clause in clauses) >= 2
+        ):
             for clause in clauses:
                 yield clause, states_evidence_gap(clause.replace("**", ""))
         else:
@@ -206,7 +209,7 @@ def comparison_gaps(
     by_label = {c.citation_label: c for c in citations}
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
-    for part, unanswered in _comparison_parts(answer.answer):
+    for part, unanswered in _comparison_parts(answer.answer, set(by_label)):
         named = covered_tickers(part)
         local_years = {}
         for marker in inline_markers(part):
