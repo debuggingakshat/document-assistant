@@ -74,6 +74,29 @@ def comparison_fixture(tickers):
     return rows, GroundedAnswer(answer=" ".join(claims), citations=citations)
 
 
+def breakdown_fixture(case):
+    categories = {
+        1: ["iPhone", "Services", "Mac", "iPad", "Wearables"],
+        2: ["Amazon Web Services", "North America", "International"],
+        5: [
+            "Google Search & other",
+            "YouTube advertising",
+            "Google Network",
+            "Google subscriptions, platforms, and devices",
+            "Google Cloud",
+        ],
+    }[case.number]
+    rows, answer = comparison_fixture([case.expected_ticker] * len(categories))
+    claims = []
+    for category, row, citation in zip(categories, rows, answer.citations, strict=True):
+        metric = "operating income and margin" if case.number == 2 else "revenue"
+        text = f"{category} {metric} increased."
+        row.text = row.full_context_text = citation.snippet = text
+        claims.append(f"{text[:-1]} {citation.citation_label}.")
+    answer.answer = " ".join(claims)
+    return rows, answer
+
+
 def group_fixture(number):
     tickers = ["AAPL", "AMZN", "GOOGL", "MSFT", "NVDA"]
     years = [2021, 2025] if number == 6 else [2025]
@@ -172,6 +195,8 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
         if case.check_refusal:
             passage, answer = causal_fixture()
         rows = [passage]
+        if case.number in (1, 2, 5):
+            rows, answer = breakdown_fixture(case)
         if case.number in (6, 9):
             rows, answer = group_fixture(case.number)
         if case.number == 7:
@@ -362,3 +387,50 @@ def test_safe_abstention_still_passes_chat_grounding_without_citations():
     )
     result = smoke.GroundingValidator().validate(answer, [], requires_evidence=True)
     assert result.is_valid and not result.verified_citations
+
+
+@pytest.mark.parametrize(
+    ("number", "missing"), [(1, "iPhone"), (2, "AWS"), (5, "Google Cloud")]
+)
+async def test_company_total_does_not_answer_breakdown(providers, number, missing):
+    retriever, agent = providers
+    case = smoke.QUESTIONS[number - 1]
+    passage, answer = fixture_answer(case.expected_ticker)
+    retriever.retrieve_async.return_value = [passage]
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        case, retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["citations"] == 1
+    assert not result["passed"]
+    assert missing in result["coverage_gaps"][0]
+
+
+@pytest.mark.parametrize("location", ["claim", "excerpt", "other issuer"])
+def test_segment_needs_matching_claim_and_source(location):
+    _, answer = comparison_fixture(["AAPL", "AAPL"])
+    answer.answer = "iPhone sales grew [^1]. Mac sales fell [^2]."
+    answer.citations[0].snippet = "iPhone sales grew."
+    answer.citations[1].snippet = "Mac sales fell."
+    query = "Compare Apple iPhone and Mac sales."
+    assert not smoke.comparison_gaps(query, answer)
+    if location == "claim":
+        answer.answer = "iPhone sales grew [^1]. Sales fell [^2]."
+    elif location == "excerpt":
+        answer.citations[1].snippet = "Total sales fell."
+    else:
+        answer.citations[1].ticker = "AMZN"
+    assert smoke.comparison_gaps(query, answer) == ["AAPL (Mac)"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "What was Apple's iPhone revenue?",
+        "How does Apple describe iPhone and Mac security?",
+        "Compare Apple and Amazon revenue.",
+    ],
+)
+def test_breakdowns_do_not_expand_unrelated_requests(query):
+    _, answer = comparison_fixture(["AAPL", "AMZN"])
+    assert not smoke.comparison_gaps(query, answer)

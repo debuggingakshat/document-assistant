@@ -20,6 +20,42 @@ _TOPICS = {
 }
 
 
+_BREAKDOWNS = {
+    "AAPL": {
+        "iPhone": "iPhone",
+        "Services": "Services",
+        "Mac": "Macs?",
+        "iPad": "iPads?",
+        "Wearables": "Wearables",
+    },
+    "AMZN": {
+        "AWS": "AWS|Amazon Web Services",
+        "North America": "North America",
+        "International": "International",
+    },
+    "GOOGL": {
+        "Google Search": "Google Search",
+        "YouTube ads": "YouTube (?:ads|advertising)",
+        "Google Network": "Google Network",
+        "subscriptions, platforms and devices": r"subscriptions[\s,/]+platforms[\s,/]+(?:and )?devices",
+        "Google Cloud": "Google Cloud",
+    },
+}
+
+
+def _breakdown_topics(question: str, issuer: str) -> dict[str, re.Pattern[str]]:
+    if not re.search(
+        r"\b(?:revenues?|sales|operating income|margins?)\b", question, re.IGNORECASE
+    ):
+        return {}
+    requested = {}
+    for name, aliases in _BREAKDOWNS.get(issuer, {}).items():
+        pattern = re.compile(rf"\b(?:{aliases})\b", re.IGNORECASE)
+        if pattern.search(question):
+            requested[name] = pattern
+    return requested if len(requested) >= 2 else {}
+
+
 _LANGUAGE = re.compile(r"\b(?:wording|language|tone|warnings?)\b", re.IGNORECASE)
 _CHANGE = re.compile(
     r"\b(?:more urgent|less urgent|stronger|weaker|strengthened|softened|"
@@ -77,11 +113,18 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     issuers = COVERED_TICKERS if group else covered_tickers(question)
     filings = _group_filings(question) if group else set()
     urgency = asks_about_urgency(question)
-    if (len(issuers) < 2 and not urgency) or not answer.citations:
+    if not issuers or not answer.citations:
         return []
-    topics = {
-        name: pattern for name, pattern in _TOPICS.items() if pattern.search(question)
-    }
+    if len(issuers) == 1 and not urgency:
+        topics = _breakdown_topics(question, next(iter(issuers)))
+        if not topics:
+            return []
+    else:
+        topics = {
+            name: pattern
+            for name, pattern in _TOPICS.items()
+            if pattern.search(question)
+        }
     by_label = {c.citation_label: c for c in answer.citations}
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}

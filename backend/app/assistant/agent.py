@@ -159,7 +159,7 @@ def create_document_agent(
                 "For each issuer, state how the warning changed in urgency or stayed similar. "
                 "Cite two distinct filing years together on that conclusion. Do not infer a trend without support. "
                 if asks_about_urgency(deps.question)
-                else "Cite each requested measure separately. Exclude unrelated costs. "
+                else "Cite each requested category or measure separately. Exclude unrelated facts. "
             )
             if asks_for_full_group(deps.question):
                 guidance += "Check all five issuers. Cite the requested filings for each supported claim. "

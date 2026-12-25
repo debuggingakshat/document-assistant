@@ -461,7 +461,8 @@ def test_unknown_verification_reason_fails_closed(code):
 
 
 @pytest.mark.anyio
-async def test_full_group_missing_issuers_stay_partial_after_one_retry():
+@pytest.mark.parametrize("breakdown", [False, True])
+async def test_missing_comparison_evidence_stays_partial_after_one_retry(breakdown):
     p = source("Apple reported geographic revenue in Europe.")
     p.fiscal_year = 2025
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
@@ -489,16 +490,22 @@ async def test_full_group_missing_issuers_stay_partial_after_one_retry():
 
     result, model = await orchestrator._run_agent_with_failover(
         create_document_agent(model=FunctionModel(reply)),
-        "For each company, summarize geographic revenue in the latest 10-K.",
+        "Compare Apple iPhone and Services revenue."
+        if breakdown
+        else "For each company, summarize geographic revenue in the latest 10-K.",
         deps,
     )
     answer, validation, _ = orchestrator._prepare_answer(
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert validation.is_valid and len(calls) == 2
-    assert "Check all five issuers" in calls[1]
     assert not answer.has_sufficient_evidence
     gaps = answer.answer.split("Partial coverage")[1]
+    if breakdown:
+        assert "AAPL (Services, iPhone)" in calls[1]
+        assert "AAPL (Services, iPhone)" in gaps
+        return
+    assert "Check all five issuers" in calls[1]
     assert "AAPL" not in gaps
     for ticker in ("MSFT", "GOOGL", "AMZN", "NVDA"):
         assert f"{ticker} (FY2025 filing evidence)" in gaps
