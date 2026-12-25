@@ -90,7 +90,8 @@ def breakdown_fixture(case):
     claims = []
     for category, row, citation in zip(categories, rows, answer.citations, strict=True):
         metric = "operating income and margin" if case.number == 2 else "revenue"
-        text = f"{category} {metric} increased."
+        row.fiscal_year = citation.fiscal_year = 2025
+        text = f"{category} {metric} increased from FY2021 to FY2025."
         row.text = row.full_context_text = citation.snippet = text
         claims.append(f"{text[:-1]} {citation.citation_label}.")
     answer.answer = " ".join(claims)
@@ -534,3 +535,83 @@ def test_chat_marks_missing_disclosure_year_partial(number):
     assert result.is_valid and len(published.citations) == 2
     assert not published.has_sufficient_evidence
     assert "Partial coverage" in published.answer and "FY2021" in published.answer
+
+
+@pytest.mark.parametrize("number", [1, 2, 5])
+async def test_single_period_breakdown_fails_historical_brief(providers, number):
+    retriever, agent = providers
+    case = smoke.QUESTIONS[number - 1]
+    rows, answer = breakdown_fixture(case)
+    answer.answer = answer.answer.replace("FY2021 to ", "")
+    retriever.retrieve_async.return_value = rows
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        case, retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["citations"] == len(rows)
+    assert not result["passed"]
+    assert result["coverage_gaps"]
+
+
+@pytest.mark.parametrize("side", ["claim", "source"])
+def test_period_support_is_specific_to_each_product(side):
+    query = "Compare Apple's FY2023–FY2025 iPhone and Mac sales."
+    _, answer = comparison_fixture(["AAPL", "AAPL"])
+    for c, product in zip(answer.citations, ("iPhone", "Mac"), strict=True):
+        c.fiscal_year = 2025
+        c.snippet = f"{product} sales grew from FY2023 to FY2025."
+    answer.answer = "iPhone sales grew from FY2023 to FY2025 [^1]. Mac sales grew from FY2023 to FY2025 [^2]."
+    assert not smoke.comparison_gaps(query, answer)
+    if side == "claim":
+        answer.answer = answer.answer.replace(
+            "Mac sales grew from FY2023", "Mac sales grew from FY2024"
+        )
+    else:
+        answer.citations[1].snippet = "Mac sales grew from FY2024 to FY2025."
+    assert smoke.comparison_gaps(query, answer) == ["AAPL (Mac FY2023)"]
+
+
+def test_separate_filings_can_support_each_category_over_time():
+    _, answer = comparison_fixture(["AAPL"] * 4)
+    claims = []
+    for i, citation in enumerate(answer.citations):
+        product = ("Mac", "iPhone")[i % 2]
+        citation.fiscal_year = 2021 if i < 2 else 2025
+        citation.snippet = f"{product} sales grew."
+        claims.append(
+            f"FY{citation.fiscal_year} {product} sales grew {citation.citation_label}."
+        )
+    answer.answer = " ".join(claims)
+    query = "Compare Apple iPhone and Mac sales from 2021 through 2025."
+    assert not smoke.comparison_gaps(query, answer)
+    answer.citations[-1].snippet = "iPhone sales grew in FY2024."
+    assert smoke.comparison_gaps(query, answer) == ["AAPL (iPhone FY2025)"]
+
+
+def test_open_trend_needs_two_distinct_years_per_category():
+    case = smoke.QUESTIONS[4]
+    _, answer = breakdown_fixture(case)
+    answer.answer = answer.answer.replace("FY2021", "FY2025", 1)
+    assert smoke.comparison_gaps(case.query, answer) == [
+        "GOOGL (Google Search across two cited years)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("number", "missing"), [(1, "iPhone FY2021"), (2, "AWS FY2021")]
+)
+def test_chat_keeps_citations_and_names_missing_period(number, missing):
+    from app.assistant.agent import DocumentAgentDeps
+    from app.chat.orchestrator import _prepare_answer
+
+    case = smoke.QUESTIONS[number - 1]
+    rows, answer = breakdown_fixture(case)
+    answer.answer = answer.answer.replace("from FY2021 to ", "in ", 1)
+    deps = DocumentAgentDeps(retriever=MagicMock(), initial_passages=rows)
+    deps.question = case.query
+    published, result, _ = _prepare_answer(
+        answer, smoke.GroundingValidator(), deps, True, "test", None
+    )
+    assert result.is_valid and len(published.citations) == len(rows)
+    assert not published.has_sufficient_evidence
+    assert missing in published.answer.split("Partial coverage")[1]

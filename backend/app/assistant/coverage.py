@@ -63,6 +63,23 @@ _FILING_SPAN = re.compile(
 )
 
 
+_PERIOD = re.compile(r"(?<![\w$.,^])(?:FY\s*)?(20\d{2})\b(?!,\d{3})", re.IGNORECASE)
+
+
+def _period_gaps(periods: dict[str, set[str]], endpoints: set[str]) -> set[str]:
+    if endpoints:
+        return {
+            f"{name} FY{year}"
+            for name, supported in periods.items()
+            for year in endpoints - supported
+        }
+    return {
+        f"{name} across two cited years"
+        for name, supported in periods.items()
+        if len(supported) < 2
+    }
+
+
 def _requested_topics(
     question: str, labels: dict[str, str]
 ) -> dict[str, re.Pattern[str]]:
@@ -135,6 +152,8 @@ def _group_filings(question: str) -> set[int]:
 def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     from app.grounding.evidence import inline_markers
 
+    periods: dict[str, set[str]] = {}
+    endpoints: set[str] = set()
     group = asks_for_full_group(question)
     issuers = COVERED_TICKERS if group else covered_tickers(question)
     filings = _group_filings(question) if group else set()
@@ -154,6 +173,10 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
                 filings = {int(year) for year in span.groups()}
         if not topics:
             return []
+        if not filings and (span or re.search(r"\btrends?\b", question, re.IGNORECASE)):
+            periods = {name: set() for name in topics}
+            if span:
+                endpoints = set(span.groups())
     else:
         topics = {
             name: pattern
@@ -187,6 +210,14 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
                 if pattern.search(part) and pattern.search(citation.snippet)
             }
             seen.update(matches)
+            if periods and matches:
+                # A later filing may contain several historical comparison columns.
+                source_years = set(_PERIOD.findall(citation.snippet))
+                if not source_years:
+                    source_years.add(str(citation.fiscal_year))
+                claimed = _PERIOD.findall(part)
+                for name in matches:
+                    periods[name].update(source_years.intersection(claimed))
             if citation.fiscal_year in filings and (group or matches):
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
         if (
@@ -199,14 +230,17 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
             and _CHANGE.search(part)
         ):
             named = covered_tickers(part)
-            for issuer, periods in local_years.items():
-                if len(periods) >= 2 and (not named or issuer in named):
+            for issuer, filing_years in local_years.items():
+                if len(filing_years) >= 2 and (not named or issuer in named):
                     covered[issuer].add("urgency comparison")
     required = set(topics) | {f"FY{year} filing evidence" for year in filings}
-    if urgency:
+    if periods:
+        gaps = sorted(_period_gaps(periods, endpoints))
+        return [f"{next(iter(issuers))} ({', '.join(gaps)})"] if gaps else []
+    elif urgency:
         required.update({"two filing years", "urgency comparison"})
-        for issuer, periods in years.items():
-            if len(periods) >= 2:
+        for issuer, filing_years in years.items():
+            if len(filing_years) >= 2:
                 covered[issuer].add("two filing years")
     elif not required:
         required.add("filing evidence")
