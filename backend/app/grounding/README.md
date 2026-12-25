@@ -13,6 +13,8 @@ In strict mode an error replaces the draft with a withholding message. The publi
 
 ## Diagnosing rejected citations
 
+The existing draft retry receives one hint per distinct correction. Excerpt hints distinguish empty quotes, missing text, incomplete words or figures, lost qualifications and missing table context. Only validated marker labels appear in hints. Repeated definitions still count separately in diagnostics. Publication rechecks the revised answer against the same rules.
+
 Look for the structured event `citation_rejected`. A `draft` event can precede a successful correction. Use `publication` to identify final rejections, and `offline` for standalone validator checks. The phase identifies the caller, even when a local test simulates publication. Each event reports the number of verified citations and counts the first failed check for each rejected definition. Two definitions with the same label count twice. A single answer can therefore have several failures.
 
 | Reason | Check |

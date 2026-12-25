@@ -310,6 +310,8 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
     [
         ("fiscal_year", 2023, "filing year"),
         ("snippet", "Untrusted invented text", "continuous excerpt"),
+        ("snippet", "manufacture", "complete words"),
+        ("snippet", "...", "source words"),
         ("ticker", "Untrusted", "issuer"),
     ],
 )

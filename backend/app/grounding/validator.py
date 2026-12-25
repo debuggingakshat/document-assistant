@@ -25,6 +25,14 @@ from app.retrieval.table_units import cell_scale
 
 logger = get_logger(__name__)
 
+_EXCERPT_HINTS = {
+    "empty_excerpt": "check source words are present, not just punctuation.",
+    "excerpt_not_found": "check continuous excerpt against the exact chunk.",
+    "excerpt_boundary": "check complete words and figures, including signs, currency and percentages.",
+    "cropped_qualification": "restore qualifying language around the claim, including estimates or forecasts.",
+    "missing_table_context": "include the local table heading, units and year header through the cited row.",
+}
+
 WITHHELD_ANSWER = (
     "I could not verify this answer against the retrieved filings. "
     "Please try a narrower question or specify the company and fiscal year."
@@ -191,17 +199,20 @@ class GroundingValidator:
         for cit in answer.citations:
             label = cit.citation_label
             if not valid_label(label):
+                hints.append("Use a positive integer label like [^1] in both the answer and citation item.")
                 errors.append("Invalid citation label.")
                 failures["invalid_label"] += 1
                 invalid.append(cit)
                 continue
             if counts[label] > 1:
                 errors.append(f"Duplicate citation definition for {label}.")
+                hints.append(f"{label}: keep one definition per label. Give distinct sources distinct markers.")
                 failures["duplicate_label"] += 1
                 invalid.append(cit)
                 continue
             if label not in markers:
                 errors.append(f"Unused citation definition for {label}.")
+                hints.append(f"{label}: remove the unused definition or cite it beside the claim it supports.")
                 failures["unused_label"] += 1
                 invalid.append(cit)
                 continue
@@ -238,7 +249,7 @@ class GroundingValidator:
             cit = _table_excerpt(passage, cit)
             failure = _quote_failure(passage.text, cit.snippet)
             if failure:
-                hints.append(f"{label}: check continuous excerpt against the exact chunk.")
+                hints.append(f"{label}: {_EXCERPT_HINTS[failure]}")
                 errors.append(
                     f"Citation {cit.citation_label} snippet does not match the cited chunk."
                 )
@@ -290,7 +301,7 @@ class GroundingValidator:
             verified_citations=verified,
             invalid_citations=invalid,
             errors=errors,
-            correction_hints=hints,
+            correction_hints=list(dict.fromkeys(hints)),
             citation_failures=dict(failures),
             failure_reason=reason,
             sanitized_answer=sanitized_text,

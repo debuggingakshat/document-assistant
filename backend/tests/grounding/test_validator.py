@@ -1880,6 +1880,21 @@ def test_citation_diagnostics_are_fixed_and_private(change, reason, monkeypatch)
     answer = _quote(passage, "Private about $100 million.")
     answer.citations[0] = answer.citations[0].model_copy(update=change)
     result = GroundingValidator().validate(answer, [passage])
+    expected = {
+        "invalid_label": "positive integer",
+        "unused_label": "remove the unused",
+        "unknown_chunk": "chunk ID",
+        "issuer_mismatch": "issuer",
+        "filing_year_mismatch": "filing year",
+        "empty_excerpt": "source words",
+        "excerpt_not_found": "continuous excerpt",
+        "excerpt_boundary": "complete words",
+        "cropped_qualification": "qualifying language",
+        "missing_table_context": "table heading",
+    }
+    assert len(result.correction_hints) == 1
+    assert expected[reason] in result.correction_hints[0]
+    assert "private" not in result.correction_hints[0].lower()
     assert result.citation_failures == {reason: 1}
     assert result.failure_reason == "citation"
     assert result.sanitized_answer == validator.WITHHOLDING_MESSAGES["citation"]
@@ -1896,5 +1911,8 @@ def test_rejections_count_each_definition_once():
     item = answer.citations[0]
     answer.citations.extend([item, item.model_copy(update={"citation_label": "[^2]"})])
     result = GroundingValidator().validate(answer, [passage])
+    assert len(result.correction_hints) == 2
+    assert "[^1]" in result.correction_hints[0]
+    assert "one definition" in result.correction_hints[0]
     assert result.citation_failures == {"duplicate_label": 2, "unused_label": 1}
     assert sum(result.citation_failures.values()) == len(result.invalid_citations)
