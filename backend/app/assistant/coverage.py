@@ -144,8 +144,15 @@ _ISSUER_REFERENCE = re.compile(
 def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
-    for sentence in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
+    previous: set[str] = set()
+    for sentence in re.split(r"(\n+)|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", text):
+        if not sentence:
+            continue
+        if sentence.startswith("\n"):
+            previous = set()
+            continue
         if "?" in sentence:
+            previous = set()
             yield sentence, True, covered_tickers(sentence)
             continue
         # Contrast words separate claims. A comma or "and" needs a preceding
@@ -162,21 +169,23 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         clauses.append(sentence[start:])
         # An unnamed aside must not merge independently attributed claims.
         # A shared trailing citation alone does not establish separate claims.
-        if len(clauses) > 1 and (
+        if len(clauses) > 1 and not (
             sum(bool(covered_tickers(clause)) for clause in clauses) >= 2
             or sum(bool(inline_markers(clause) & labels) for clause in clauses) >= 2
         ):
-            previous: set[str] = set()
-            for clause in clauses:
-                plain = clause.replace("**", "").strip()
-                named = covered_tickers(plain)
-                # A marker cannot silently change the subject of a direct reference.
-                if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
-                    named = previous
-                yield clause, states_evidence_gap(plain), named
-                previous = named
-        else:
-            yield sentence, states_evidence_gap(sentence.replace("**", "")), covered_tickers(sentence)
+            clauses = [sentence]
+        subjects: set[str] = set()
+        for clause in clauses:
+            plain = clause.replace("**", "").strip()
+            named = covered_tickers(plain)
+            if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
+                named = previous
+            yield clause, states_evidence_gap(plain), named
+            subjects.update(named)
+            previous = named
+        if len(subjects) > 1:
+            previous = set()
+
 
 
 def comparison_gaps(
