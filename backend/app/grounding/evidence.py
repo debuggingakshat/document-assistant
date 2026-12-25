@@ -258,7 +258,9 @@ def _compatible_currency(claim: str, source: str) -> bool:
     return not claim or not source or claim == source
 
 
-_TABLE_SCALE = re.compile(r"\bin (thousands|millions|billions|trillions)\b", re.IGNORECASE)
+_TABLE_SCALE = re.compile(
+    r"\bin (thousands|millions|billions|trillions)\b", re.IGNORECASE
+)
 
 
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
@@ -342,8 +344,15 @@ def _table_currency(label: str, fallback: str = "") -> str:
     return "/".join(sorted(codes))
 
 
+_TABLE_RATE = re.compile(
+    rf"(?:\bin\s+|\(\s*)(%|{_RATE_PATTERN})(?=\s*(?:\)|:|$))",
+    re.IGNORECASE,
+)
+
+
 def _table_scale(label: str, fallback: str = "") -> str:
     scales = {scale.lower()[:-1] for scale in _TABLE_SCALE.findall(label)}
+    scales.update(_unit(rate) for rate in _TABLE_RATE.findall(label))
     return "/".join(sorted(scales)) if scales else fallback
 
 
@@ -418,6 +427,7 @@ def _matches_column(
                 candidates = [cells[column]]
             if any(
                 _loss_amount(n, cells[0]) == number
+                and not (symbol and unit in _RATE_UNITS)
                 and _compatible_currency(currency, symbol or row_currency)
                 and _compatible_bound(bound, cell_bound)
                 and (
@@ -443,7 +453,7 @@ _FLAT_HEADING = re.compile(
 
 
 def _has_units(label: str) -> bool:
-    return bool(_TABLE_CODE.search(label) or _TABLE_SCALE.search(label))
+    return bool(_TABLE_CODE.search(label) or _table_scale(label))
 
 
 def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
@@ -501,10 +511,9 @@ def _matches_flattened(
         ):
             continue
         suffix = _unit(cell["unit"] or "")
-        if suffix in _RATE_UNITS or unit in _RATE_UNITS:
-            if suffix != unit:
-                continue
-        elif suffix and suffix != unit:
+        if unit in _RATE_UNITS and _currency(cell):
+            continue
+        if suffix and suffix != unit:
             continue
         block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
         headings = _FLAT_HEADING.findall(block)
@@ -631,11 +640,7 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
                 numbers.add(number.removeprefix("-"))
             if not any(
                 (n, unit) in amounts
-                or (
-                    unit not in _RATE_UNITS
-                    and ("|" in quote or _FLAT_CELL.search(quote))
-                    and (n, "") in amounts
-                )
+                or (("|" in quote or _FLAT_CELL.search(quote)) and (n, "") in amounts)
                 for n in numbers
             ):
                 continue
@@ -661,7 +666,9 @@ def _supports_clause(statement: str, quotes: list[str]) -> bool:
 
 
 def scaled_quote(section: str | None, quote: str) -> str:
-    scale = re.search(r"(?:^| · )(In (?:thousands|millions|billions|trillions))$", section or "")
+    scale = re.search(
+        r"(?:^| · )(In (?:thousands|millions|billions|trillions))$", section or ""
+    )
     return f"{scale[1]}\n{quote}" if scale else quote
 
 

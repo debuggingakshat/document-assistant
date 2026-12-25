@@ -1608,3 +1608,35 @@ def test_excerpt_cannot_omit_rate_unit(unit):
     answer = _quote(passage, "Margin rose by 12")
     answer.answer = "Margin rose by 12 [^1]."
     assert GroundingValidator().validate(answer, [passage]).invalid_citations
+
+
+@pytest.mark.parametrize(("table", "expected"), [
+    ("Changes in basis points:\n| Metric | 2024 |\n| Margin | 10 |", "bps"),
+    ("| Metric (bps) | 2024 |\n| Margin | 10 |", "bps"),
+    ("| Metric | 2024 |\n| Margin (%) | 10 |", "%"),
+    ("| Metric | 2024 |\n| Changes (pp) | |\n| Margin | 10 |", "pp"),
+    ("Changes in percentage points:\nMargin, 2024 = 10.", "pp"),
+    ("Margin (percent), 2024 = 10.", "%"),
+    ("Changes in bps:\nMargin (pp), 2024 = 10.", "pp"),
+    ("| Metric (bps) | 2024 |\n| Margin | 10% |", "%"),
+    ("| Metric (bps) | 2023 |\n| Margin | 10 |\n| Metric | 2024 |\n| Margin | 10 |", None),
+    ("Margin, 2024 = 10.", None),
+    ("Changes in bps:\nMargin, 2024 = $10.", None),
+    ("| Metric (bps) | 2024 |\n| Margin | $10 |", None),
+    ("| Metric (bps) (%) | 2024 |\n| Margin | 10 |", None),
+    ("Changes in bps:\nMargin, 2023 = 10.\nChanges in percent:\nMargin, 2024 = 10.", "%"),
+])
+@pytest.mark.parametrize("unit", ["%", "pp", "bps"])
+def test_rate_heading_selected_for_cell(table, expected, unit):
+    passage = _make_passage(text=table)
+    answer = _quote(passage, table)
+    answer.answer = f"Margin was 10 {unit} in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid == (unit == expected)
+
+
+@pytest.mark.parametrize("excerpt", ["Margin, 2024 = 10.", "| Metric | 2024 |\n| Margin | 10 |"])
+def test_rate_caption_must_be_quoted(excerpt):
+    passage = _make_passage(text="Changes in basis points:\n" + excerpt)
+    answer = _quote(passage, excerpt)
+    answer.answer = "Margin was 10 bps in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).invalid_citations

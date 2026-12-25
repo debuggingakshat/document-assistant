@@ -23,7 +23,7 @@ For ranges, the validator compares currency symbols at both endpoints. A single 
 
 ## Rate units
 
-The validator matches percent with %, percentage points with pp, and basis points with bp or bps. It checks the reported number and unit together in prose, ranges and table cells. Use the filing’s original unit even when an equivalent conversion exists. For example, a quotation reporting 100 basis points cannot directly verify a claim stated as 1 percentage point.
+The validator matches percent with %, percentage points with pp, and basis points with bp or bps. It checks the reported number and unit together in prose, ranges and table cells. A bare cell can inherit a rate from a quoted label such as “Margin (%)” or a caption such as “Changes in basis points:”. The cell’s own unit takes precedence. A bare number with no recognized rate heading cannot establish a rate. Use the filing’s original unit even when an equivalent conversion exists. For example, a quotation reporting 100 basis points cannot directly verify a claim stated as 1 percentage point.
 
 ## Scale in tables
 
