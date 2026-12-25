@@ -74,7 +74,7 @@ For unsupported causal claims, the existing retry identifies up to five verified
 
 ## Comparison measures
 
-Coverage checks use the same emphasis handling for the question, claim and verified excerpt. For example, asking for `_capex_` or `capital *expenditures*` still requires capital expenditure evidence. Paired single asterisks can emphasize individual words in a measure. The original answer, markers and excerpts stay unchanged. An identifier such as `annual_capex_estimate` does not establish coverage.
+Coverage checks use the same emphasis handling for the question, claim and verified excerpt. For example, asking for `_capex_` or `capital *expenditures*` still requires capital expenditure evidence. Paired single asterisks can emphasize individual words in a measure. The same formatting rules apply when identifying missing evidence, partner names and references such as “its”. The original answer, markers and excerpts stay unchanged. An identifier such as `annual_capex_estimate` does not establish coverage.
 
 ## Figures across years
 

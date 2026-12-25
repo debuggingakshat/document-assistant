@@ -148,6 +148,13 @@ _ISSUER_REFERENCE = re.compile(
 )
 
 
+def _comparison_text(text: str) -> str:
+    # Only unwrap paired italics at word boundaries, not arithmetic or footnotes.
+    return re.sub(
+        r"(?<![\w\\])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)", r"\1", claim_text(text)
+    )
+
+
 def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
@@ -177,13 +184,13 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         # An unnamed aside must not merge independently attributed claims.
         # A shared trailing citation alone does not establish separate claims.
         if len(clauses) > 1 and not (
-            sum(bool(covered_tickers(claim_text(clause))) for clause in clauses) >= 2
+            sum(bool(covered_tickers(_comparison_text(clause))) for clause in clauses) >= 2
             or sum(bool(inline_markers(clause) & labels) for clause in clauses) >= 2
         ):
             clauses = [sentence]
         subjects: set[str] = set()
         for clause in clauses:
-            plain = claim_text(clause).strip()
+            plain = _comparison_text(clause).strip()
             # A partner can be the only explicit name in a pronoun-led claim.
             named = reporting_issuers(plain)
             if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
@@ -197,14 +204,6 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
             previous = named
         if len(subjects) > 1:
             previous = set()
-
-
-
-def _comparison_text(text: str) -> str:
-    # Only unwrap paired italics at word boundaries, not arithmetic or footnotes.
-    return re.sub(
-        r"(?<![\w\\])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)", r"\1", claim_text(text)
-    )
 
 
 def comparison_gaps(
