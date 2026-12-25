@@ -302,3 +302,100 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
         "Compare Apple and NVIDIA capex",
         GroundedAnswer(answer="Insufficient evidence.", has_sufficient_evidence=False),
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("field", "value", "hint"),
+    [
+        ("fiscal_year", 2023, "filing year"),
+        ("snippet", "Untrusted invented text", "continuous excerpt"),
+        ("ticker", "Untrusted", "issuer"),
+    ],
+)
+async def test_citation_repair_targets_marker_without_echoing_input(field, value, hint):
+    p = source("Apple relies on third-party manufacturers.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        citation = CitationItem(
+            chunk_id=p.chunk_id,
+            ticker=p.ticker,
+            fiscal_year=2024,
+            citation_label="[^1]",
+            snippet=p.text,
+        )
+        if len(calls) == 1:
+            setattr(citation, field, value)
+        draft = GroundedAnswer(
+            answer="Apple relies on third-party manufacturers [^1].",
+            citations=[citation],
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+            ]
+        )
+
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)),
+        "Describe Apple manufacturing.",
+        deps,
+    )
+    _, validation, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert validation.is_valid and len(calls) == 2
+    assert f"[^1]: check {hint}" in deps.correction_prompt
+    assert "Untrusted" not in deps.correction_prompt
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("repair", [True, False])
+async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair):
+    rows = [
+        source("Suppliers could affect manufacturing."),
+        source("Suppliers could severely disrupt manufacturing."),
+    ]
+    rows[0].fiscal_year = 2023
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=rows)
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        claim = "Apple relies on suppliers"
+        if repair and len(calls) == 2:
+            claim = "Apple's supplier warning became more urgent"
+        draft = GroundedAnswer(
+            answer=claim + " [^1][^2].",
+            citations=[
+                CitationItem(
+                    chunk_id=p.chunk_id,
+                    ticker=p.ticker,
+                    fiscal_year=p.fiscal_year,
+                    citation_label=f"[^{i}]",
+                    snippet=p.text,
+                )
+                for i, p in enumerate(rows, 1)
+            ],
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+            ]
+        )
+
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)),
+        "Did Apple's supplier warning become more urgent over time?",
+        deps,
+    )
+    answer, validation, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert validation.is_valid and len(calls) == 2
+    assert "two distinct filing years" in calls[1]
+    assert answer.has_sufficient_evidence is repair
+    assert ("AAPL (urgency comparison)" in answer.answer) is not repair

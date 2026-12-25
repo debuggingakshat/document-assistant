@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 
-from app.assistant.coverage import comparison_gaps
+from app.assistant.coverage import asks_about_urgency, comparison_gaps
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import GroundedAnswer
@@ -146,13 +146,20 @@ def create_document_agent(
             draft, deps.all_retrieved_passages, requires_evidence=True
         )
         if result.is_valid:
-            gaps = comparison_gaps(deps.question, draft)
+            gaps = comparison_gaps(
+                deps.question, draft.model_copy(update={"citations": result.verified_citations})
+            )
             if not gaps or not draft.has_sufficient_evidence:
                 return draft
+            guidance = (
+                "For each issuer, state how the warning changed in urgency or stayed similar. "
+                "Cite two distinct filing years together on that conclusion. Do not infer a trend without support. "
+                if asks_about_urgency(deps.question)
+                else "Cite each requested measure separately. Exclude unrelated costs. "
+            )
             deps.correction_prompt = (
                 "Missing comparison evidence for " + ", ".join(gaps) + ". "
-                "Use only supplied passages. Cite each requested measure separately. "
-                "Replace unrelated acquisition costs with relevant evidence. "
+                f"Use only supplied passages. {guidance}"
                 "If unavailable, omit irrelevant facts, name the gaps and set has_sufficient_evidence=false."
             )
             raise ModelRetry(deps.correction_prompt)
@@ -172,14 +179,14 @@ def create_document_agent(
                 )
             )
         )
-        feedback = " ".join(reasons) or "Match each marker to a verified citation item."
+        feedback = " ".join([*result.correction_hints, *reasons]) or "Match each marker to a verified citation item."
         deps.correction_prompt = (
             "Revise this draft once using only the supplied evidence. "
             f"Validation feedback: {feedback} "
             "Copy a short, continuous verbatim excerpt from the cited chunk. "
             "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
-            "Return just the requested facts, with one marker per sentence. "
+            "Return just the requested facts, with inline markers for each claim. "
             "Use one exact cell per citation, with its own chunk ID. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "

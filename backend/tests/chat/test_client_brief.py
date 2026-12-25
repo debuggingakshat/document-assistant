@@ -74,6 +74,50 @@ def comparison_fixture(tickers):
     return rows, GroundedAnswer(answer=" ".join(claims), citations=citations)
 
 
+def wording_fixture():
+    rows, answer = comparison_fixture(["AAPL", "AAPL", "NVDA", "NVDA"])
+    for i, (row, citation) in enumerate(zip(rows, answer.citations, strict=True)):
+        row.fiscal_year = citation.fiscal_year = 2023 + i % 2
+        risk = "severely disrupt" if i == 1 else "affect"
+        text = f"Reliance on suppliers could {risk} manufacturing."
+        row.text = row.full_context_text = citation.snippet = text
+    answer.answer = (
+        "Apple's supplier warning became more urgent [^1][^2]. "
+        "NVIDIA's supplier language remained unchanged [^3][^4]."
+    )
+    return rows, answer
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Apple relies on suppliers [^1][^2].",
+        "Apple's supplier costs increased [^1][^2].",
+        "Apple's wording became more urgent [^1]. Apple relies on suppliers [^2].",
+        "It is unclear whether Apple's wording became more urgent [^1][^2].",
+        "Did Apple's wording become more urgent [^1][^2]?",
+    ],
+)
+def test_static_or_unsubstantiated_trend_is_incomplete(claim):
+    _, answer = wording_fixture()
+    answer.answer = claim + " NVIDIA's warning softened [^3][^4]."
+    assert smoke.comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
+        "AAPL (urgency comparison)"
+    ]
+
+
+def test_two_chunks_from_same_filing_year_cannot_show_change():
+    _, answer = wording_fixture()
+    answer.citations[1].fiscal_year = 2023
+    assert smoke.comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
+        "AAPL (two filing years, urgency comparison)"
+    ]
+    assert not smoke.comparison_gaps(
+        "Which warning is more urgent, Apple or NVIDIA?", answer
+    )
+    assert not smoke.comparison_gaps("Compare Apple and NVIDIA supplier risks", answer)
+
+
 @pytest.mark.parametrize(
     ("args", "numbers"),
     [
@@ -95,7 +139,7 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
             )
         rows = [passage]
         if case.number == 7:
-            rows, answer = comparison_fixture(["AAPL", "NVDA"])
+            rows, answer = wording_fixture()
         if case.number == 8:
             rows, answer = comparison_fixture(["MSFT", "GOOGL", "AMZN", "NVDA"])
         passages.append(rows)

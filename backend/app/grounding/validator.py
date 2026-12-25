@@ -29,6 +29,7 @@ class ValidationResult:
     invalid_citations: list[CitationItem] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     sanitized_answer: str = ""
+    correction_hints: list[str] = field(default_factory=list)
 
 
 def _contains_quote(text: str, snippet: str) -> bool:
@@ -118,6 +119,7 @@ class GroundingValidator:
         verified: list[CitationItem] = []
         invalid: list[CitationItem] = []
         errors: list[str] = []
+        hints: list[str] = []
 
         counts = Counter(c.citation_label for c in answer.citations)
         markers = inline_markers(answer.answer)
@@ -137,6 +139,7 @@ class GroundingValidator:
                 continue
 
             if cit.chunk_id not in passage_map:
+                hints.append(f"{label}: check chunk ID against the supplied passages.")
                 msg = f"Citation {cit.citation_label} references non-existent chunk ID {cit.chunk_id}."
                 errors.append(msg)
                 invalid.append(cit)
@@ -147,6 +150,7 @@ class GroundingValidator:
 
             # Validate company/ticker consistency
             if cit.ticker.upper() != passage.ticker.upper():
+                hints.append(f"{label}: check issuer against the cited chunk.")
                 msg = (
                     f"Citation {cit.citation_label} ticker mismatch: "
                     f"claimed {cit.ticker}, actual {passage.ticker}."
@@ -157,12 +161,14 @@ class GroundingValidator:
                 continue
 
             if cit.fiscal_year != passage.fiscal_year:
+                hints.append(f"{label}: check filing year, not the comparison column year.")
                 errors.append(f"Citation {cit.citation_label} filing year mismatch.")
                 invalid.append(cit)
                 continue
 
             cit = _table_excerpt(passage, cit)
             if not _contains_quote(passage.text, cit.snippet):
+                hints.append(f"{label}: check continuous excerpt against the exact chunk.")
                 errors.append(
                     f"Citation {cit.citation_label} snippet does not match the cited chunk."
                 )
@@ -205,5 +211,6 @@ class GroundingValidator:
             verified_citations=verified,
             invalid_citations=invalid,
             errors=errors,
+            correction_hints=hints,
             sanitized_answer=sanitized_text,
         )
