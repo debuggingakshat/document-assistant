@@ -2029,3 +2029,23 @@ def test_causal_feedback_is_bounded_across_claims():
     assert len(result.correction_hints) == 1
     assert "[^2] [^3] [^4] [^5] [^6]" in result.correction_hints[0]
     assert "[^10]" not in result.correction_hints[0]
+
+
+@pytest.mark.parametrize(("claim", "target"), [
+    ("Microsoft reported private revenue.", "claim for MSFT"),
+    ("Apple and Microsoft reported private sales.", "claim for AAPL, MSFT"),
+    ("Microsoft reported the following revenue:\n- Private sales $987 million.", "list item for MSFT"),
+    ("| Private sales | $987 million |", "table row"),
+    ("Private revenue grew 12%.", "claim"),
+])
+def test_uncited_claim_feedback_targets_location_without_copying_text(claim, target):
+    passage = _make_passage(text="Apple reported sales.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Apple reported sales [^1].\n{claim}"
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid and result.failure_reason == "inline"
+    assert not result.citation_failures
+    assert len(result.correction_hints) == 1
+    hint = result.correction_hints[0]
+    assert f"uncited {target}" in hint
+    assert all(value not in hint.lower() for value in ("private", "987", "12%", "[^1]"))

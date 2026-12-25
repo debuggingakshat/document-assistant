@@ -1040,6 +1040,18 @@ def evidence_errors(
                     f"On the claim citing {markers}, add supporting filing evidence for {missing} "
                     "beside that issuer or omit the unsupported claim."
                 )
+            elif "[^" not in part:
+                # Existing but rejected markers already get source-specific guidance.
+                location = "claim"
+                if "|" in statement:
+                    location = "table row"
+                elif statement.startswith(("- ", "* ", "• ")):
+                    location = "list item"
+                target = " for " + ", ".join(sorted(issuers)) if issuers else ""
+                correction_hints.append(
+                    f"Place a supporting inline marker on the uncited {location}{target} "
+                    "or omit the unsupported claim."
+                )
             errors.append(INLINE_ERROR)
             break
     if causal_markers:
