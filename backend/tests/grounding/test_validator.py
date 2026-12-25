@@ -1284,3 +1284,36 @@ def test_quote_cannot_remove_estimate_before_between():
     answer = _quote(passage, "between 10% and 12%")
     answer.answer = "Guidance was 10% to 12% [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("€10 to €12 million", "$10 to $12 million", False),
+    ("£10–12 million", "€10–12 million", False),
+    ("¥10 to ¥12 billion", "¥10 to $12 billion", False),
+    ("$10 to €12 million", "€10 to $12 million", False),
+    ("10 to 12 million", "$10 to $12 million", False),
+    ("$10 to $12 million", "10 to 12 million", False),
+    ("$10–12 million", "$10 million to $12 million", True),
+    ("€ 10 to € 12 billion", "€10–12 billion", True),
+    ("about £10–12 million", "£10 to £12 million", False),
+    ("£10–12 million", "roughly £10 to £12 million", True),
+])
+def test_range_currency(source, claim, valid):
+    passage = _make_passage(text=f"Guidance was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Guidance was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(("excerpt", "unit"), [
+    ("$10 to $12", "million"),
+    ("€100", "billion"),
+    ("£12", "trillion"),
+    ("$25", "M"),
+    ("10 to 12", "bps"),
+])
+def test_quote_cannot_drop_financial_unit(excerpt, unit):
+    passage = _make_passage(text=f"Guidance was {excerpt} {unit}.")
+    answer = _quote(passage, excerpt)
+    answer.answer = f"Guidance was {excerpt} [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

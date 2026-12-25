@@ -196,7 +196,11 @@ def _ranges(
         if join == "-" and left.end() == right.start():
             last = last.removeprefix("-")
         unit = (right["unit"] or left["unit"] or "").lower()
-        key = f"range:{first}:{last}:{_SCALE.get(unit, unit)}"
+        # A single symbol can cover both endpoints. Keep distinct symbols
+        # in order when a source explicitly supplies both.
+        left_currency = (left["currency"] or right["currency"] or "").strip()
+        right_currency = (right["currency"] or "").strip() or left_currency
+        key = f"range:{left_currency}{first}:{right_currency}{last}:{_SCALE.get(unit, unit)}"
         # Keep endpoint restrictions on the pair so neither end can be
         # borrowed from another occurrence with different bounds.
         leading = _leading_bound(prefix)
@@ -229,7 +233,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None]
     for index, match in enumerate(matches):
         pair, shared_unit = pairs.get(match.start(), (None, ""))
         unit = (match["unit"] or shared_unit).lower()
-        if claim and not (match["currency"] or unit or "," in match["number"]):
+        if claim and not (pair or match["currency"] or unit or "," in match["number"]):
             continue
         if not unit and table_unit:
             unit = table_unit[1][:-1]
@@ -404,6 +408,8 @@ def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
             return True
     for m in matches:
         if start <= m.start() < end:
+            if m["unit"] and m.end("unit") > end:
+                return True
             tail = _TRAILING.match(window, m.end())
             if tail and tail.end() > end:
                 return True
