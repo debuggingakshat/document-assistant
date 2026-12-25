@@ -60,6 +60,10 @@ For numerical prose claims, the validator compares direct forecast language in t
 
 A Markdown year header can include a parenthesized rate, currency code or scale, such as `FY2024 (%)` or `2023 (EUR millions)`. Keep the header in the excerpt. A cell’s explicit unit takes precedence, followed by its column and then its row context. Dated claims require a unique year and a matching row width. For reported figures, the validator accepts actual or reported year labels such as `2024A` and `FY2024 (Actual)`. It excludes recognized forecast columns such as `2024E`, `2024F` and `2024 (forecast)`, including for undated claims. Forecast captions, section labels and row labels also prevent projected values from supporting reported results in Markdown and flattened tables. Keep these labels in the excerpt. A later actuals section can supply reported figures. This check does not validate projections or interpret arbitrary multi-level headers.
 
+## Partner mentions in filing statements
+
+A sole reporting issuer can support a statement mentioning its partners when the complete sentence matches both its verified excerpt and the original passage under sentence normalization. Paraphrases and joint reporting claims retain the ordinary issuer checks. The partner mention gives no comparison credit for the partner’s own activity.
+
 ## Missing inline evidence
 
 The single retry receives up to five distinct inline corrections in reading order across uncited claims and issuer mismatches. Repeated advice uses one slot. For an uncited claim the guidance identifies the claim, list item or table row and any recognized issuers. The retry must cite supporting evidence there or omit the claim. It receives no suggested source from a neighboring sentence.

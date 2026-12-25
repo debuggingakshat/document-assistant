@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
-from app.issuers import COVERED_TICKERS, covered_tickers
+from app.issuers import COVERED_TICKERS, covered_tickers, reporting_issuers
 from app.periods import asks_for_latest_filing, fiscal_filter
 
 _TOPICS = {
@@ -141,31 +141,6 @@ _ISSUER_REFERENCE = re.compile(
 )
 
 
-_COUNTERPARTY = re.compile(
-    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+\w+",
-    re.IGNORECASE,
-)
-_NEXT_PARTNER = re.compile(
-    r"(?:,\s*(?:and\s+)?|\s+and\s+)(\w+)\b(?=\s*(?:[,.;:]|\[\^|and\b|$))",
-    re.IGNORECASE,
-)
-
-
-def _reporting_issuers(text: str) -> set[str]:
-    parts = []
-    start = 0
-    for partner in _COUNTERPARTY.finditer(text):
-        parts.append(text[start:partner.start()])
-        start = partner.end()
-        # A following reporting verb starts another claim, not another list item.
-        while item := _NEXT_PARTNER.match(text, start):
-            if not covered_tickers(item[1]):
-                break
-            start = item.end()
-    parts.append(text[start:])
-    return covered_tickers(" ".join(parts))
-
-
 def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
@@ -203,7 +178,7 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         for clause in clauses:
             plain = clause.replace("**", "").strip()
             # A partner can be the only explicit name in a pronoun-led claim.
-            named = _reporting_issuers(plain)
+            named = reporting_issuers(plain)
             if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):
                 named = previous
             elif not named and covered_tickers(plain):

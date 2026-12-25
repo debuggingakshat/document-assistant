@@ -8,7 +8,7 @@ from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
-from app.issuers import covered_tickers
+from app.issuers import covered_tickers, reporting_issuers
 from app.retrieval.models import RetrievedPassage
 
 FIGURE_ERROR = "A reported figure lacks support in its cited excerpt."
@@ -928,6 +928,15 @@ def _sentences(text: str) -> set[str]:
     }
 
 
+def _quotes_statement(
+    statement: str, citation: CitationItem, passages: dict[uuid.UUID, RetrievedPassage]
+) -> bool:
+    sentences = _sentences(statement)
+    return sentences <= _sentences(citation.snippet) and sentences <= _sentences(
+        passages[citation.chunk_id].text
+    )
+
+
 def _feedback_markers(labels: set[str]) -> str:
     return " ".join(sorted(labels, key=lambda label: int(label[2:-1]))[:5])
 
@@ -990,8 +999,7 @@ def evidence_errors(
             and not is_causal_gap(plain)
             # A model-selected substring can omit a negation in the original.
             and not any(
-                _sentences(plain) <= _sentences(c.snippet)
-                and _sentences(plain) <= _sentences(passages[c.chunk_id].text)
+                _quotes_statement(plain, c, passages)
                 for c in verified
                 if c.citation_label in labels
             )
@@ -999,6 +1007,16 @@ def evidence_errors(
             errors.append(CAUSE_ERROR)
             causal_markers.update(labels)
         issuers = covered_tickers(statement)
+        if len(issuers) > 1:
+            reporters = reporting_issuers(plain)
+            # A partner's filing is unnecessary only for a complete statement
+            # quoted from the sole reporting issuer, never a cropped substring.
+            if len(reporters) == 1 and any(
+                _quotes_statement(plain, c, passages)
+                for c in verified
+                if c.citation_label in labels and c.ticker.upper() in reporters
+            ):
+                issuers = reporters
         if (
             issuers
             and re.fullmatch(

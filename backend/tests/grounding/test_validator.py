@@ -2101,3 +2101,19 @@ def test_repeated_source_repairs_preserve_other_guidance_and_counts(count):
     assert ("45 more" in issuer) == (count == 50)
     assert "[^90]: check filing year" in year
     assert "[^91]: add a matching citation item" in missing
+
+
+@pytest.mark.parametrize(("claim", "source_text", "valid"), [
+    ("Apple reported purchases from NVIDIA.", "Apple reported purchases from NVIDIA.", True),
+    ("Apple reported contracts with NVIDIA and Amazon.", "Apple reported contracts with NVIDIA and Amazon.", True),
+    ("Apple reported purchases from NVIDIA.", "Apple reported purchases.", False),
+    ("Apple and NVIDIA reported purchases.", "Apple and NVIDIA reported purchases.", False),
+    ("NVIDIA reported purchases from Apple.", "NVIDIA reported purchases from Apple.", False),
+    ("Apple reported purchases from NVIDIA.", "It is false that Apple reported purchases from NVIDIA.", False),
+])
+def test_partner_claim_requires_full_statement_in_reporting_filing(claim, source_text, valid):
+    passage = _make_passage(text=source_text)
+    answer = _quote(passage, claim if claim in source_text else source_text)
+    answer.answer = f"{claim[:-1]} [^1]."
+    result = GroundingValidator().validate(answer, [passage], phase="publication")
+    assert result.is_valid is valid

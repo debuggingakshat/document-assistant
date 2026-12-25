@@ -23,3 +23,28 @@ COVERED_TICKERS = frozenset(_ISSUERS)
 
 def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
+
+
+_COUNTERPARTY = re.compile(
+    r"\b(?:(?:partnerships?|agreements?|contracts?)\s+with|purchases?\s+from)\s+\w+",
+    re.IGNORECASE,
+)
+_NEXT_PARTNER = re.compile(
+    r"(?:,\s*(?:and\s+)?|\s+and\s+)(\w+)\b(?=\s*(?:[,.;:]|\[\^|and\b|$))",
+    re.IGNORECASE,
+)
+
+
+def reporting_issuers(text: str) -> set[str]:
+    parts = []
+    start = 0
+    for partner in _COUNTERPARTY.finditer(text):
+        parts.append(text[start:partner.start()])
+        start = partner.end()
+        # A following reporting verb starts another claim, not another list item.
+        while item := _NEXT_PARTNER.match(text, start):
+            if not covered_tickers(item[1]):
+                break
+            start = item.end()
+    parts.append(text[start:])
+    return covered_tickers(" ".join(parts))
