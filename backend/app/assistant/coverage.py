@@ -139,7 +139,7 @@ def _group_filings(question: str) -> set[int]:
 # closing delimiter. Keep the original text and marker offsets intact.
 _CLAIM_BOUNDARY = re.compile(
     r",?\s+(?P<contrast>(?:\*{1,2}|_{1,2})?)(?:but|whereas|while)(?P=contrast)\s+"
-    r"|(?P<marker>\[\^[0-9]{1,10}\])"
+    r"|(?P<citation>(?P<style>(?:\*{1,2}|_{1,2})?)(?P<marker>\[\^[0-9]{1,10}\])(?P=style))"
     r"(?:,?\s+(?P<join>(?:\*{1,2}|_{1,2})?)and(?P=join)\s+|,\s+)",
     re.IGNORECASE,
 )
@@ -180,7 +180,7 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
             marker = boundary["marker"]
             if marker and not valid_label(marker):
                 continue
-            end = boundary.end("marker") if marker else boundary.start()
+            end = boundary.end("citation") if marker else boundary.start()
             clauses.append(sentence[start:end])
             start = boundary.end()
         clauses.append(sentence[start:])
