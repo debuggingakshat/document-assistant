@@ -43,17 +43,43 @@ _BREAKDOWNS = {
 }
 
 
+_DISCLOSURES = {
+    "NVDA": {
+        "Data Center": r"data[ -]?centers?",
+        "demand": r"demand",
+        "customer concentration": r"customer concentration|concentration of customers|major customers?",
+        "supply constraints": r"supply (?:constraints?|limitations?|shortages?)|constrained supply",
+    },
+    "MSFT": {
+        "Azure": "Azure",
+        "AI infrastructure": r"(?:AI|artificial intelligence) infrastructure",
+        "cloud capacity": r"(?:cloud|data[ -]?center) capacity|capacity constraints?",
+    },
+}
+_FILING_SPAN = re.compile(
+    r"\b(?:FY\s*|fiscal\s+)?(20\d{2})\s*(?:[-–—]|through|to)\s*"
+    r"(?:FY\s*|fiscal\s+)?(20\d{2})\b",
+    re.IGNORECASE,
+)
+
+
+def _requested_topics(
+    question: str, labels: dict[str, str]
+) -> dict[str, re.Pattern[str]]:
+    requested = {}
+    for name, aliases in labels.items():
+        pattern = re.compile(rf"\b(?:{aliases})\b", re.IGNORECASE)
+        if pattern.search(question):
+            requested[name] = pattern
+    return requested if len(requested) >= 2 else {}
+
+
 def _breakdown_topics(question: str, issuer: str) -> dict[str, re.Pattern[str]]:
     if not re.search(
         r"\b(?:revenues?|sales|operating income|margins?)\b", question, re.IGNORECASE
     ):
         return {}
-    requested = {}
-    for name, aliases in _BREAKDOWNS.get(issuer, {}).items():
-        pattern = re.compile(rf"\b(?:{aliases})\b", re.IGNORECASE)
-        if pattern.search(question):
-            requested[name] = pattern
-    return requested if len(requested) >= 2 else {}
+    return _requested_topics(question, _BREAKDOWNS.get(issuer, {}))
 
 
 _LANGUAGE = re.compile(r"\b(?:wording|language|tone|warnings?)\b", re.IGNORECASE)
@@ -116,7 +142,16 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     if not issuers or not answer.citations:
         return []
     if len(issuers) == 1 and not urgency:
-        topics = _breakdown_topics(question, next(iter(issuers)))
+        issuer = next(iter(issuers))
+        topics = _breakdown_topics(question, issuer)
+        span = _FILING_SPAN.search(question)
+        if span and re.search(
+            r"\b(?:describ\w*|disclos\w*|wording|language)\b", question, re.IGNORECASE
+        ):
+            disclosures = _requested_topics(question, _DISCLOSURES.get(issuer, {}))
+            if disclosures:
+                topics = disclosures
+                filings = {int(year) for year in span.groups()}
         if not topics:
             return []
     else:
@@ -134,17 +169,26 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
             citation = by_label.get(marker)
             if not citation or citation.ticker.upper() not in issuers:
                 continue
+            if (
+                not group
+                and filings
+                and not min(filings) <= citation.fiscal_year <= max(filings)
+            ):
+                continue
             issuer = citation.ticker.upper()
             if urgency:
                 years[issuer].add(citation.fiscal_year)
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
-            if citation.fiscal_year in filings:
+            matches = {
+                name
+                for name, pattern in topics.items()
+                if pattern.search(part) and pattern.search(citation.snippet)
+            }
+            seen.update(matches)
+            if citation.fiscal_year in filings and (group or matches):
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
-            for name, pattern in topics.items():
-                if pattern.search(part) and pattern.search(citation.snippet):
-                    seen.add(name)
         if (
             urgency
             and "?" not in part

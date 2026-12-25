@@ -197,6 +197,8 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
         rows = [passage]
         if case.number in (1, 2, 5):
             rows, answer = breakdown_fixture(case)
+        if case.number in (3, 4):
+            rows, answer = disclosure_fixture(case.number)
         if case.number in (6, 9):
             rows, answer = group_fixture(case.number)
         if case.number == 7:
@@ -434,3 +436,101 @@ def test_segment_needs_matching_claim_and_source(location):
 def test_breakdowns_do_not_expand_unrelated_requests(query):
     _, answer = comparison_fixture(["AAPL", "AMZN"])
     assert not smoke.comparison_gaps(query, answer)
+
+
+def disclosure_fixture(number):
+    ticker = smoke.QUESTIONS[number - 1].expected_ticker
+    rows, answer = comparison_fixture([ticker, ticker])
+    texts = {
+        3: (
+            "Data Center demand came from cloud providers.",
+            "Customer concentration increased amid supply constraints.",
+        ),
+        4: (
+            "Azure served enterprise customers.",
+            "AI infrastructure faced cloud capacity constraints.",
+        ),
+    }[number]
+    for row, citation, text, year in zip(
+        rows, answer.citations, texts, (2021, 2025), strict=True
+    ):
+        row.fiscal_year = citation.fiscal_year = year
+        row.text = row.full_context_text = citation.snippet = text
+    answer.answer = f"{texts[0][:-1]} [^1]. {texts[1][:-1]} [^2]."
+    return rows, answer
+
+
+@pytest.mark.parametrize("number", [3, 4])
+async def test_generic_revenue_does_not_cover_disclosures(providers, number):
+    retriever, agent = providers
+    case = smoke.QUESTIONS[number - 1]
+    passage, answer = fixture_answer(case.expected_ticker)
+    retriever.retrieve_async.return_value = [passage]
+    agent.run.return_value = MagicMock(output=answer)
+    result = await smoke.run_single_question(
+        case, retriever, agent, smoke.GroundingValidator()
+    )
+    assert result["citations"] == 1 and not result["passed"]
+    assert "FY2021" in result["coverage_gaps"][0]
+
+
+@pytest.mark.parametrize("number", [3, 4])
+@pytest.mark.parametrize("problem", ["claim", "excerpt", "year", "irrelevant endpoint"])
+def test_disclosure_coverage_requires_relevant_endpoints(number, problem):
+    query = smoke.QUESTIONS[number - 1].query
+    _, answer = disclosure_fixture(number)
+    assert not smoke.comparison_gaps(query, answer)
+    topic = "customer concentration" if number == 3 else "AI infrastructure"
+    if problem == "claim":
+        answer.answer = answer.answer.replace(
+            topic.capitalize() if number == 3 else topic, "Sales"
+        )
+    elif problem == "excerpt":
+        answer.citations[1].snippet = answer.citations[1].snippet.replace(
+            topic.capitalize() if number == 3 else topic, "Sales"
+        )
+    else:
+        answer.citations[0].fiscal_year = 2022
+        if problem == "irrelevant endpoint":
+            answer.citations.append(
+                answer.citations[0].model_copy(
+                    update={
+                        "fiscal_year": 2021,
+                        "snippet": "Sales grew.",
+                        "citation_label": "[^3]",
+                    }
+                )
+            )
+            answer.answer += " Sales grew [^3]."
+        topic = "FY2021"
+    assert topic in smoke.comparison_gaps(query, answer)[0]
+
+
+def test_out_of_range_filing_cannot_supply_a_missing_topic():
+    _, answer = disclosure_fixture(4)
+    answer.citations[1].fiscal_year = 2020
+    gaps = smoke.comparison_gaps(smoke.QUESTIONS[3].query, answer)
+    assert "AI infrastructure" in gaps[0] and "cloud capacity" in gaps[0]
+
+
+def test_single_year_question_does_not_require_historical_disclosures():
+    _, answer = disclosure_fixture(4)
+    query = "How did Microsoft describe Azure and AI infrastructure in FY2025?"
+    assert not smoke.comparison_gaps(query, answer)
+
+
+@pytest.mark.parametrize("number", [3, 4])
+def test_chat_marks_missing_disclosure_year_partial(number):
+    from app.assistant.agent import DocumentAgentDeps
+    from app.chat.orchestrator import _prepare_answer
+
+    rows, answer = disclosure_fixture(number)
+    rows[0].fiscal_year = answer.citations[0].fiscal_year = 2022
+    deps = DocumentAgentDeps(retriever=MagicMock(), initial_passages=rows)
+    deps.question = smoke.QUESTIONS[number - 1].query
+    published, result, _ = _prepare_answer(
+        answer, smoke.GroundingValidator(), deps, True, "test", None
+    )
+    assert result.is_valid and len(published.citations) == 2
+    assert not published.has_sufficient_evidence
+    assert "Partial coverage" in published.answer and "FY2021" in published.answer
