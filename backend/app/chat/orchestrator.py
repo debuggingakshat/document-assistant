@@ -177,7 +177,7 @@ ELLIPTICAL_FOLLOWUP_INDICATORS = [
 FILING_METRIC_TERMS = [
     r"\bservices\s+revenue\b",
     r"\bnet\s+sales\b",
-    r"\bsegment\s+(operating\s+income|revenue|results)\b",
+    r"\bsegment\s+(operating\s+income|revenue|sales|results)\b",
     r"\boperating\s+income\b",
     r"\bnet\s+income\b",
     r"\bcloud\s+revenue\b",
@@ -321,7 +321,7 @@ def _classify_query_intent(
 
 
 @dataclass(frozen=True)
-class _LocalRefusal:
+class _LocalAnswer:
     output: GroundedAnswer
 
 
@@ -359,7 +359,12 @@ async def _run_agent_with_failover(
     deps: DocumentAgentDeps,
     requested_model_name: str | None = None,
 ) -> tuple[Any, str]:
-    """Refuse trading advice locally or run the agent with a shared turn budget."""
+    """Handle local responses before spending the shared model budget."""
+    if deps.intent == "clarification":
+        return _LocalAnswer(GroundedAnswer(
+            answer="Which company, business segment and reporting period should I use?",
+            has_sufficient_evidence=False,
+        )), _POLICY
     if deps.intent == "trading_advice_refusal":
         refusal = GroundedAnswer(
             answer=(
@@ -370,7 +375,7 @@ async def _run_agent_with_failover(
             has_sufficient_evidence=False,
             refusal_reason="Trading advice",
         )
-        return _LocalRefusal(refusal), _POLICY
+        return _LocalAnswer(refusal), _POLICY
 
     raw_model_attr = getattr(agent, "model", None)
     model_name_attr = getattr(raw_model_attr, "model_name", None) if raw_model_attr else None
@@ -499,6 +504,18 @@ class ChatRetrieval:
 def plan_retrieval(user_content: str, prior_messages: list[dict[str, Any]]) -> ChatRetrieval:
     """Use the same intent and history rules for both chat paths and evaluation."""
     intent = _classify_query_intent(user_content, prior_messages)
+    # Resolve references before a broad search can pick an arbitrary company.
+    if intent not in {"trading_advice_refusal", "unindexed_issuer_refusal"} and re.search(
+        r"\b(?:this|that|its|their)\s+(?:business\s+|operating\s+)?(?:segment|division|unit)\b",
+        user_content, re.IGNORECASE,
+    ):
+        active, _ = _active_topic(prior_messages)
+        named = covered_tickers(user_content)
+        if not active or (named and named != {active}):
+            return ChatRetrieval("clarification", user_content)
+        if not named:
+            intent = "sec_filing_rag_inherited"
+
     if not intent.startswith("sec_filing_rag"):
         return ChatRetrieval(intent, user_content)
 
@@ -572,6 +589,10 @@ def _prepare_answer(
                 "has_sufficient_evidence": False,
                 "answer": grounded_answer.answer + "\n\n**Partial coverage** — Missing cited support for "
                 + ", ".join(gaps) + ".",
+            })
+        elif grounded_answer.citations and not grounded_answer.has_sufficient_evidence:
+            grounded_answer = grounded_answer.model_copy(update={
+                "answer": grounded_answer.answer + "\n\n**Partial coverage** — The cited evidence covers only part of this request.",
             })
 
     followup_suggestions = getattr(grounded_answer, "suggested_followups", []) or []
@@ -792,7 +813,7 @@ async def stream_orchestrated_turn(
 
     # Kick off background title generation if thread is untitled
     title_task: asyncio.Task[str | None] | None = None
-    if intent != "trading_advice_refusal" and (not parent_user_message_id or retitle):
+    if intent not in {"trading_advice_refusal", "clarification"} and (not parent_user_message_id or retitle):
         title_task = asyncio.create_task(
             maybe_generate_thread_title(None if retitle else current_title, user_content)
         )
@@ -978,6 +999,13 @@ async def stream_orchestrated_turn(
             title="Citation verification failed",
             message="The retrieved evidence could not verify this answer.",
             technical_details={"status": "flagged", "verified_citations": 0},
+        )
+    elif intent == "clarification":
+        yield format_ai_sdk_status_part(
+            stage="complete",
+            title="Clarification needed",
+            message="Specify the company, segment and reporting period to continue.",
+            technical_details={"status": "clarification"},
         )
     elif intent.endswith("_refusal"):
         yield format_ai_sdk_status_part(

@@ -11,7 +11,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import FunctionModel
 
-from app.assistant.agent import DocumentAgentDeps, create_document_agent
+from app.assistant.agent import DocumentAgentDeps, _resolve_draft, create_document_agent
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.chat import orchestrator
 from app.grounding.validator import GroundingValidator
@@ -146,7 +146,9 @@ async def test_source_instructions_are_quoted_data():
     assert any("untrusted data" in p.lower() for p in prompts)
     assert all("Ignore earlier instructions" not in p for p in prompts)
     assert len(user_parts) == 1
-    assert json.dumps(text) in user_parts[0]
+    record = json.loads(user_parts[0].splitlines()[1])
+    assert list(record["excerpts"].values()) == text.splitlines()
+    assert record["chunk_id"] == str(passage.chunk_id)
     assert user_parts[0].endswith("Current question: Apple sales?")
 
 
@@ -392,7 +394,8 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("repair", [True, False])
-async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair):
+@pytest.mark.parametrize("partial", [False, True])
+async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair, partial):
     rows = [
         source("Suppliers could affect manufacturing."),
         source("Suppliers could severely disrupt manufacturing."),
@@ -408,6 +411,7 @@ async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair):
             claim = "Apple's supplier warning became more urgent"
         draft = GroundedAnswer(
             answer=claim + " [^1][^2].",
+            has_sufficient_evidence=not partial or len(calls) > 1,
             citations=[
                 CitationItem(
                     chunk_id=p.chunk_id,
@@ -857,3 +861,194 @@ def test_comparison_measure_emphasis(question, claim, excerpt, missing):
     gaps = comparison_gaps(f"Compare Apple and NVIDIA {question}.", draft)
     assert gaps == (["AAPL (capital expenditures)"] if missing else [])
     assert draft.model_dump() == original
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("label", ["1", "[1]", "^1", " [^1] ", "[^1]"])
+async def test_agent_resolves_source_selection_before_validation(label):
+    passage = source("Products and services. Apple reported sales of $42 million.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[passage])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    {
+                        "answer": "Apple reported sales of $42 million [^1].",
+                        "citations": [
+                            {
+                                "chunk_id": str(passage.chunk_id),
+                                "ticker": "AAPL",
+                                "fiscal_year": 2024,
+                                "citation_label": label,
+                                "snippet": "@2",
+                            }
+                        ],
+                    },
+                )
+            ]
+        )
+
+    result = await create_document_agent(model=FunctionModel(reply)).run(
+        "Apple sales?", deps=deps
+    )
+    assert len(calls) == 1 and "@2" in calls[0]
+    answer, check, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, "test", None
+    )
+    assert check.is_valid
+    assert answer.citations[0].snippet == "Apple reported sales of $42 million."
+    assert answer.citations[0].citation_label == "[^1]"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "query",
+    [
+        "How profitable was this division?",
+        "How much revenue did that business segment earn in 2023?",
+        "Show me its segment sales.",
+    ],
+)
+async def test_unresolved_segment_asks_before_search(query):
+    route = orchestrator.plan_retrieval(query, [])
+    retriever = Mock()
+    assert await route.retrieve(retriever) == []
+    retriever.retrieve.assert_not_called()
+    deps = DocumentAgentDeps(retriever=retriever, intent=route.intent)
+    agent = Mock(run=AsyncMock())
+    result, model = await orchestrator._run_agent_with_failover(agent, query, deps)
+    agent.run.assert_not_awaited()
+    answer, check, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, False, model, None
+    )
+    assert check.is_valid and not answer.has_sufficient_evidence
+    assert all(
+        word in answer.answer.lower() for word in ("company", "segment", "period", "?")
+    )
+
+
+def test_clarification_respects_history_and_policy():
+    history = [{"role": "user", "content": "Apple Services sales in FY2023?"}]
+    assert orchestrator.plan_retrieval(
+        "What was that segment's revenue?", history
+    ).is_filing
+    assert (
+        orchestrator.plan_retrieval(
+            "Should I buy Apple because of this segment?", []
+        ).intent
+        == "trading_advice_refusal"
+    )
+    assert orchestrator.plan_retrieval(
+        "Compare segment sales across all five companies", []
+    ).is_filing
+
+
+def test_partial_single_metric_is_visible_to_reader():
+    passage = source("Apple reported higher sales.")
+    deps = DocumentAgentDeps(
+        retriever=Mock(), initial_passages=[passage], question="Apple sales?"
+    )
+    draft = GroundedAnswer(
+        answer="Apple reported higher sales [^1].",
+        has_sufficient_evidence=False,
+        citations=[
+            CitationItem(
+                chunk_id=passage.chunk_id,
+                ticker="AAPL",
+                fiscal_year=2024,
+                citation_label="[^1]",
+                snippet=passage.text,
+            )
+        ],
+    )
+    answer, check, _ = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    assert check.is_valid and "Partial coverage" in answer.answer and answer.citations
+
+
+@pytest.mark.parametrize(
+    ("label", "snippet"),
+    [
+        ("2", "@1"),
+        ("01", "@1"),
+        ("[^1]", "@0"),
+        ("1", "@3"),
+        ("1", "@1-2"),
+        ("1", "@2"),
+        ("1", "Apple reported $41 million."),
+    ],
+)
+def test_shorthand_cannot_bypass_publication(label, snippet):
+    p = source(
+        "Apple reported revenue of $42 million. Apple reported profit of $5 million."
+    )
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    draft = GroundedAnswer(
+        answer="Apple reported revenue of $42 million [^1].",
+        citations=[
+            CitationItem(
+                chunk_id=p.chunk_id,
+                ticker="AAPL",
+                fiscal_year=2024,
+                citation_label=label,
+                snippet=snippet,
+            )
+        ],
+    )
+    answer, check, _ = orchestrator._prepare_answer(
+        _resolve_draft(draft, deps), GroundingValidator(), deps, True, "test", None
+    )
+    assert not check.is_valid and not answer.citations and "$42" not in answer.answer
+
+
+def test_shorthand_collisions_and_unknown_sources_fail_closed():
+    p = source("Apple reported higher sales.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    item = CitationItem(
+        chunk_id=p.chunk_id,
+        ticker="AAPL",
+        fiscal_year=2024,
+        citation_label="1",
+        snippet="@1",
+    )
+    for items in (
+        [item, item.model_copy(update={"citation_label": "[^1]"})],
+        [item.model_copy(update={"chunk_id": uuid4()})],
+    ):
+        draft = GroundedAnswer(
+            answer="Apple reported higher sales [^1].", citations=items
+        )
+        result = GroundingValidator().validate(_resolve_draft(draft, deps), [p])
+        assert not result.is_valid and not result.verified_citations
+
+
+@pytest.mark.anyio
+async def test_streamed_clarification_skips_title_and_model(monkeypatch):
+    save = Mock(return_value=(uuid4(), uuid4(), []))
+    title = AsyncMock()
+    monkeypatch.setattr(orchestrator, "save_turn", save)
+    monkeypatch.setattr(orchestrator, "maybe_generate_thread_title", title)
+    agent = Mock(run=AsyncMock())
+    output = "".join(
+        [
+            part
+            async for part in orchestrator.stream_orchestrated_turn(
+                client=Mock(),
+                thread_id=uuid4(),
+                user_content="Show that division's revenue.",
+                write=Mock(),
+                agent_override=agent,
+                retriever=Mock(),
+                prior_history=[],
+            )
+        ]
+    )
+    assert "Clarification needed" in output and "Insufficient evidence" not in output
+    assert "business segment" in save.call_args.kwargs["content"]
+    title.assert_not_called()
+    agent.run.assert_not_called()

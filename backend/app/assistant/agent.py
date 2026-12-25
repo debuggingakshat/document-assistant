@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -61,6 +62,33 @@ class DocumentAgentDeps:
                 existing_ids.add(p.chunk_id)
 
 
+def _excerpts(text: str) -> dict[str, str]:
+    """Chunk-local selectors keep the model from having to transcribe filing text."""
+    spans = re.split(r"\n+|(?<=[.!?])\s+(?=[A-Z])", text)
+    return {f"@{i}": span for i, span in enumerate(filter(str.strip, spans), 1)}
+
+
+def _resolve_draft(draft: GroundedAnswer, deps: DocumentAgentDeps) -> GroundedAnswer:
+    """Resolve model shorthand before both draft review and final validation."""
+    from app.grounding.evidence import inline_markers, valid_label
+
+    markers = inline_markers(draft.answer)
+    passages = {p.chunk_id: p for p in deps.all_retrieved_passages}
+    citations = []
+    for item in draft.citations:
+        label = item.citation_label.strip()
+        # Never infer a number by position or rewrite the claim itself.
+        if re.fullmatch(r"(?:\^?[1-9][0-9]{0,9}|\[[1-9][0-9]{0,9}\])", label):
+            label = f"[^{label.strip('[]^')}]"
+        if label not in markers or not valid_label(label):
+            label = item.citation_label
+        snippet = item.snippet
+        if snippet.startswith("@") and item.chunk_id in passages:
+            snippet = _excerpts(passages[item.chunk_id].text).get(snippet, "")
+        citations.append(item.model_copy(update={"citation_label": label, "snippet": snippet}))
+    return draft.model_copy(update={"citations": citations})
+
+
 def _source_record(passage: RetrievedPassage) -> str:
     """Keep filing text and source metadata inside a single quoted record."""
     return json.dumps(
@@ -70,7 +98,7 @@ def _source_record(passage: RetrievedPassage) -> str:
             "ticker": passage.ticker,
             "fiscal_year": passage.fiscal_year,
             "is_table": passage.is_table,
-            "text": passage.text,
+            "excerpts": _excerpts(passage.text),
         },
         ensure_ascii=False,
     )
@@ -87,10 +115,7 @@ async def _attach_data(
             + json.dumps(ctx.deps.conversation_history, ensure_ascii=False)
         )
     if ctx.deps.can_research:
-        data.extend(
-            f"Passage [^{i}] {_source_record(p)}"
-            for i, p in enumerate(ctx.deps.all_retrieved_passages, 1)
-        )
+        data.extend(_source_record(p) for p in ctx.deps.all_retrieved_passages)
     if not data:
         return messages
 
@@ -137,6 +162,8 @@ def create_document_agent(
     ) -> GroundedAnswer:
         # The orchestrator still checks the final attempt before saving or streaming.
         deps = ctx.deps
+        if deps.can_research:
+            draft = _resolve_draft(draft, deps)
         if (
             deps.correction_prompt
             or ctx.retry
@@ -152,7 +179,14 @@ def create_document_agent(
         )
         # The single retry must address coverage even when a quote also failed.
         if result.is_valid and not draft.has_sufficient_evidence:
-            return draft
+            # A partial trend draft can omit a conclusion even with both years in hand.
+            if not asks_about_urgency(deps.question):
+                return draft
+            years: dict[str, set[int]] = {}
+            for citation in result.verified_citations:
+                years.setdefault(citation.ticker.upper(), set()).add(citation.fiscal_year)
+            if not any(len(periods) >= 2 for periods in years.values()):
+                return draft
         comparison = ""
         gaps = comparison_gaps(deps.question, draft, verified=result.verified_citations)
         if gaps:
@@ -192,7 +226,7 @@ def create_document_agent(
         )
         feedback = " ".join([*result.correction_hints, *reasons]) or "Match each marker to a verified citation item."
         deps.restart_guidance = (
-            "Copy a short, continuous verbatim excerpt from the cited chunk. "
+            "Choose an @N excerpt key from the cited chunk or copy one continuous verbatim excerpt. "
             "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
             "Return just the requested facts, with inline markers for each claim. "

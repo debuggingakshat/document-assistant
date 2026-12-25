@@ -2,6 +2,14 @@
 
 The [orchestrator](../chat/orchestrator.py) supplies the [validator](validator.py) with the structured answer, passages collected during this turn and whether the route requires filing evidence. An empty search result still leaves the filing requirement in force. An ordinary filing answer needs a verified citation. A response that reports insufficient evidence can explain the gap.
 
+## How the agent selects evidence
+
+The agent receives a JSON object for each retrieved chunk. Its excerpt keys start at `@1` in each chunk. A model can select one key or supply a continuous quote directly. The backend resolves keys only against the specified chunk before checking the draft and again on the final attempt. An unknown key produces an empty excerpt and fails verification. Normal validation still checks the quoted words, figures, issuer, period and surrounding qualifications.
+
+The model must use `[^1]` style markers in its answer. At the agent boundary a definition such as `1`, `[1]` or `^1` can match that same numbered inline marker. The resolver never renumbers claims or maps by list position. Duplicate definitions still fail.
+
+An unresolved reference to a segment or division prompts a local clarification before search. A partial urgency comparison with two verified years for one issuer can use the existing correction attempt. The final answer labels remaining comparison gaps and marks other cited partial responses explicitly.
+
 ## What the checks cover
 
 1. [Marker rules](evidence.py) match inline references such as `[^1]` to unique citation definitions. Malformed markers, unmatched references and unused definitions produce errors.

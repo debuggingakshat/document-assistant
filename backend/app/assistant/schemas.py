@@ -10,7 +10,7 @@ class CitationItem(BaseModel):
 
     chunk_id: uuid.UUID
     citation_label: str = Field(
-        description="In-line citation label such as [^1] or [^2]"
+        description="Copy the exact inline marker including brackets and caret, e.g. [^1]. Never use an excerpt key."
     )
     ticker: str = Field(description="Company stock ticker, e.g. AAPL")
     company_name: str = Field(default="", description="Full company name")
@@ -21,7 +21,7 @@ class CitationItem(BaseModel):
     )
     snippet: str = Field(
         default="",
-        description="One continuous verbatim excerpt from this chunk. Copy a single table cell per citation. No ellipses or splicing.",
+        description="Prefer the exact excerpt key (e.g. @2) from this chunk, or one continuous verbatim quote. No splicing.",
     )
 
 
