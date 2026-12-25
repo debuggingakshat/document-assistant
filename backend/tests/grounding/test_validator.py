@@ -346,7 +346,7 @@ def test_fiscal_year_identifies_the_filing_not_the_comparison_column():
     assert not result.is_valid
     assert "year" in result.errors[0]
     assert not result.verified_citations
-    header = "| Item | 2024 | Change | 2023 | Change | 2022 |"
+    header = "| Net sales | 2024 | Change | 2023 | Change | 2022 |"
     passage.text = header + "\n" + IPHONE
     answer = _quote(passage, passage.text.replace(" | ", "  |\t"))
     answer.answer = "In 2023 iPhone sales were $200,583 million [^1]."
@@ -873,6 +873,10 @@ def test_amount_requires_matching_financial_row(layout, label, other, claim, val
         if layout == "flattened"
         else f"| Item | 2024 | 2023 |\n|---|---|---|\n| {label} | $100 | $80 |\n| {other} | $80 | $100 |"
     )
+    if "AWS" in claim:
+        text = "Operating income:\n" + text
+    elif "sales" in claim:
+        text = "Net sales:\n" + text
     ticker = "AMZN" if "AWS" in claim else "GOOGL" if "Google" in claim else "AAPL"
     passage = _make_passage(text=text, ticker=ticker)
     answer = _quote(passage, text)
@@ -892,7 +896,7 @@ def test_amount_requires_matching_financial_row(layout, label, other, claim, val
 )
 def test_undated_claim_still_requires_matching_row(claim, valid):
     passage = _make_passage(
-        text="| Item | 2024 |\n|---|---|\n| iPhone | $100 |\n| Mac | $80 |\n| Total sales | $180 |"
+        text="| Net sales | 2024 |\n|---|---|\n| iPhone | $100 |\n| Mac | $80 |\n| Total sales | $180 |"
     )
     answer = _quote(passage, passage.text)
     answer.answer = claim + " [^1]."
@@ -911,7 +915,7 @@ def test_undated_claim_still_requires_matching_row(claim, valid):
     ],
 )
 def test_headerless_markdown_still_checks_rows(claim, valid):
-    passage = _make_passage(text="| iPhone | $100 | $90 |\n| Mac | $80 | $70 |")
+    passage = _make_passage(text="Net sales:\n| iPhone | $100 | $90 |\n| Mac | $80 | $70 |")
     answer = _quote(passage, passage.text)
     answer.answer = claim + " [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
@@ -927,7 +931,7 @@ def test_headerless_markdown_still_checks_rows(claim, valid):
     ],
 )
 def test_dated_table_claim_requires_unambiguous_header(header, valid):
-    passage = _make_passage(text=header + "\n| iPhone | $100 | $90 |")
+    passage = _make_passage(text="Net sales:\n" + header + "\n| iPhone | $100 | $90 |")
     answer = _quote(passage, passage.text)
     answer.answer = "FY2024 iPhone sales were $100 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid
@@ -950,6 +954,7 @@ def test_dated_table_claim_requires_unambiguous_header(header, valid):
     ],
 )
 def test_markdown_year_column_cannot_shift_or_leak_between_tables(quote, valid):
+    quote = "Net sales:\n" + quote
     passage = _make_passage(text=quote)
     answer = _quote(passage, quote)
     answer.answer = "FY2024 iPhone sales were $100 [^1]."
@@ -973,4 +978,28 @@ def test_total_requires_matching_measure_heading(text, valid):
     passage = _make_passage(text=text)
     answer = _quote(passage, text)
     answer.answer = "FY2024 operating income was $100 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize("ticker,segment", [("AMZN", "AWS"), ("GOOGL", "Google Cloud")])
+@pytest.mark.parametrize("template,valid", [
+    ("{segment}, 2024 = $100.", False),
+    ("| Operating income | 2024 |\n| Net sales | 2024 |\n| {segment} | $100 |", False),
+    ("Operating income:\n\n| Segment | 2024 |\n| {segment} | $100 |", False),
+    ("| Operating income | 2024 |\n| Segment | 2024 |\n| {segment} | $100 |", False),
+    ("Operating income:\n| Segment | 2024 |\n|---|---|\n| {segment} | $100 |", True),
+    ("Operating income:\n{segment}, 2024 = $100.", True),
+    ("Net sales:\n{segment}, 2024 = $100.", False),
+    ("| Segment | 2024 |\n| {segment} | $100 |", False),
+    ("Operating income:\n| Segment | 2024 |\n| {segment} | $100 |", True),
+    ("Net sales:\n| Segment | 2024 |\n| {segment} | $100 |", False),
+    ("| Operating income | 2024 |\n| Net sales | |\n| {segment} | $100 |", False),
+    ("| Segment | 2024 |\n| Operating income | |\n| {segment} | $100 |", True),
+    ("| Segment | 2024 |\n| {segment} operating income | $100 |", True),
+])
+def test_segment_measure_requires_local_support(ticker, segment, template, valid):
+    passage = _make_passage(ticker=ticker, text=template.format(segment=segment))
+    answer = _quote(passage, passage.text)
+    answer.citations[0].ticker = ticker
+    answer.answer = f"FY2024 {segment} operating income was $100 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid

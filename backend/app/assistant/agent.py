@@ -193,7 +193,7 @@ def create_document_agent(
             "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
             "Return just the requested facts, with inline markers for each claim. "
-            "For flattened tables copy one exact cell. For Markdown tables quote the year header through the supporting row from the same chunk. "
+            "Include the local measure heading for segment, product and total rows. For flattened tables copy one exact cell with its heading. For Markdown tables quote the year header through the supporting row from the same chunk. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."

@@ -138,22 +138,38 @@ def _matches_column(
     for line in quote.splitlines():
         if "|" not in line:
             column = None
-            heading = ""
+            caption = line.strip(" *\t")
+            heading = caption[:-1] if caption.endswith(":") else ""
             in_table = False
             continue
         row = line.strip().removeprefix("|").removesuffix("|")
         cells = [cell.strip(" *\t") for cell in row.split("|")]
-        if not in_table or cells[0].lower() in {"", "item", "metric", "year"}:
+        generic = cells[0].lower() in {
+            "",
+            "item",
+            "metric",
+            "year",
+            "segment",
+            "category",
+        }
+        headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
+        if not in_table or generic or any(headers):
+            if in_table:
+                heading = ""
             in_table = True
             column = None
-            headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
             if any(headers):
-                heading = cells[0]
+                if not generic:
+                    heading = cells[0]
                 header_width = len(cells)
                 column = (
                     headers.index(year) if year and headers.count(year) == 1 else None
                 )
                 continue
+        # Section rows within a table replace the preceding measure.
+        if cells[0] and not any(cells[1:]):
+            heading = cells[0]
+            continue
         if matches_row(statement, cells[0], heading):
             candidates = cells[1:]
             if year:

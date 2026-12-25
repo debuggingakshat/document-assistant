@@ -83,6 +83,5 @@ def matches_row(statement: str, label: str, heading: str = "") -> bool:
     if categories or re.fullmatch(
         r"total(?:\s*\(\d+\))?", label.strip(), re.IGNORECASE
     ):
-        inherited = _metric(heading)
-        return inherited == measure or (bool(categories) and not inherited)
+        return _metric(heading) == measure
     return False
