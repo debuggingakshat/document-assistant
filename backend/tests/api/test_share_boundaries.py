@@ -269,8 +269,8 @@ def test_ambiguous_legacy_link_is_unavailable(scope, turns):
 
 
 @pytest.mark.parametrize("scope", [single(original), full])
-@pytest.mark.parametrize("legacy", [False, True])
-def test_withhold_flagged_draft_in_new_and_saved_shares(database, scope, legacy):
+@pytest.mark.parametrize("reason", ["legacy", None, "figure", "Rejected text"])
+def test_withhold_flagged_draft_in_new_and_saved_shares(database, scope, reason):
     messages, create = database
     answer = {
         **original,
@@ -281,14 +281,16 @@ def test_withhold_flagged_draft_in_new_and_saved_shares(database, scope, legacy)
         ),
         "citations": [{"citation_index": 1, "snippet": "Rejected excerpt"}],
     }
-    if not legacy:
+    if reason != "legacy":
         answer["content"] = "Rejected draft"
-        answer["ai_sdk_metadata"] = {"grounding_failed": True}
+        answer["ai_sdk_metadata"] = {"grounding_failed": True, "grounding_reason": reason}
     messages.return_value = [prompt, answer]
     assert client.post(url, json={**scope, "confirmed": True}).status_code == 201
     saved = create.call_args.kwargs["snapshot_payload"]
     public = saved["turns"][0]["assistant_message"]
     assert "could not verify" in public["content"]
+    assert ("reported figure" in public["content"]) == (reason == "figure")
+    assert "ai_sdk_metadata" not in public
     assert "Rejected" not in str(saved)
     assert public["citations"] == []
     raw = {"turns": [{"user_message": prompt, "assistant_message": answer}]}

@@ -8,7 +8,7 @@ from typing import Any
 from supabase import Client
 
 from app.grounding.evidence import scaled_quote, unsupported_markers
-from app.grounding.validator import WITHHELD_ANSWER
+from app.grounding.validator import WITHHELD_ANSWER, WITHHOLDING_MESSAGES
 
 # Earlier releases appended this exact footer to a rejected assistant draft.
 _LEGACY_WARNING = (
@@ -35,14 +35,18 @@ def visible_message(message: dict[str, Any]) -> dict[str, Any]:
                     citation["incomplete_excerpt"] = True
         return message
 
+    reason = metadata.get("grounding_reason")
+    if not isinstance(reason, str) or reason not in WITHHOLDING_MESSAGES:
+        reason = None
     safe_keys = ("parent_user_message_id", "model", "requested_model", "was_switched")
     return {
         **message,
-        "content": WITHHELD_ANSWER,
+        "content": WITHHOLDING_MESSAGES[reason] if reason else WITHHELD_ANSWER,
         "citations": [],
         "ai_sdk_metadata": {
             **{key: metadata[key] for key in safe_keys if key in metadata},
             "grounding_failed": True,
+            **({"grounding_reason": reason} if reason else {}),
         },
     }
 

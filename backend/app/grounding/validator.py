@@ -8,7 +8,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
-from app.grounding.evidence import evidence_errors, inline_markers, valid_label
+from app.grounding.evidence import (
+    CAUSE_ERROR,
+    FIGURE_ERROR,
+    INLINE_ERROR,
+    NO_SOURCE_ERROR,
+    evidence_errors,
+    inline_markers,
+    valid_label,
+)
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.table_units import cell_scale
 
@@ -20,6 +28,27 @@ WITHHELD_ANSWER = (
 )
 
 
+WITHHOLDING_MESSAGES = {
+    "citation": "I could not verify a citation against the retrieved passages. Try asking for a direct quote from one filing.",
+    "figure": "I could not verify a reported figure against its cited excerpt. Try asking for one metric, company and fiscal year.",
+    "cause": "I could not verify the causal claim against the retrieved passages. Try asking what factors the company explicitly identified.",
+    "inline": "I could not verify a filing claim because it lacked a matching inline citation. Try asking for a specific disclosure from one company.",
+}
+
+
+def _failure_reason(errors: list[str], invalid: list[CitationItem]) -> str | None:
+    # A rejected source can also trigger downstream figure and marker errors.
+    if invalid:
+        return "citation"
+    if FIGURE_ERROR in errors:
+        return "figure"
+    if CAUSE_ERROR in errors:
+        return "cause"
+    if INLINE_ERROR in errors or NO_SOURCE_ERROR in errors:
+        return "inline"
+    return None
+
+
 @dataclass
 class ValidationResult:
     """Outcome of grounding validation on a GroundedAnswer."""
@@ -29,6 +58,7 @@ class ValidationResult:
     invalid_citations: list[CitationItem] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     sanitized_answer: str = ""
+    failure_reason: str | None = None
     correction_hints: list[str] = field(default_factory=list)
 
 
@@ -201,9 +231,11 @@ class GroundingValidator:
         # 4. Fail-closed decision
         is_valid = not self.strict or not errors
 
+        reason = None
         sanitized_text = answer.answer
         if not is_valid:
-            sanitized_text = WITHHELD_ANSWER
+            reason = _failure_reason(errors, invalid)
+            sanitized_text = WITHHOLDING_MESSAGES[reason] if reason else WITHHELD_ANSWER
             logger.error("Grounding validation failed with %d errors.", len(errors))
 
         return ValidationResult(
@@ -212,5 +244,6 @@ class GroundingValidator:
             invalid_citations=invalid,
             errors=errors,
             correction_hints=hints,
+            failure_reason=reason,
             sanitized_answer=sanitized_text,
         )

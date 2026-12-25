@@ -584,6 +584,8 @@ def _prepare_answer(
     }
     if not val_result.is_valid:
         asst_metadata["grounding_failed"] = True
+        if val_result.failure_reason:
+            asst_metadata["grounding_reason"] = val_result.failure_reason
     return grounded_answer, val_result, asst_metadata
 
 

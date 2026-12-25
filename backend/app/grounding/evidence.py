@@ -7,6 +7,10 @@ from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.issuers import covered_tickers
 from app.retrieval.models import RetrievedPassage
 
+FIGURE_ERROR = "A reported figure lacks support in its cited excerpt."
+CAUSE_ERROR = "A causal assertion must quote its cited statement verbatim."
+INLINE_ERROR = "A filing claim lacks a matching inline issuer citation."
+NO_SOURCE_ERROR = "A filing answer requires at least one verified citation."
 _MARKER = re.compile(r"\[\^[1-9][0-9]{0,9}\]")
 _FIGURE = re.compile(
     r"[$€£¥]\s*\d|\d,\d{3}\b|\d\s*(?:%|(?:million|billion|trillion|bps)\b)",
@@ -279,13 +283,13 @@ def evidence_errors(
     if _FILING_ABSENCE.search(answer.answer.replace("**", "")):
         errors.append("Limit missing evidence claims to the retrieved passages.")
     if requires_evidence and not refusal and not sources:
-        errors.append("A filing answer requires at least one verified citation.")
+        errors.append(NO_SOURCE_ERROR)
 
     if unsupported_markers(
         answer.answer,
         {c.citation_label: scaled_quote(c.section, c.snippet) for c in verified},
     ):
-        errors.append("A reported figure lacks support in its cited excerpt.")
+        errors.append(FIGURE_ERROR)
 
     # A non-claim lead-in can introduce figures on the following lines.
     # Keep the issuer requirement on each of those figures.
@@ -309,7 +313,7 @@ def evidence_errors(
                 if c.citation_label in inline_markers(part)
             )
         ):
-            errors.append("A causal assertion must quote its cited statement verbatim.")
+            errors.append(CAUSE_ERROR)
         issuers = covered_tickers(statement)
         if (
             issuers
@@ -349,7 +353,7 @@ def evidence_errors(
             continue
         cited = {sources[label] for label in inline_markers(part) if label in sources}
         if not cited or not issuers.issubset(cited):
-            errors.append("A filing claim lacks a matching inline issuer citation.")
+            errors.append(INLINE_ERROR)
             break
     if awaiting_figure:
         errors.append("A filing list lacks a cited figure.")

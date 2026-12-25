@@ -9,7 +9,7 @@ The [orchestrator](../chat/orchestrator.py) supplies the [validator](validator.p
 3. The validator matches a contiguous excerpt after normalizing whitespace. Boundary checks guard against dropping signs, currency symbols and parts of numbers. For example, quoting `$201` from `$201,183` fails.
 4. Evidence rules check recognized claims, issuer attribution, figures, selected calculations and causal language. For a detected causal assertion the validator looks for the sentence in both the citation and its source, with a specific exception for explaining a gap in causal evidence.
 
-In strict mode an error replaces the draft with a withholding message. The publication path discards the failed draft's citations. Passing these checks cannot establish that every claim is complete or that a quote supports the analyst's interpretation. Compare the cited row, period and scale with the filing.
+In strict mode an error replaces the draft with a withholding message. The publication path discards the failed draft's citations and suggestions. A fixed explanation identifies one failed check (citation, figure, causation or missing inline support) and suggests a narrower question. A rejected citation takes priority because it can also leave a figure unsupported. History reconstructs the message from a known reason code. Unknown or absent codes get the generic message. Public snapshots include only the message, without the code or validation details. Passing these checks cannot establish that every claim is complete or that a quote supports the analyst's interpretation. Compare the cited row, period and scale with the filing.
 
 ## Imported filing tables
 

@@ -399,3 +399,62 @@ async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair):
     assert "two distinct filing years" in calls[1]
     assert answer.has_sufficient_evidence is repair
     assert ("AAPL (urgency comparison)" in answer.answer) is not repair
+
+
+@pytest.mark.parametrize(
+    ("claim", "snippet", "reason"),
+    [
+        ("Apple reported $999 million [^1].", None, "reported figure"),
+        ("Apple reported revenue [^1].", "Rejected excerpt", "citation"),
+        ("AI improved margins [^1].", None, "causal claim"),
+        ("Apple reported revenue.", "", "inline citation"),
+    ],
+)
+def test_withheld_explanation_survives_reload_without_draft(claim, snippet, reason):
+    from app.database.chats import visible_message
+
+    p = source("Apple reported revenue of $100 million.")
+    draft = GroundedAnswer(
+        answer=claim,
+        citations=[]
+        if snippet == ""
+        else [
+            CitationItem(
+                chunk_id=p.chunk_id,
+                ticker=p.ticker,
+                fiscal_year=p.fiscal_year,
+                citation_label="[^1]",
+                snippet=snippet or p.text,
+            )
+        ],
+        suggested_followups=["Rejected suggestion"],
+    )
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    answer, check, metadata = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    assert not check.is_valid and not answer.has_sufficient_evidence
+    assert reason in answer.answer and "could not verify" in answer.answer
+    assert not answer.citations and not answer.suggested_followups
+    row = {
+        "role": "assistant",
+        "content": "Rejected draft",
+        "ai_sdk_metadata": metadata,
+        "citations": [{"snippet": "Rejected excerpt"}],
+    }
+    visible = visible_message(row)
+    assert visible_message(visible)["content"] == answer.answer
+    assert "Rejected" not in str(visible) and claim not in answer.answer
+
+
+@pytest.mark.parametrize("code", ["Rejected instruction", ["invalid"], None])
+def test_unknown_verification_reason_fails_closed(code):
+    from app.database.chats import visible_message
+    from app.grounding.validator import WITHHELD_ANSWER
+
+    row = {
+        "role": "assistant",
+        "content": "Rejected draft",
+        "ai_sdk_metadata": {"grounding_failed": True, "grounding_reason": code},
+    }
+    assert visible_message(row)["content"] == WITHHELD_ANSWER
