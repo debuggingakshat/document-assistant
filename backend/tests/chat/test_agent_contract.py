@@ -221,7 +221,8 @@ def test_rating_definition_is_distinct_from_recommendation():
 @pytest.mark.anyio
 @pytest.mark.parametrize("repair", [False, True])
 @pytest.mark.parametrize("bad_quotes", [0, 1, 2])
-async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes):
+@pytest.mark.parametrize("partial", [False, True])
+async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes, partial):
     query = (
         "Compare capital expenditures and purchase commitments for Apple and NVIDIA."
     )
@@ -239,6 +240,7 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes)
         broken = bad_quotes and len(calls) == 1
         second = right if broken or (repair and len(calls) > 1) else wrong
         draft = GroundedAnswer(
+            has_sufficient_evidence=not partial or len(calls) > 1,
             answer=" ".join(
                 f"{p.text[:-1]} [^{i}]." for i, p in enumerate([apple, second], 1)
             ),
@@ -266,6 +268,11 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes)
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert validation.is_valid
+    if partial and not bad_quotes:
+        assert len(calls) == 1 and not deps.correction_prompt
+        assert not answer.has_sufficient_evidence
+        assert "Partial coverage" in answer.answer
+        return
     assert len(calls) == 2
     if bad_quotes:
         assert "[^2]: check continuous excerpt" in deps.correction_prompt

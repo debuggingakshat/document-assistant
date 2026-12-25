@@ -2,7 +2,7 @@
 
 import re
 
-from app.assistant.schemas import GroundedAnswer
+from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
 from app.issuers import COVERED_TICKERS, covered_tickers
 from app.periods import asks_for_latest_filing, fiscal_filter
@@ -127,7 +127,9 @@ def _group_filings(question: str) -> set[int]:
     return set()
 
 
-def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
+def comparison_gaps(
+    question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
+) -> list[str]:
     from app.grounding.evidence import inline_markers
 
     periods: dict[str, set[str]] = {}
@@ -136,7 +138,7 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
     issuers = COVERED_TICKERS if group else covered_tickers(question)
     filings = _group_filings(question) if group else set()
     urgency = asks_about_urgency(question)
-    # A draft claiming full coverage may have lost every citation in validation.
+    # Distinguish an uncited abstention from a draft whose citations all failed.
     if not issuers or (
         not answer.citations and (not answer.has_sufficient_evidence or answer.refusal_reason)
     ):
@@ -164,7 +166,8 @@ def comparison_gaps(question: str, answer: GroundedAnswer) -> list[str]:
             for name, pattern in _TOPICS.items()
             if pattern.search(question)
         }
-    by_label = {c.citation_label: c for c in answer.citations}
+    citations = answer.citations if verified is None else verified
+    by_label = {c.citation_label: c for c in citations}
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", answer.answer):

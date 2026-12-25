@@ -151,10 +151,10 @@ def create_document_agent(
             draft, deps.all_retrieved_passages, requires_evidence=True, phase="draft",
         )
         # The single retry must address coverage even when a quote also failed.
+        if result.is_valid and not draft.has_sufficient_evidence:
+            return draft
         comparison = ""
-        gaps = comparison_gaps(
-            deps.question, draft.model_copy(update={"citations": result.verified_citations})
-        ) if draft.has_sufficient_evidence else []
+        gaps = comparison_gaps(deps.question, draft, verified=result.verified_citations)
         if gaps:
             guidance = (
                 "For each issuer, state how the warning changed in urgency or stayed similar. "
