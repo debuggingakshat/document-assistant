@@ -2148,6 +2148,10 @@ def test_partner_exception_stops_at_ambiguous_or_additional_claims(claim):
     ("Microsoft Corp.", "Microsoft Corp. and NVIDIA", False),
     ("Microsoft Corp.", "Microsoft Corp. Sales rose.", True),
     ("Microsoft Corp.", "Microsoft Corp. were terminated.", False),
+    ("Microsoft Corp.", "Microsoft Corp.\nwere terminated.", False),
+    ("Alphabet Inc.", "Alphabet Inc. \r\n  had expired.", False),
+    ("Microsoft Corp.", "Microsoft Corp.\n\nSales rose.", True),
+    ("Microsoft Corp. and NVIDIA", "Microsoft Corp.\nand NVIDIA", True),
     ("Alphabet Inc.", "Alphabet Inc. had expired.", False),
     ("Microsoft Corp.", "Microsoft Corp. only for fiscal 2023.", False),
     ("Alphabet Inc.", "Alphabet Inc. The company reported sales.", True),
@@ -2163,12 +2167,20 @@ def test_dotted_partner_names_preserve_statement_boundaries(claim, source_text, 
 
 @pytest.mark.parametrize("issuer", ["Microsoft Corp.", "Alphabet Inc."])
 @pytest.mark.parametrize("matching", [True, False])
-def test_abbreviated_issuer_keeps_its_reporting_verb_and_marker(issuer, matching):
+@pytest.mark.parametrize("separator", [" ", "\n", " \r\n  "])
+def test_abbreviated_issuer_keeps_its_reporting_verb_and_marker(issuer, matching, separator):
     ticker = "MSFT" if issuer.startswith("Microsoft") else "GOOGL"
     if not matching:
         ticker = "AAPL"
     passage = _make_passage(ticker=ticker, text=f"{issuer} reported capex.")
     answer = _quote(passage, passage.text)
     answer.citations[0].ticker = ticker
-    answer.answer = f"{issuer} reported capex [^1]."
+    answer.answer = f"{issuer}{separator}reported capex [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is matching
+
+
+def test_suffix_wraps_preserve_paragraphs_and_new_sentences():
+    from app.issuers import join_suffix_wraps
+
+    text = "Microsoft Corp.\n\nreported sales\nAlphabet Inc.\r\nSales rose."
+    assert join_suffix_wraps(text) == text

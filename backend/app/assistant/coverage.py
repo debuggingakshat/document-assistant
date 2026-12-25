@@ -5,7 +5,13 @@ from collections.abc import Iterator
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
-from app.issuers import CLAIM_BREAK, COVERED_TICKERS, covered_tickers, reporting_issuers
+from app.issuers import (
+    CLAIM_BREAK,
+    COVERED_TICKERS,
+    covered_tickers,
+    join_suffix_wraps,
+    reporting_issuers,
+)
 from app.periods import asks_for_latest_filing, fiscal_filter
 
 _TOPICS = {
@@ -145,7 +151,7 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
     from app.grounding.evidence import inline_markers, states_evidence_gap, valid_label
 
     previous: set[str] = set()
-    for sentence in re.split(r"(\n+)|" + CLAIM_BREAK, text):
+    for sentence in re.split(r"(\n+)|" + CLAIM_BREAK, join_suffix_wraps(text)):
         if not sentence:
             continue
         if sentence.startswith("\n"):

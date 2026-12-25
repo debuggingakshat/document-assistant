@@ -30,6 +30,16 @@ _SUFFIX_CONTINUATION = r"(?!(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]+(?:[a-z]|(?i:an
 CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
 QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
 
+_SUFFIX_WRAP = re.compile(
+    r"(?i:(?<=\binc\.)|(?<=\bcorp\.))[ \t]*\r?\n[ \t]*(?=[a-z]|(?i:and)\b)"
+)
+
+
+def join_suffix_wraps(text: str) -> str:
+    """Join a single wrapped continuation, preserving paragraph boundaries."""
+    return _SUFFIX_WRAP.sub(" ", text)
+
+
 _PARTNER_NAME = (
     r"(\w+)\b(?:,?\s+(?:corporation|incorporated|llc|(?:corp|inc)\b(?:\.(?=,|\s+and\b))?)(?!\w))?"
 )

@@ -12,6 +12,7 @@ from app.issuers import (
     CLAIM_BREAK,
     QUOTE_BREAK,
     covered_tickers,
+    join_suffix_wraps,
     terminal_partner_reporter,
 )
 from app.retrieval.models import RetrievedPassage
@@ -821,7 +822,7 @@ def scaled_quote(section: str | None, quote: str) -> str:
 
 def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
     unsupported = set()
-    for part in re.split(r"\n+|" + CLAIM_BREAK, text):
+    for part in re.split(r"\n+|" + CLAIM_BREAK, join_suffix_wraps(text)):
         labels = inline_markers(part)
         quotes = [snippets[label] for label in labels if label in snippets]
         if quotes and not supports_figures(_MARKER.sub("", part), quotes):
@@ -929,7 +930,7 @@ def is_causal_gap(statement: str) -> bool:
 def _sentences(text: str) -> set[str]:
     return {
         " ".join(sentence.strip(' -*".“”').split()).casefold()
-        for sentence in re.split(QUOTE_BREAK, text)
+        for sentence in re.split(QUOTE_BREAK, join_suffix_wraps(text))
     }
 
 
@@ -992,7 +993,7 @@ def evidence_errors(
     inline_hints: list[str] = []
     causal_markers: set[str] = set()
     claims = _checked_calculation(answer.answer, sources)
-    for part in re.split(r"\n+|" + CLAIM_BREAK, claims):
+    for part in re.split(r"\n+|" + CLAIM_BREAK, join_suffix_wraps(claims)):
         statement = _MARKER.sub("", part).strip()
         plain = statement.replace("**", "")
         labels = inline_markers(part) & sources.keys()
