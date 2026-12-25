@@ -244,9 +244,12 @@ def _compatible_currency(claim: str, source: str) -> bool:
     return not claim or not source or claim == source
 
 
+_TABLE_SCALE = re.compile(r"\bin (millions|billions|trillions)\b", re.IGNORECASE)
+
+
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
     values = []
-    table_unit = re.search(r"\bin (millions|billions|trillions)\b", text.lower())
+    table_unit = _TABLE_SCALE.search(text.lower())
     matches = list(_AMOUNT.finditer(text))
     pairs = {}
     for left, right, key, shared_unit in _ranges(text, matches):
@@ -403,13 +406,21 @@ _FLAT_HEADING = re.compile(
 )
 
 
-def missing_table_currency(prefix: str, excerpt: str, first_line: str) -> bool:
+def _has_units(label: str) -> bool:
+    return bool(_TABLE_CODE.search(label) or _TABLE_SCALE.search(label))
+
+
+def missing_table_units(prefix: str, excerpt: str, first_line: str) -> bool:
     """Check the local heading without adding other rows to a citation."""
+    if "|" not in first_line and first_line.rstrip(" *\t").endswith(":"):
+        # A quoted caption starts a new table unless the quote cut off
+        # the beginning of that very caption.
+        return _has_units(prefix.rsplit("\n", 1)[-1])
     if "|" not in excerpt:
         if not _FLAT_CELL.search(excerpt):
             return False
         headings = _FLAT_HEADING.findall(prefix.rsplit("\n\n", 1)[-1])
-        return bool(headings and _table_currency(headings[-1]))
+        return bool(headings and _has_units(headings[-1]))
 
     # A new year header starts a new table, even without a blank line.
     def year_header(line: str) -> bool:
@@ -419,15 +430,15 @@ def missing_table_currency(prefix: str, excerpt: str, first_line: str) -> bool:
     for line in reversed(prefix.rstrip(" \t").splitlines()):
         line = line.strip(" *\t")
         if "|" not in line:
-            return line.endswith(":") and bool(_table_currency(line))
+            return line.endswith(":") and _has_units(line)
         if new_table:
             return False
         cells = line.strip("|").split("|")
         if year_header(line):
-            if _table_currency(cells[0]):
+            if _has_units(cells[0]):
                 return True
             new_table = True
-        elif not any(cell.strip() for cell in cells[1:]) and _table_currency(cells[0]):
+        elif not any(cell.strip() for cell in cells[1:]) and _has_units(cells[0]):
             return True
     return False
 

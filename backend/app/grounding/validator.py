@@ -16,7 +16,7 @@ from app.grounding.evidence import (
     cropped_qualification,
     evidence_errors,
     inline_markers,
-    missing_table_currency,
+    missing_table_units,
     valid_label,
 )
 from app.retrieval.models import RetrievedPassage
@@ -64,7 +64,7 @@ class ValidationResult:
     correction_hints: list[str] = field(default_factory=list)
 
 
-def _contains_quote(text: str, snippet: str) -> bool:
+def _contains_quote(text: str, snippet: str, *, partial_cell: bool = False) -> bool:
     """Match a contiguous quote in the cited chunk, preserving financial notation."""
     quote = " ".join(snippet.split())
     if not any(char.isalnum() for char in quote):
@@ -83,7 +83,9 @@ def _contains_quote(text: str, snippet: str) -> bool:
         pattern = r"(?<![$€£¥])(?<![$€£¥] )" + pattern
     if quote[-1].isdigit():
         pattern += r"(?![.,]\d| ?%)"
-    table = "|" in quote or re.search(r", 20\d\d = ", quote)
+    # Imported cells may regain a scale heading during assembly. Always
+    # check the completed excerpt before accepting it as evidence.
+    table = not partial_cell and ("|" in quote or re.search(r", 20\d\d = ", quote))
     words = [m.start() for m in re.finditer(r"\S+", text)] if table else []
     found = False
     for match in re.finditer(pattern, source):
@@ -98,7 +100,7 @@ def _contains_quote(text: str, snippet: str) -> bool:
             position = words[offset] + start - source.rfind(" ", 0, start) - 1
             prefix = text[:position]
             first_line = text[position:].partition("\n")[0]
-            if missing_table_currency(prefix, quote, first_line):
+            if missing_table_units(prefix, quote, first_line):
                 return False
         found = True
         if not table:
@@ -118,7 +120,7 @@ def _table_excerpt(passage: RetrievedPassage, citation: CitationItem) -> Citatio
         cells = re.split(r"(?<=\.)\s+(?=[^.\n]+, 20\d\d = )", snippet)
     end = 0
     for cell in cells:
-        if text.count(cell) != 1 or not _contains_quote(text, cell):
+        if text.count(cell) != 1 or not _contains_quote(text, cell, partial_cell=True):
             return citation
         offset = text.index(cell)
         if offset < end:

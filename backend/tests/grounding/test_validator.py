@@ -1457,3 +1457,33 @@ def test_repeated_row_cannot_hide_currency_heading():
     answer = _quote(passage, row)
     answer.answer = "Revenue was USD 100 [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("prefix", "excerpt"), [
+    ("Amounts in millions ", "reported:\n| Metric | 2024 |\n| Revenue | $100 |"),
+    ("Amounts in millions:\n", "| Metric | 2024 |\n| Revenue | $100 |"),
+    ("| Metric (in millions) | 2024 |\n", "| Revenue | $100 |"),
+    ("| Metric | 2024 |\n| Results (in trillions) | |\n", "| Revenue | $100 |"),
+    ("Revenue (in millions):\n", "Revenue, 2024 = $100."),
+    ("Revenue (in millions):\nOther, 2024 = 50. ", "Revenue,  2024 = $100."),
+])
+def test_table_quote_cannot_drop_scale(prefix, excerpt):
+    passage = _make_passage(text=prefix + excerpt.replace("  ", " "))
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was $100 billion [^1]."
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert result.invalid_citations
+
+
+@pytest.mark.parametrize("prefix", [
+    "Amounts in billions:\n",
+    "Amounts in millions:\n\nAmounts in billions:\n",
+    "| Metric (in millions) | 2023 |\n| Revenue | 80 |\nAmounts in billions:\n",
+])
+def test_complete_scale_caption_is_accepted(prefix):
+    excerpt = "Amounts in billions:\n| Metric | 2024 |\n| Revenue | $100 |"
+    passage = _make_passage(text=prefix + excerpt.split("\n", 1)[1])
+    answer = _quote(passage, excerpt)
+    answer.answer = "Revenue was $100 billion in FY2024 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid
