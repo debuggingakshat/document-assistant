@@ -13,7 +13,7 @@ In strict mode an error replaces the draft with a withholding message. The publi
 
 ## Estimates and bounds
 
-The validator compares common qualifiers immediately before figures, including approximate values, strict inequalities and inclusive bounds. An exact figure may be described as approximate at the same value. An estimate cannot establish an exact figure. A quoted excerpt cannot drop a recognized leading qualifier. The validator also checks trailing qualifiers such as “or more” and “or less”. It keeps both endpoints of common financial ranges together, including “between 10% and 12%” and “$100–120 million”. Excerpts must retain both endpoints and any recognized trailing bound. Indirect wording and complex ranges still need review.
+The validator compares common qualifiers immediately before figures, including approximate values, strict inequalities and inclusive bounds. An exact figure may be described as approximate at the same value. An estimate cannot establish an exact figure. A quoted excerpt cannot drop a recognized leading qualifier. The validator also checks trailing qualifiers such as “or more” and “or less”. It keeps both endpoints of common financial ranges together, including “between 10% and 12%” and “$100–120 million”. Excerpts must retain both endpoints and any recognized trailing bound. An estimated range cannot support an exact range. The check recognizes estimates before “between” or “from”, within a range or after it. It treats these estimates as applying to the range as a whole. Other bounds must match in meaning and position. Indirect wording and complex ranges still need review.
 
 ## Figures across years
 

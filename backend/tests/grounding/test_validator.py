@@ -1255,3 +1255,32 @@ def test_historical_movement_is_not_a_range():
     answer = _quote(passage, passage.text)
     answer.answer = "Operating margin reached 12% [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid
+
+
+@pytest.mark.parametrize(("source", "claim", "valid"), [
+    ("about 10% to 12%", "10% to 12%", False),
+    ("approximately between 10% and 12%", "10% to 12%", False),
+    ("roughly 10–12%", "about 10% to 12%", True),
+    ("10% to 12% approximately", "10% to 12%", False),
+    ("10% to 12% approximately", "about 10% to 12%", True),
+    ("10% to 12%", "roughly 10% to 12%", True),
+    ("10% to 12% or more", "10% to 12%", False),
+    ("10% to 12% or more", "10% to 12% or less", False),
+    ("10% to 12% or more", "10% to 12% or higher", True),
+    ("at least $10 to $12 million", "at most $10 to $12 million", False),
+    ("10% to about 12%", "10%", False),
+    ("10% to about 12%", "10% to roughly 12%", True),
+    ("10% to about 12%", "10% to 12%", False),
+])
+def test_qualified_ranges(source, claim, valid):
+    passage = _make_passage(text=f"Guidance was {source}.")
+    answer = _quote(passage, passage.text)
+    answer.answer = f"Guidance was {claim} [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+def test_quote_cannot_remove_estimate_before_between():
+    passage = _make_passage(text="Guidance was roughly between 10% and 12%.")
+    answer = _quote(passage, "between 10% and 12%")
+    answer.answer = "Guidance was 10% to 12% [^1]."
+    assert not GroundingValidator().validate(answer, [passage]).is_valid

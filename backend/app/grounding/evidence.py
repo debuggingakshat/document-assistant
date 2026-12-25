@@ -133,8 +133,16 @@ def _qualifier(prefix: str) -> re.Match[str] | None:
     )
 
 
+def _leading_bound(prefix: str) -> re.Match[str] | None:
+    return _qualifier(
+        re.sub(r"\b(?:between|from)$", "", prefix, flags=re.IGNORECASE).rstrip()
+    )
+
+
 def _compatible_bound(claim: str | None, source: str | None) -> bool:
     # Rounding an exact figure is conservative. Dropping an estimate is not.
+    if source and source.startswith("range:"):
+        return claim in (source, "estimate:" + source)
     return claim == source or (source is None and claim == "estimate")
 
 
@@ -169,6 +177,9 @@ def _ranges(
             continue
         join = text[left.end() : right.start()].strip().lower()
         prefix = text[max(0, left.start() - 50) : left.start()].lower().rstrip()
+        inner = _qualifier(join)
+        if inner:
+            join = join[: inner.start()].rstrip()
         if not join and right["sign"] == "-" and left.end() == right.start():
             join = "-"
         if join == "and":
@@ -186,6 +197,20 @@ def _ranges(
             last = last.removeprefix("-")
         unit = (right["unit"] or left["unit"] or "").lower()
         key = f"range:{first}:{last}:{_SCALE.get(unit, unit)}"
+        # Keep endpoint restrictions on the pair so neither end can be
+        # borrowed from another occurrence with different bounds.
+        leading = _leading_bound(prefix)
+        trailing = _trailing(right)
+        bounds = (
+            leading.lastgroup if leading else None,
+            inner.lastgroup if inner else None,
+            trailing,
+        )
+        if any(bounds):
+            if set(bounds) <= {None, "estimate"}:
+                key = "estimate:" + key
+            else:
+                key = f"bounded:{bounds}:{key}"
         yield left.start(), right.start(), key, unit
 
 
@@ -385,7 +410,8 @@ def cropped_qualification(prefix: str, excerpt: str, suffix: str) -> bool:
     lead = _contexts(prefix)[-1]
     first = _AMOUNT.search(excerpt)
     if first:
-        original = _qualifier((lead + excerpt[: first.start()]).rstrip(" *"))
+        before = (lead + excerpt[: first.start()]).rstrip(" *")
+        original = _leading_bound(before)
         if original and original.start() < len(lead):
             return True
     if not _NEGATED.search(lead):
