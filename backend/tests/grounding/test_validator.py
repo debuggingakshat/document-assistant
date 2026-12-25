@@ -2188,12 +2188,17 @@ def test_suffix_wraps_preserve_paragraphs_and_new_sentences():
 
 @pytest.mark.parametrize("claim", [
     "Microsoft Corp. **reported** capex",
+    "Microsoft Corp. *reported* capex",
+    "*Microsoft Corp.*\nreported capex",
+    "_Microsoft Corp._\n_reported_ capex",
+    "__Microsoft Corp.__\r\n  __reported__ capex",
+    "Microsoft Corp. _reported_ capex",
     "Microsoft Corp.\n**reported** capex",
     "**Microsoft Corp.**\nreported capex",
     "**Microsoft Corp.**\r\n  **reported** capex",
 ])
 @pytest.mark.parametrize("ticker", ["AAPL", "MSFT"])
-def test_bold_suffix_continuation_keeps_issuer(claim, ticker):
+def test_emphasized_suffix_continuation_keeps_issuer(claim, ticker):
     passage = _make_passage(ticker=ticker, text="Microsoft Corp. reported capex.")
     answer = _quote(passage, passage.text)
     answer.citations[0].ticker = ticker
@@ -2203,9 +2208,10 @@ def test_bold_suffix_continuation_keeps_issuer(claim, ticker):
 
 
 @pytest.mark.parametrize("separator", [" ", "\n", "\r\n  "])
-def test_bold_qualification_cannot_be_cut_after_suffix(separator):
+@pytest.mark.parametrize("style", ["**", "*", "_", "__"])
+def test_emphasized_qualification_cannot_be_cut_after_suffix(separator, style):
     quote = "Apple reported contracts with Microsoft Corp."
-    passage = _make_passage(text=quote + separator + "**were terminated**.")
+    passage = _make_passage(text=quote + separator + f"{style}were terminated{style}.")
     answer = _quote(passage, quote)
     answer.answer = quote[:-1] + " [^1]."
     assert not GroundingValidator().validate(answer, [passage]).is_valid
@@ -2216,3 +2222,11 @@ def test_suffix_wrap_preserves_bold_markers_and_paragraphs():
 
     text = "**Alphabet Inc.**\n**reported** sales.\n**Microsoft Corp.**\n\n**reported** sales."
     assert join_suffix_wraps(text) == text.replace("**\n**reported", "** **reported")
+
+
+def test_claim_emphasis_preserves_embedded_underscores():
+    from app.issuers import claim_text
+
+    assert claim_text("__Microsoft Corp.__ _reported_ net_sales_fy24") == (
+        "Microsoft Corp. reported net_sales_fy24"
+    )

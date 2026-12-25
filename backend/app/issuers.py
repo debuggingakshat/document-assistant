@@ -27,14 +27,20 @@ def covered_tickers(text: str) -> set[str]:
 
 # A lowercase continuation can qualify the quote or supply the reporting verb.
 _AFTER_SUFFIX = r"(?i:(?<=\binc\.)|(?<=\bcorp\.))"
-_CONTINUATION = r"(?:\*\*)?(?:[a-z]|(?i:and)\b)"
+_EMPHASIS = r"(?:\*{1,2}|_{1,2})"
+_CONTINUATION = rf"{_EMPHASIS}?(?:[a-z]|(?i:and)\b)"
 _SUFFIX_CONTINUATION = rf"(?!{_AFTER_SUFFIX}[ \t]+{_CONTINUATION})"
 CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
 QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
 
 _SUFFIX_WRAP = re.compile(
-    rf"{_AFTER_SUFFIX}(\*\*)?[ \t]*\r?\n[ \t]*(?={_CONTINUATION})"
+    rf"{_AFTER_SUFFIX}({_EMPHASIS})?[ \t]*\r?\n[ \t]*(?={_CONTINUATION})"
 )
+
+
+def claim_text(text: str) -> str:
+    """Expose word boundaries in emphasized claims without changing identifiers."""
+    return re.sub(r"(?<!\w)(_{1,2})([^\s_][^_\n]*?)\1(?!\w)", r"\2", text.replace("**", ""))
 
 
 def join_suffix_wraps(text: str) -> str:

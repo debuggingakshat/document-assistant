@@ -8,6 +8,7 @@ from app.financial_rows import BREAKDOWNS
 from app.issuers import (
     CLAIM_BREAK,
     COVERED_TICKERS,
+    claim_text,
     covered_tickers,
     join_suffix_wraps,
     reporting_issuers,
@@ -176,13 +177,13 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
         # An unnamed aside must not merge independently attributed claims.
         # A shared trailing citation alone does not establish separate claims.
         if len(clauses) > 1 and not (
-            sum(bool(covered_tickers(clause)) for clause in clauses) >= 2
+            sum(bool(covered_tickers(claim_text(clause))) for clause in clauses) >= 2
             or sum(bool(inline_markers(clause) & labels) for clause in clauses) >= 2
         ):
             clauses = [sentence]
         subjects: set[str] = set()
         for clause in clauses:
-            plain = clause.replace("**", "").strip()
+            plain = claim_text(clause).strip()
             # A partner can be the only explicit name in a pronoun-led claim.
             named = reporting_issuers(plain)
             if not named and len(previous) == 1 and _ISSUER_REFERENCE.match(plain):

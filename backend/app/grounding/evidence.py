@@ -11,6 +11,7 @@ from app.financial_rows import compatible_subjects, matches_row
 from app.issuers import (
     CLAIM_BREAK,
     QUOTE_BREAK,
+    claim_text,
     covered_tickers,
     join_suffix_wraps,
     terminal_partner_reporter,
@@ -995,7 +996,7 @@ def evidence_errors(
     claims = _checked_calculation(answer.answer, sources)
     for part in re.split(r"\n+|" + CLAIM_BREAK, join_suffix_wraps(claims)):
         statement = _MARKER.sub("", part).strip()
-        plain = statement.replace("**", "")
+        plain = claim_text(statement)
         labels = inline_markers(part) & sources.keys()
         if _ADVICE.search(plain):
             errors.append("Trading recommendations are outside the permitted scope.")
@@ -1012,7 +1013,7 @@ def evidence_errors(
         ):
             errors.append(CAUSE_ERROR)
             causal_markers.update(labels)
-        issuers = covered_tickers(statement)
+        issuers = covered_tickers(plain)
         if len(issuers) > 1:
             reporter = terminal_partner_reporter(plain)
             # A partner's filing is unnecessary only for a complete statement
@@ -1056,7 +1057,7 @@ def evidence_errors(
             errors.append("Unverified revenue calculation.")
             break
         if not _needs_marker(
-            statement, issuers, filing=requires_evidence, refusal=refusal
+            plain, issuers, filing=requires_evidence, refusal=refusal
         ):
             continue
         cited = {sources[label] for label in labels}
