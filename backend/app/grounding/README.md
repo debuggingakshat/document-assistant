@@ -54,6 +54,10 @@ For numerical prose claims, the validator compares direct forecast language in t
 
 A Markdown year header can include a parenthesized rate, currency code or scale, such as `FY2024 (%)` or `2023 (EUR millions)`. Keep the header in the excerpt. A cell’s explicit unit takes precedence, followed by its column and then its row context. Dated claims require a unique year and a matching row width. For reported figures, the validator accepts actual or reported year labels such as `2024A` and `FY2024 (Actual)`. It excludes recognized forecast columns such as `2024E`, `2024F` and `2024 (forecast)`, including for undated claims. Forecast captions, section labels and row labels also prevent projected values from supporting reported results in Markdown and flattened tables. Keep these labels in the excerpt. A later actuals section can supply reported figures. This check does not validate projections or interpret arbitrary multi-level headers.
 
+## Causal claims
+
+For unsupported causal claims, the existing retry identifies up to five verified markers across the affected claims. It asks for the full filing sentence with qualifications and negation intact or removal of the causal link. The hint contains no draft or filing text.
+
 ## Figures across years
 
 When a figure fails verification, the existing retry identifies up to five verified markers on affected claims in numeric order. The hint asks for a check of amounts, signs, units, measures and years without repeating private values. A marker identifies a claim to review. It does not establish that every source on that claim is wrong.

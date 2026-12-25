@@ -1996,3 +1996,36 @@ def test_figure_feedback_limits_verified_markers_in_numeric_order():
     assert len(result.correction_hints) == 1
     assert "[^2] [^3] [^4] [^5] [^6]" in result.correction_hints[0]
     assert "[^10]" not in result.correction_hints[0]
+
+
+@pytest.mark.parametrize("extra", ["", "[^private]", "[^2147483648]"])
+def test_causal_feedback_only_names_verified_markers_on_unsupported_claims(extra):
+    passage = _make_passage(text="Apple sales rose due to demand.")
+    answer = _quote(passage, passage.text)
+    answer.citations.append(answer.citations[0].model_copy(update={"citation_label": "[^2]"}))
+    answer.answer = (
+        "Apple sales rose due to demand [^1].\n"
+        f"Apple sales rose due to private factors [^2]{extra}."
+    )
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid and result.failure_reason == "cause"
+    assert not result.citation_failures
+    hints = [hint for hint in result.correction_hints if "causal claims" in hint]
+    assert len(hints) == 1
+    assert "[^2]" in hints[0] and "[^1]" not in hints[0]
+    assert all(value not in hints[0] for value in ("private", "2147483648", "demand"))
+
+
+def test_causal_feedback_is_bounded_across_claims():
+    passage = _make_passage(text="Apple reported sales.")
+    answer = _quote(passage, passage.text)
+    labels = ["[^10]", "[^6]", "[^5]", "[^4]", "[^3]", "[^2]"]
+    answer.citations = [
+        answer.citations[0].model_copy(update={"citation_label": label}) for label in labels
+    ]
+    answer.answer = "\n".join(f"Apple sales rose due to demand {label}." for label in labels)
+    result = GroundingValidator().validate(answer, [passage])
+    assert not result.is_valid
+    assert len(result.correction_hints) == 1
+    assert "[^2] [^3] [^4] [^5] [^6]" in result.correction_hints[0]
+    assert "[^10]" not in result.correction_hints[0]

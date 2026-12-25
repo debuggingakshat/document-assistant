@@ -971,10 +971,12 @@ def evidence_errors(
     # Keep the issuer requirement on each of those figures.
     list_issuers: set[str] = set()
     awaiting_figure = False
+    causal_markers: set[str] = set()
     claims = _checked_calculation(answer.answer, sources)
     for part in re.split(r"\n+|(?<=[.!?;])(?![ \t]+\[\^)[ \t]+", claims):
         statement = _MARKER.sub("", part).strip()
         plain = statement.replace("**", "")
+        labels = inline_markers(part) & sources.keys()
         if _ADVICE.search(plain):
             errors.append("Trading recommendations are outside the permitted scope.")
         if (
@@ -986,10 +988,11 @@ def evidence_errors(
                 _sentences(plain) <= _sentences(c.snippet)
                 and _sentences(plain) <= _sentences(passages[c.chunk_id].text)
                 for c in verified
-                if c.citation_label in inline_markers(part)
+                if c.citation_label in labels
             )
         ):
             errors.append(CAUSE_ERROR)
+            causal_markers.update(labels)
         issuers = covered_tickers(statement)
         if (
             issuers
@@ -1027,7 +1030,6 @@ def evidence_errors(
             statement, issuers, filing=requires_evidence, refusal=refusal
         ):
             continue
-        labels = inline_markers(part) & sources.keys()
         cited = {sources[label] for label in labels}
         if not cited or not issuers.issubset(cited):
             if cited:
@@ -1040,6 +1042,12 @@ def evidence_errors(
                 )
             errors.append(INLINE_ERROR)
             break
+    if causal_markers:
+        correction_hints.append(
+            f"For causal claims cited with {_feedback_markers(causal_markers)}, "
+            "quote the complete filing sentence verbatim, preserving qualifications and negation, "
+            "or omit the causal link."
+        )
     if awaiting_figure:
         errors.append("A filing list lacks a cited figure.")
     return errors
