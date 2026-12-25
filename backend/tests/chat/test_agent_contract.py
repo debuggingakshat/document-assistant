@@ -220,7 +220,8 @@ def test_rating_definition_is_distinct_from_recommendation():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("repair", [False, True])
-async def test_comparison_needs_relevant_evidence_per_issuer(repair):
+@pytest.mark.parametrize("bad_quote", [False, True])
+async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quote):
     query = (
         "Compare capital expenditures and purchase commitments for Apple and NVIDIA."
     )
@@ -235,7 +236,8 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair):
 
     def reply(messages, info):
         calls.append(str(messages))
-        second = right if repair and len(calls) > 1 else wrong
+        broken = bad_quote and len(calls) == 1
+        second = right if broken or (repair and len(calls) > 1) else wrong
         draft = GroundedAnswer(
             answer=" ".join(
                 f"{p.text[:-1]} [^{i}]." for i, p in enumerate([apple, second], 1)
@@ -246,7 +248,7 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair):
                     ticker=p.ticker,
                     fiscal_year=2024,
                     citation_label=f"[^{i}]",
-                    snippet=p.text,
+                    snippet=p.text + " private invention" if broken and i == 2 else p.text,
                 )
                 for i, p in enumerate([apple, second], 1)
             ],
@@ -265,7 +267,10 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair):
     )
     assert validation.is_valid
     assert len(calls) == 2
-    assert "NVDA" in deps.correction_prompt
+    if bad_quote:
+        assert "[^2]: check continuous excerpt" in deps.correction_prompt
+        assert "private invention" not in deps.correction_prompt
+    assert "Missing comparison evidence for NVDA" in deps.correction_prompt
     assert answer.has_sufficient_evidence is repair
     assert len(answer.citations) == 2
     assert ("Partial coverage" in answer.answer) is not repair

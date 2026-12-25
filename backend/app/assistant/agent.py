@@ -150,12 +150,12 @@ def create_document_agent(
         result = GroundingValidator().validate(
             draft, deps.all_retrieved_passages, requires_evidence=True, phase="draft",
         )
-        if result.is_valid:
-            gaps = comparison_gaps(
-                deps.question, draft.model_copy(update={"citations": result.verified_citations})
-            )
-            if not gaps or not draft.has_sufficient_evidence:
-                return draft
+        # The single retry must address coverage even when a quote also failed.
+        comparison = ""
+        gaps = comparison_gaps(
+            deps.question, draft.model_copy(update={"citations": result.verified_citations})
+        ) if draft.has_sufficient_evidence else []
+        if gaps:
             guidance = (
                 "For each issuer, state how the warning changed in urgency or stayed similar. "
                 "Cite two distinct filing years together on that conclusion. Do not infer a trend without support. "
@@ -164,12 +164,16 @@ def create_document_agent(
             )
             if asks_for_full_group(deps.question):
                 guidance += "Check all five issuers. Cite the requested filings for each supported claim. "
-            deps.correction_prompt = (
+            comparison = (
                 "Missing comparison evidence for " + ", ".join(gaps) + ". "
                 f"Use only supplied passages. {guidance}"
                 "If unavailable, omit irrelevant facts, name the gaps and set has_sufficient_evidence=false."
             )
-            raise ModelRetry(deps.correction_prompt)
+        if result.is_valid:
+            if not comparison:
+                return draft
+            deps.correction_prompt = comparison
+            raise ModelRetry(comparison)
         # Only include fixed validation messages, never model-supplied ticker or label text.
         reasons = dict.fromkeys(
             error
@@ -197,6 +201,8 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
+        if comparison:
+            deps.restart_guidance = f"{comparison} {deps.restart_guidance}"
         deps.correction_prompt = (
             "Revise this draft once using only the supplied evidence. "
             f"Validation feedback: {feedback} {deps.restart_guidance}"
