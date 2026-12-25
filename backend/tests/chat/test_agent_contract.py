@@ -677,3 +677,29 @@ def test_extra_source_on_single_issuer_claim_cannot_complete_comparison(claim, m
         assert answer.answer.endswith(f"Missing cited support for {missing} (capital expenditures).")
     else:
         assert answer.answer == draft.answer
+
+
+@pytest.mark.parametrize(("claim", "missing"), [
+    ("Apple reported capex [^1] and NVIDIA reported sales [^2] and Amazon reported capex [^3].", ["NVDA"]),
+    ("Apple reported capex [^1], while NVIDIA reported capex [^3] and Amazon reported capex [^2].", ["AMZN", "NVDA"]),
+    ("Apple reported capex [^1] but NVIDIA capex was not disclosed [^2] whereas Amazon reported capex [^3].", ["NVDA"]),
+    ("Apple reported capex [^1], NVIDIA reported revenue [^2], and Amazon reported capex [^3].", ["NVDA"]),
+    ("Apple, NVIDIA and Amazon reported capex [^1][^2][^3].", []),
+    ("Apple reported capex [^1] and NVIDIA and Amazon reported capex [^2][^3].", []),
+])
+def test_three_issuer_comparison_keeps_topics_and_markers_local(claim, missing):
+    from app.assistant.coverage import comparison_gaps
+
+    draft = GroundedAnswer(
+        answer=claim,
+        citations=[
+            CitationItem(
+                chunk_id=uuid4(), ticker=ticker, fiscal_year=2024,
+                citation_label=f"[^{index}]", snippet="Reported capex and revenue.",
+            )
+            for index, ticker in enumerate(("AAPL", "NVDA", "AMZN"), 1)
+        ],
+    )
+    assert comparison_gaps("Compare Apple, NVIDIA and Amazon capex.", draft) == [
+        f"{ticker} (capital expenditures)" for ticker in missing
+    ]
