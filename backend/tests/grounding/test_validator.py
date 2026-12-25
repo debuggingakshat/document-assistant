@@ -852,6 +852,17 @@ def test_ambiguous_ranges_and_year_like_currency(claim, valid):
         ("Amazon Web Services", "International", "AWS operating income was $80", False),
         ("Google Cloud", "Google Search", "Google Cloud sales were $80", False),
         ("Operating income", "Net income", "Operating income was $80", False),
+        ("Operating income", "Other adjustments", "Operating income was $80", False),
+        ("Operating income", "Total operating expenses", "Operating income was $80", False),
+        ("Income from operations", "Other adjustments", "Operating income was $100", True),
+        ("Research and development", "Total operating expenses", "R&D was $80", False),
+        ("Research and development", "Total operating expenses", "R&D was $100", True),
+        ("Research and development", "Capitalized research and development", "R&D was $80", False),
+        ("Operating income", "Net income", "Operating expenses were $100", False),
+        ("Operating income", "Net income", "Income from operations was $80", False),
+        ("Operating income", "Net income", "Income tax expense was $80", False),
+        ("Net income", "Income before income taxes", "Net income was $80", False),
+        ("Revenue", "Other adjustments", "Revenue was $80", False),
         ("Revenue", "Cost of revenue", "Revenue was $80", False),
         ("Revenue", "Cost of revenue", "Revenue was $100", True),
     ],
@@ -942,4 +953,24 @@ def test_markdown_year_column_cannot_shift_or_leak_between_tables(quote, valid):
     passage = _make_passage(text=quote)
     answer = _quote(passage, quote)
     answer.answer = "FY2024 iPhone sales were $100 [^1]."
+    assert GroundingValidator().validate(answer, [passage]).is_valid is valid
+
+
+@pytest.mark.parametrize(
+    ("text", "valid"),
+    [
+        ("Operating income, 2024 = . Total, 2024 = $100.", True),
+        ("Net income, 2024 = . Total, 2024 = $100.", False),
+        ("Operating income, 2024 = $80. Total, 2024 = $100.", False),
+        ("Operating income:\n\nTotal, 2024 = $100.", False),
+        ("Operating income:\nNet income:\nTotal, 2024 = $100.", False),
+        ("| Operating income | 2024 |\n| Total | $100 |", True),
+        ("| Other amounts | 2024 |\n| Total | $100 |", False),
+        ("| Operating income | 2024 |\n| Adjustment | $100 |", False),
+    ],
+)
+def test_total_requires_matching_measure_heading(text, valid):
+    passage = _make_passage(text=text)
+    answer = _quote(passage, text)
+    answer.answer = "FY2024 operating income was $100 [^1]."
     assert GroundingValidator().validate(answer, [passage]).is_valid is valid

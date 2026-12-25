@@ -132,11 +132,13 @@ def _matches_column(
 ) -> bool:
     """Require a matching row and, for dated claims, one explicit year column."""
     column = None
+    heading = ""
     header_width = 0
     in_table = False
     for line in quote.splitlines():
         if "|" not in line:
             column = None
+            heading = ""
             in_table = False
             continue
         row = line.strip().removeprefix("|").removesuffix("|")
@@ -146,12 +148,13 @@ def _matches_column(
             column = None
             headers = [m[1] if (m := _YEAR.fullmatch(cell)) else None for cell in cells]
             if any(headers):
+                heading = cells[0]
                 header_width = len(cells)
                 column = (
                     headers.index(year) if year and headers.count(year) == 1 else None
                 )
                 continue
-        if matches_row(statement, cells[0]):
+        if matches_row(statement, cells[0], heading):
             candidates = cells[1:]
             if year:
                 if not column or len(cells) != header_width:
@@ -163,6 +166,34 @@ def _matches_column(
                 for n, u in _amounts(cell, claim=False)
             ):
                 return True
+    return False
+
+
+_FLAT_CELL = re.compile(
+    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?"
+)
+_FLAT_HEADING = re.compile(
+    r"(?:^|(?<=\n)|(?<=\. ))([^\n.=]+?)(?:, 20\d\d = \.|:[ \t]*\n)"
+)
+
+
+def _matches_flattened(
+    statement: str, quote: str, year: str | None, number: str, unit: str
+) -> bool:
+    cells = list(_FLAT_CELL.finditer(quote))
+    if not cells:
+        return True
+    for cell in cells:
+        label, period, value, suffix = cell.groups()
+        if value.replace(",", "") != number or (year and year != period):
+            continue
+        if (suffix or "") != (unit if unit in {"%", "bps"} else ""):
+            continue
+        block = quote[: cell.start(1)].rsplit("\n\n", 1)[-1]
+        headings = _FLAT_HEADING.findall(block)
+        heading = headings[-1] if headings else ""
+        if matches_row(statement, label, heading):
+            return True
     return False
 
 
@@ -181,17 +212,7 @@ def supports_figures(statement: str, quotes: list[str]) -> bool:
                 unit not in {"%", "bps"} and "|" in quote and (number, "") in amounts
             ):
                 continue
-            cells = re.findall(
-                r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = [\$ ]*([\d,]+(?:\.\d+)?)\s*(%|bps)?",
-                quote,
-            )
-            if cells and not any(
-                value.replace(",", "") == number
-                and (not year or year == period)
-                and (suffix or "") == (unit if unit in {"%", "bps"} else "")
-                and matches_row(statement, label)
-                for label, period, value, suffix in cells
-            ):
+            if not _matches_flattened(statement, quote, year, number, unit):
                 continue
             if "|" in quote and not _matches_column(
                 statement, quote, year, number, unit

@@ -33,7 +33,13 @@ _CATEGORIES = {
 _METRICS = {
     "cost of revenue": r"costs? of (?:net )?(?:revenues?|sales)",
     "revenue": r"revenues?|sales",
-    "operating income": r"operating (?:income|profit|loss)",
+    "operating income": r"operating (?:income|profit|loss)|(?:income|loss) from operations",
+    "operating expenses": r"operating expenses?|opex",
+    "capitalized research": r"capitalized research and development",
+    "research credit": r"research and development credits?",
+    "research expense": r"research (?:and|&) development|R\s*&\s*D",
+    "pretax income": r"income before (?:income )?taxes|pre[- ]?tax income",
+    "income tax": r"income tax (?:expense|provision)|provision for income taxes",
     "net income": r"net (?:income|profit|loss)",
     "gross profit": r"gross profit",
     "operating margin": r"operating margins?",
@@ -55,7 +61,7 @@ def _metric(text: str) -> str | None:
     return None
 
 
-def matches_row(statement: str, label: str) -> bool:
+def matches_row(statement: str, label: str, heading: str = "") -> bool:
     categories = _categories(statement)
     row_categories = _categories(label)
     if categories and categories != row_categories:
@@ -66,7 +72,17 @@ def matches_row(statement: str, label: str) -> bool:
         and re.search(r"\btotal\b", statement, re.IGNORECASE)
     ):
         return False
-    # Segment rows often inherit their measure from a separate table heading.
     measure = _metric(statement)
     row_measure = _metric(label)
-    return not measure or not row_measure or measure == row_measure
+    if not measure:
+        return True
+    if row_measure:
+        return measure == row_measure
+    # Only a total or a named segment can inherit a table measure. An
+    # unrelated detail line must not borrow a neighboring row's label.
+    if categories or re.fullmatch(
+        r"total(?:\s*\(\d+\))?", label.strip(), re.IGNORECASE
+    ):
+        inherited = _metric(heading)
+        return inherited == measure or (bool(categories) and not inherited)
+    return False
