@@ -71,8 +71,14 @@ def _excerpts(text: str) -> dict[str, str]:
 def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswer:
     """Convert the model's integer references before any grounding checks."""
     passages = {p.chunk_id: p for p in deps.all_retrieved_passages}
+    used = {i for claim in draft.answer for i in claim.citation_ids}
+    defined = {item.citation_id for item in draft.citations}
+    # Keep incomplete or ambiguous mappings intact for the validator's repair pass.
+    prune = bool(used) and used < defined and len(defined) == len(draft.citations)
     citations = []
     for item in draft.citations:
+        if prune and item.citation_id not in used:
+            continue
         snippet = item.snippet
         if snippet.startswith("@") and item.chunk_id in passages:
             snippet = _excerpts(passages[item.chunk_id].text).get(snippet, "")
@@ -239,6 +245,12 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
+        if result.citation_failures.get("empty_excerpt"):
+            deps.restart_guidance = (
+                "Use only @N keys listed in that exact chunk. If a key is missing, "
+                "copy a continuous supporting quote from that chunk or omit the claim. "
+                + deps.restart_guidance
+            )
         if result.citation_failures.get("unused_label"):
             deps.restart_guidance = (
                 "For each unused citation_id, put that number in citation_ids only on claims "

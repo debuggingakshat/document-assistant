@@ -275,6 +275,15 @@ _TABLE_SCALE = re.compile(
 )
 
 
+# Preserve offsets while excluding SEC identifiers from both claims and evidence.
+_FILING_ID = re.compile(r"\b(?:Item\s+1B|Rule\s+10b[-–‑]5)\b", re.IGNORECASE)
+
+
+def _amount_matches(text: str) -> Iterator[re.Match[str]]:
+    masked = _FILING_ID.sub(lambda m: "x" * len(m[0]), text)
+    return _AMOUNT.finditer(masked)
+
+
 def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None, str]]:
     values = []
     # A table may contain multiple scales. Resolve them at the selected cell.
@@ -283,7 +292,7 @@ def _amounts(text: str, *, claim: bool) -> list[tuple[str, str, int, str | None,
         if "|" in text or _FLAT_CELL.search(text)
         else _TABLE_SCALE.search(text.lower())
     )
-    matches = list(_AMOUNT.finditer(text))
+    matches = list(_amount_matches(text))
     pairs = {}
     for left, right, key, shared_unit in _ranges(text, matches):
         pairs[left] = pairs[right] = (key, shared_unit)
@@ -334,7 +343,7 @@ def _amount_years(statement: str, count: int) -> list[str | None]:
     # by several figures does not tell us which amount belongs to which year.
     positions = [
         m.start("number")
-        for m in _AMOUNT.finditer(statement)
+        for m in _amount_matches(statement)
         if _currency(m) or m["unit"] or "," in m["number"]
     ]
     if len(years) != count:

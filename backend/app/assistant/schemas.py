@@ -35,6 +35,17 @@ class DraftCitation(_Source):
     citation_id: CitationId = Field(
         description="Unique positive integer for this source definition."
     )
+    snippet: str = Field(
+        min_length=1,
+        description="Required. Copy an existing @N key from this chunk's excerpts or one continuous verbatim quote.",
+    )
+
+    @field_validator("snippet")
+    @classmethod
+    def check_snippet(cls, value: str) -> str:
+        if not any(char.isalnum() for char in value):
+            raise ValueError("Supply an excerpt key or verbatim source words.")
+        return value.strip()
 
 
 class Claim(BaseModel):

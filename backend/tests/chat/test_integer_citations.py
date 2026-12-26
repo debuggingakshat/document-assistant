@@ -16,7 +16,10 @@ from app.retrieval.models import RetrievedPassage
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("first_draft", ["valid", "omitted", "unused"])
+@pytest.mark.parametrize(
+    "first_draft",
+    ["valid", "omitted", "unused", "missing_quote", "bad_keys", "figure", "surplus"],
+)
 async def test_gemini_integer_citations_round_trip(first_draft):
     passage = RetrievedPassage(
         chunk_id=uuid4(),
@@ -48,7 +51,7 @@ async def test_gemini_integer_citations_round_trip(first_draft):
                 }
             ],
         }
-        if len(requests) == 1 and first_draft != "valid":
+        if len(requests) == 1 and first_draft in {"omitted", "unused"}:
             claim = args["answer"][0]
             if first_draft == "omitted":
                 del claim["citation_ids"]
@@ -56,6 +59,20 @@ async def test_gemini_integer_citations_round_trip(first_draft):
                 claim["citation_ids"] = []
             source = args["citations"][0]
             args["citations"] = [dict(source, citation_id=i) for i in range(1, 10)]
+        if len(requests) == 1:
+            source = args["citations"][0]
+            if first_draft == "missing_quote":
+                del source["snippet"]
+            if first_draft == "bad_keys":
+                args["answer"][0]["citation_ids"] = list(range(1, 7))
+                args["citations"] = [
+                    dict(source, citation_id=i, snippet=f"@{i + 1}")
+                    for i in range(1, 7)
+                ]
+            if first_draft in {"figure", "surplus"}:
+                args["citations"].append(dict(source, citation_id=2))
+            if first_draft == "figure":
+                args["answer"][0]["text"] = "Apple reported sales of $42 million."
         call = {"name": "final_result", "args": args}
         return httpx.Response(
             200,
@@ -86,7 +103,15 @@ async def test_gemini_integer_citations_round_trip(first_draft):
     finally:
         await client.aio.aclose()
         client.close()
-    assert len(requests) == (1 if first_draft == "valid" else 2)
+    assert len(requests) == (1 if first_draft in {"valid", "surplus"} else 2)
+    if first_draft == "bad_keys":
+        assert "Use only @N keys listed" in json.dumps(requests[1]["contents"][-1])
+    if first_draft == "figure":
+        feedback = json.dumps(requests[1]["contents"][-1])
+        assert "Recheck figures cited with ID 7" in feedback
+        assert "unused" not in feedback
+    if first_draft == "missing_quote":
+        assert "snippet" in json.dumps(requests[1]["contents"][-1])
     if first_draft == "unused":
         feedback = json.dumps(requests[1]["contents"][-1])
         assert "For each unused citation_id" in feedback
@@ -101,6 +126,7 @@ async def test_gemini_integer_citations_round_trip(first_draft):
     reference = definitions["Claim"]["properties"]["citation_ids"]["items"]
     source = definitions["DraftCitation"]
     assert "citation_label" not in source["properties"]
+    assert "snippet" in source["required"]
     assert "citation_id" in source["required"]
     for schema in (reference, source["properties"]["citation_id"]):
         assert schema["type"] == "integer"

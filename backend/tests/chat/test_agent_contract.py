@@ -344,7 +344,7 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
             "uncited claim for AMZN",
         ),
         ("snippet", "manufacture", "complete words"),
-        ("snippet", "...", "source words"),
+        ("snippet", "@99", "source words"),
         ("ticker", "Untrusted", "issuer"),
     ],
 )
@@ -1067,7 +1067,7 @@ def test_reference_ids_are_strict_database_integers(bad):
     with pytest.raises(ValidationError):
         Claim(text="Sales.", citation_ids=[bad])
     with pytest.raises(ValidationError):
-        DraftCitation(chunk_id=uuid4(), ticker="AAPL", fiscal_year=2024, citation_id=bad)
+        DraftCitation(chunk_id=uuid4(), ticker="AAPL", fiscal_year=2024, citation_id=bad, snippet="@1")
 
 
 @pytest.mark.parametrize("text", ["Already cited [^1].", "Manual [2]", " ", "Bad [^x]"])
@@ -1085,3 +1085,34 @@ def test_backend_places_shared_repeated_and_out_of_order_references():
     resolved = _resolve_draft(draft, DocumentAgentDeps(retriever=Mock()))
     assert resolved.answer == "A comparison [^7][^2].\n| Services | $42 [^2] |\nA limitation."
     assert not GroundingValidator().validate(resolved, [], requires_evidence=True).is_valid
+
+
+@pytest.mark.parametrize("snippet", [None, "", "   ", "..."])
+def test_draft_requires_excerpt(snippet):
+    fields = {"chunk_id": uuid4(), "ticker": "AAPL", "fiscal_year": 2024, "citation_id": 1}
+    if snippet is not None:
+        fields["snippet"] = snippet
+    with pytest.raises(ValidationError, match="snippet"):
+        DraftCitation(**fields)
+
+
+def test_surplus_source_does_not_consume_figure_repair():
+    p = source("Apple disclosed supplier risks under Item 1B. Apple reported revenue of $42 million.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    draft = AnswerDraft(
+        answer=[Claim(text="Apple disclosed supplier risks under Item 1B.", citation_ids=[7])],
+        citations=[
+            DraftCitation(chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=2024,
+                          citation_id=i, snippet=key)
+            for i, key in [(2, "@2"), (7, " @1 ")]
+        ],
+    )
+    resolved = _resolve_draft(draft, deps)
+    assert [c.citation_label for c in resolved.citations] == ["[^7]"]
+    assert resolved.citations[0].snippet == "Apple disclosed supplier risks under Item 1B."
+    assert GroundingValidator().validate(resolved, [p]).is_valid
+    draft.answer[0].text = "Apple reported revenue of $42 million."
+    result = GroundingValidator().validate(_resolve_draft(draft, deps), [p])
+    assert result.failure_reason == "figure"
+    draft.answer[0].citation_ids = [2]
+    assert GroundingValidator().validate(_resolve_draft(draft, deps), [p]).is_valid
