@@ -45,7 +45,7 @@ React on Vercel ── sign in ──► Supabase Auth
 ```
 
 1. The React client displays the submitted question while FastAPI loads recent conversation context. The router decides whether the question needs filings. A general finance definition can skip retrieval.
-2. For filing questions, keyword search helps find exact terms and vector search helps find related wording. [Reciprocal rank fusion](backend/app/retrieval/fusion.py) combines their rankings with k=40. The retriever reranks candidates and loads neighboring text for context.
+2. For filing questions, keyword search helps find exact terms and vector search helps find related wording. [Reciprocal rank fusion](backend/app/retrieval/fusion.py) combines their rankings with k=40. The retriever reranks candidates and returns the selected chunks.
 3. The [agent](backend/app/assistant/agent.py) drafts a structured response. The [validator](backend/app/grounding/validator.py) checks citation markers, source identities and supporting excerpts. A failed check withholds the draft. A matching quotation can still be misinterpreted.
 4. The client receives progress events during processing. The server saves the result before sending answer text in chunks. Open a citation to inspect its excerpt and surrounding context.
 
@@ -131,7 +131,7 @@ The benchmark measures first-turn retrieval before answer generation. It reports
 - `fixed` runs the chat retriever with the expected company and year.
 - `chat` starts with the question alone and uses the same intent and filter logic as a new conversation. Skipped retrieval counts as a miss.
 
-Both chat retrieval modes use expansion, boosted fusion, reranking and neighbor lookup. Run the shell blocks from the repository root. The command requires live database and embedding access. Run only in a configured test environment.
+Both chat retrieval modes use query expansion, boosted fusion and reranking. Neither fetches adjacent chunks. Run the shell blocks from the repository root. The command requires live database and embedding access. Run only in a configured test environment.
 
 ```bash
 cd backend

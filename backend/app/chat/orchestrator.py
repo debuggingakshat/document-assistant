@@ -443,7 +443,7 @@ async def _execute_retrieval(
     ticker: str | None,
     fiscal_year: int | None,
     top_n: int = 5,
-    expand_neighbors: bool = True,
+    expand_neighbors: bool = False,
 ) -> list[Any]:
     """Execute retrieval asynchronously if supported to keep event loop free, with sync fallback for test mocks."""
     if hasattr(retriever, "retrieve_async"):
@@ -846,15 +846,15 @@ async def stream_orchestrated_turn(
 
             initial_passages = await route.retrieve(retriever)
 
-            # Step 2: RRF Fusion & Expansion
+            # Step 2: RRF Fusion & Reranking
             yield format_ai_sdk_status_part(
                 stage="fusion",
-                title="Reciprocal Rank Fusion & Neighbor Expansion",
-                message=f"Fused candidates via RRF (k={DEFAULT_RRF_K}). Expanded context window with ±1 neighbor chunks across {len(initial_passages)} top passages...",
+                title="Reciprocal Rank Fusion & Reranking",
+                message=f"Fused candidates via RRF (k={DEFAULT_RRF_K}). Selected {len(initial_passages)} ranked passages.",
                 technical_details={
                     "algorithm": f"Reciprocal Rank Fusion (k={DEFAULT_RRF_K})",
                     "top_passages": len(initial_passages),
-                    "context_expansion": "±1 neighbor chunks",
+                    "context_expansion": "Ranked chunks only",
                     "storage": "Supabase PostgreSQL (pgvector + tsvector)",
                 },
             )

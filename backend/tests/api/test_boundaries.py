@@ -263,6 +263,8 @@ async def test_agent_checks_parallel_search_budget_before_retrieval(count):
             result, _ = await _run_agent_with_failover(agent, secret, deps)
             assert not result.output.has_sufficient_evidence
             assert retriever.retrieve.call_count == min(count, 2)
+            for call in retriever.retrieve.call_args_list:
+                assert call.kwargs["expand_neighbors"] is False
 
 
 @pytest.mark.anyio

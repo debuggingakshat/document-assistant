@@ -73,7 +73,7 @@ def run_metadata(retriever: Retriever) -> dict:
             "candidates_per_branch": CANDIDATE_LIMIT,
             "rerank_pool": 15,
             "top_n": 5,
-            "expand_neighbors": True,
+            "expand_neighbors": False,
         },
     }
 

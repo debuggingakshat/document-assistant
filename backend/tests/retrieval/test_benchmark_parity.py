@@ -71,7 +71,7 @@ async def test_real_chat_pipeline(pipeline):
     assert (
         keyword.call_args.kwargs["query_text"] == 'Apple capex 2024 OR Apple "property and equipment" 2024'
     )
-    assert neighbors.call_count == 2
+    neighbors.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -90,7 +90,7 @@ async def test_inference_does_not_borrow_labels(pipeline, query, calls):
 def test_neighbor_text_is_not_a_hit(pipeline):
     retriever, _, _ = pipeline
     case = bench.BENCHMARK_QUERIES[0]
-    passages = retriever.retrieve(case.query, case.ticker, case.fiscal_year)
+    passages = retriever.retrieve(case.query, case.ticker, case.fiscal_year, expand_neighbors=True)
     other = next(p for p in passages if p.chunk_index == 1)
     assert case.target_terms[0] in other.full_context_text
     assert not case.matches(other)

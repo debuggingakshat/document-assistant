@@ -64,7 +64,7 @@ async def main() -> None:
             ticker=ticker,
             fiscal_year=fy,
             top_n=5,
-            expand_neighbors=True,
+            expand_neighbors=False,
         )
         print(f"Retrieved {len(passages)} passages from Supabase.")
 

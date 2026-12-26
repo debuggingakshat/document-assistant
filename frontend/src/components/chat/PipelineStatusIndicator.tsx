@@ -112,7 +112,7 @@ export function PipelineStatusIndicator({
                   stage === "searching"
                     ? "Concurrent Hybrid Retrieval (FTS + pgvector)"
                     : stage === "fusion"
-                    ? "Reciprocal Rank Fusion & Neighbor Expansion"
+                    ? "Reciprocal Rank Fusion & Reranking"
                     : stage === "reasoning"
                     ? `PydanticAI Reasoning with ${activeModelLabel}`
                     : stage === "validating"
@@ -230,7 +230,7 @@ export function PipelineStatusIndicator({
               • <strong className="text-foreground">FTS Query Engine</strong>: PostgreSQL <span className="text-primary">websearch_to_tsquery</span> with salient keyword extractor & <span className="text-primary">ts_rank_cd</span>
             </li>
             <li>
-              • <strong className="text-foreground">Fusion Algorithm</strong>: <span className="text-primary">{typeof details.algorithm === "string" ? details.algorithm : "Reciprocal Rank Fusion"}</span> with reranking and neighboring context
+              • <strong className="text-foreground">Fusion Algorithm</strong>: <span className="text-primary">{typeof details.algorithm === "string" ? details.algorithm : "Reciprocal Rank Fusion"}</span> with reranking
             </li>
             <li>
               • <strong className="text-foreground">Reasoning Engine</strong>: <span className="text-primary">PydanticAI Agent</span> via Google AI Studio ({activeModelLabel})

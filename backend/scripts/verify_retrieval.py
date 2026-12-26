@@ -70,7 +70,7 @@ def main() -> None:
             ticker=ticker,
             fiscal_year=fy,
             top_n=3,
-            expand_neighbors=True,
+            expand_neighbors=False,
         )
         latency = (time.perf_counter() - start_q) * 1000
 

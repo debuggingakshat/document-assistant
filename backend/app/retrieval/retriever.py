@@ -19,7 +19,7 @@ from ingest.embedder import GoogleEmbedder
 logger = logging.getLogger(__name__)
 
 
-# Only the source viewer sees neighbors. Never truncate the citable owner.
+# Optional diagnostic context must never truncate the citable owner.
 NEIGHBOR_CHARS = 3200
 
 
@@ -83,7 +83,7 @@ class Retriever:
         fiscal_year: int | None = None,
         top_n: int = 5,
         candidate_limit: int = 20,
-        expand_neighbors: bool = True,
+        expand_neighbors: bool = False,
     ) -> list[RetrievedPassage]:
         """Perform end-to-end hybrid retrieval with query expansion, RRF, heuristic reranking, and context expansion.
 
@@ -177,77 +177,76 @@ class Retriever:
         if comparison:
             reranked_candidates = _comparison_hits(reranked_candidates, issuers, top_n)
 
-        # 4. Optional neighbor chunk context expansion with batched queries
         passages: list[RetrievedPassage] = []
-        with self.engine.connect() as conn:
-            # Collect all neighbor requests grouped by document_id
-            neighbor_cache: dict[tuple[uuid.UUID, int], str] = {}
-            if expand_neighbors:
-                doc_to_indices: dict[uuid.UUID, set[int]] = {}
-                for item in reranked_candidates:
-                    c = item.chunk
-                    positions = doc_to_indices.setdefault(c.document_id, set())
-                    positions.add(c.chunk_index + 1)
-                    if c.chunk_index > 0:
-                        positions.add(c.chunk_index - 1)
+        neighbor_cache: dict[tuple[uuid.UUID, int], str] = {}
+        # Batch only the final table candidates, never the whole search result.
+        document_ids = {
+            item.chunk.document_id for item in reranked_candidates
+            if item.chunk.metadata.get("is_table") and " = " in item.chunk.chunk_text
+        }
+        scales = {}
+        if document_ids or (expand_neighbors and reranked_candidates):
+            with self.engine.connect() as conn:
+                if expand_neighbors:
+                    doc_to_indices: dict[uuid.UUID, set[int]] = {}
+                    for item in reranked_candidates:
+                        c = item.chunk
+                        positions = doc_to_indices.setdefault(c.document_id, set())
+                        positions.add(c.chunk_index + 1)
+                        if c.chunk_index > 0:
+                            positions.add(c.chunk_index - 1)
 
-                for doc_id, indices in doc_to_indices.items():
-                    res = fetch_neighbor_chunks(
-                        conn=conn, document_id=doc_id, chunk_indices=sorted(indices)
+                    for doc_id, indices in doc_to_indices.items():
+                        res = fetch_neighbor_chunks(
+                            conn=conn, document_id=doc_id, chunk_indices=sorted(indices)
+                        )
+                        for c_idx, c_txt in res.items():
+                            neighbor_cache[(doc_id, c_idx)] = c_txt
+
+                if document_ids:
+                    rows = conn.execute(
+                        text("SELECT id, content_md FROM source_documents WHERE id = ANY(:ids)"),
+                        {"ids": list(document_ids)},
                     )
-                    for c_idx, c_txt in res.items():
-                        neighbor_cache[(doc_id, c_idx)] = c_txt
+                    scales = {doc_id: table_units(markdown) for doc_id, markdown in rows}
 
-            # Batch only the final table candidates, never the whole search result.
-            document_ids = {
-                item.chunk.document_id for item in reranked_candidates
-                if item.chunk.metadata.get("is_table") and " = " in item.chunk.chunk_text
-            }
-            scales = {}
-            if document_ids:
-                rows = conn.execute(
-                    text("SELECT id, content_md FROM source_documents WHERE id = ANY(:ids)"),
-                    {"ids": list(document_ids)},
-                )
-                scales = {doc_id: table_units(markdown) for doc_id, markdown in rows}
+        for item in reranked_candidates:
+            chunk = item.chunk
+            meta = chunk.metadata or {}
+            headings = meta.get("headings", [])
+            is_table = bool(meta.get("is_table", False))
 
-            for item in reranked_candidates:
-                chunk = item.chunk
-                meta = chunk.metadata or {}
-                headings = meta.get("headings", [])
-                is_table = bool(meta.get("is_table", False))
+            # Build citation string
+            section_label = (
+                " > ".join(headings) if headings else f"Chunk {chunk.chunk_index}"
+            )
+            citation = (
+                f"{chunk.company_name} ({chunk.ticker}) FY{chunk.fiscal_year} {chunk.filing_type} "
+                f"[{section_label}]"
+            )
 
-                # Build citation string
-                section_label = (
-                    " > ".join(headings) if headings else f"Chunk {chunk.chunk_index}"
+            passages.append(
+                RetrievedPassage(
+                    chunk_id=chunk.id,
+                    accession_number=meta.get("accession_number"),
+                    document_id=chunk.document_id,
+                    ticker=chunk.ticker,
+                    company_name=chunk.company_name,
+                    fiscal_year=chunk.fiscal_year,
+                    filing_type=chunk.filing_type,
+                    filing_date=chunk.filing_date,
+                    source_url=chunk.source_url,
+                    page=meta.get("page"),
+                    chunk_index=chunk.chunk_index,
+                    text=chunk.chunk_text,
+                    full_context_text=_context(chunk, neighbor_cache),
+                    rrf_score=item.rrf_score,
+                    headings=headings,
+                    is_table=is_table,
+                    citation_source=citation,
+                    table_units=scales.get(chunk.document_id, {}),
                 )
-                citation = (
-                    f"{chunk.company_name} ({chunk.ticker}) FY{chunk.fiscal_year} {chunk.filing_type} "
-                    f"[{section_label}]"
-                )
-
-                passages.append(
-                    RetrievedPassage(
-                        chunk_id=chunk.id,
-                        accession_number=meta.get("accession_number"),
-                        document_id=chunk.document_id,
-                        ticker=chunk.ticker,
-                        company_name=chunk.company_name,
-                        fiscal_year=chunk.fiscal_year,
-                        filing_type=chunk.filing_type,
-                        filing_date=chunk.filing_date,
-                        source_url=chunk.source_url,
-                        page=meta.get("page"),
-                        chunk_index=chunk.chunk_index,
-                        text=chunk.chunk_text,
-                        full_context_text=_context(chunk, neighbor_cache),
-                        rrf_score=item.rrf_score,
-                        headings=headings,
-                        is_table=is_table,
-                        citation_source=citation,
-                        table_units=scales.get(chunk.document_id, {}),
-                    )
-                )
+            )
 
         logger.info("Retrieved and reranked %d passages", len(passages))
         return passages
@@ -259,7 +258,7 @@ class Retriever:
         fiscal_year: int | None = None,
         top_n: int = 5,
         candidate_limit: int = 20,
-        expand_neighbors: bool = True,
+        expand_neighbors: bool = False,
     ) -> list[RetrievedPassage]:
         """Asynchronous wrapper for retrieve() to prevent event loop blocking."""
         import asyncio

@@ -20,6 +20,6 @@ For nonzero vectors, cosine distance is one minus cosine similarity. The scale o
 
 ## Passage boundaries
 
-The default output is up to five [passages](models.py). Adjacent chunks from the same document can supply viewer context. Only the selected chunk's own text is citable under its ID. [Table unit recovery](table_units.py) can use stored filing Markdown to identify a scale. The [validator](../grounding/README.md) checks quotations against the owning chunk.
+The default output is up to five [passages](models.py). Chat, follow-up searches and benchmarks skip adjacent chunks. A diagnostic caller can explicitly set `expand_neighbors=True` to inspect surrounding text from the same document. Only the selected chunk's own text is citable under its ID. [Table unit recovery](table_units.py) can use stored filing Markdown to identify a scale. The [validator](../grounding/README.md) checks quotations against the owning chunk.
 
 Run offline tests from `backend/` with `uv run --locked --group ingest pytest -m "not integration" tests/retrieval`. A live search requires a populated database and embedding credentials.

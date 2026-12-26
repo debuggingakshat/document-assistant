@@ -181,7 +181,7 @@ def _retrieve_fixture(monkeypatch, candidates, neighbors, query="Apple sales", t
     )
     monkeypatch.setattr("app.retrieval.retriever.fetch_neighbor_chunks", neighbors)
     return Retriever(embedder=MockEmbedder(), engine=MagicMock()).retrieve(
-        query, top_n=top_n
+        query, top_n=top_n, expand_neighbors=True
     )
 
 
@@ -250,3 +250,39 @@ def test_middle_chunk_requests_both_sides_once(monkeypatch):
     )
     assert last.text not in first.full_context_text
     assert first.text not in last.full_context_text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_table", [False, True])
+async def test_default_search_skips_neighbors_without_changing_rank_or_units(monkeypatch, with_table):
+    apple = _sample_chunk(uuid.uuid4(), is_table=with_table)
+    amazon = _sample_chunk(uuid.uuid4())
+    amazon.ticker, amazon.company_name = "AMZN", "Amazon"
+    if with_table:
+        apple.chunk_text = "Revenue, 2024 = 245,122."
+    engine = MagicMock()
+    conn = engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value = [(apple.document_id, (
+        "| (In millions) | 2024 | 2023 |\n|---|---|---|\n| Revenue | 245,122 | 211,915 |"
+    ))]
+    neighbors = MagicMock(return_value={4: "Previous chunk"})
+    monkeypatch.setattr("app.retrieval.retriever.fetch_neighbor_chunks", neighbors)
+    monkeypatch.setattr("app.retrieval.retriever.search_keyword", MagicMock(return_value=[]))
+    monkeypatch.setattr("app.retrieval.retriever.search_semantic", MagicMock(return_value=[apple, amazon]))
+    retriever = Retriever(embedder=MockEmbedder(), engine=engine)
+    query = "Compare Apple and Amazon revenue"
+    default = await retriever.retrieve_async(query)
+    neighbors.assert_not_called()
+    assert engine.connect.call_count == 2 + int(with_table)
+    assert conn.execute.call_count == int(with_table)
+    assert all(hit.full_context_text == hit.text for hit in default)
+    if with_table:
+        hit = next(p for p in default if p.ticker == "AAPL")
+        assert hit.table_units[("revenue", "2024", "245,122")] == "millions"
+        assert conn.execute.call_args.args[1]["ids"] == [apple.document_id]
+    expanded = retriever.retrieve(query, expand_neighbors=True)
+    assert neighbors.call_count == 2
+    assert all("Previous chunk" in p.full_context_text for p in expanded)
+    assert [p.model_dump(exclude={"full_context_text"}) for p in default] == [
+        p.model_dump(exclude={"full_context_text"}) for p in expanded
+    ]

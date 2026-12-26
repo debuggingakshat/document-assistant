@@ -349,7 +349,7 @@ def create_document_agent(
             ticker=ticker,
             fiscal_year=fiscal_year,
             top_n=top_n,
-            expand_neighbors=True,
+            expand_neighbors=False,
         )
 
         ctx.deps.register_passages(passages)
