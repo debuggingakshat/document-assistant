@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from pydantic_ai.messages import (
     ModelResponse,
     SystemPromptPart,
@@ -12,7 +13,13 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import FunctionModel
 
 from app.assistant.agent import DocumentAgentDeps, _resolve_draft, create_document_agent
-from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.assistant.schemas import (
+    AnswerDraft,
+    CitationItem,
+    Claim,
+    DraftCitation,
+    GroundedAnswer,
+)
 from app.chat import orchestrator
 from app.grounding.validator import GroundingValidator
 from app.retrieval.models import RetrievedPassage
@@ -46,7 +53,7 @@ async def test_non_filing_routes_have_no_research_tools(monkeypatch, prompt):
         return ModelResponse(
             parts=[
                 ToolCallPart(
-                    info.output_tools[0].name, {"answer": "General explanation."}
+                    info.output_tools[0].name, {"answer": [{"text": "General explanation."}]}
                 )
             ]
         )
@@ -131,7 +138,7 @@ async def test_source_instructions_are_quoted_data():
                 ToolCallPart(
                     info.output_tools[0].name,
                     {
-                        "answer": "I cannot verify this from the excerpts.",
+                        "answer": [{"text": "I cannot verify this from the excerpts."}],
                         "has_sufficient_evidence": False,
                     },
                 )
@@ -241,17 +248,15 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes,
         calls.append(str(messages))
         broken = bad_quotes and len(calls) == 1
         second = right if broken or (repair and len(calls) > 1) else wrong
-        draft = GroundedAnswer(
+        draft = AnswerDraft(
             has_sufficient_evidence=not partial or len(calls) > 1,
-            answer=" ".join(
-                f"{p.text[:-1]} [^{i}]." for i, p in enumerate([apple, second], 1)
-            ),
+            answer=[Claim(text=p.text, citation_ids=[i]) for i, p in enumerate([apple, second], 1)],
             citations=[
-                CitationItem(
+                DraftCitation(
                     chunk_id=p.chunk_id,
                     ticker=p.ticker,
                     fiscal_year=2024,
-                    citation_label=f"[^{i}]",
+                    citation_id=i,
                     snippet=p.text + " private invention" if broken and i > 2 - bad_quotes else p.text,
                 )
                 for i, p in enumerate([apple, second], 1)
@@ -277,7 +282,7 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes,
         return
     assert len(calls) == 2
     if bad_quotes:
-        assert "[^2]: check continuous excerpt" in deps.correction_prompt
+        assert "ID 2: check continuous excerpt" in deps.correction_prompt
         assert "private invention" not in deps.correction_prompt
     if bad_quotes == 2:
         assert "Missing comparison evidence for AAPL" in deps.correction_prompt
@@ -328,14 +333,14 @@ def test_comparison_gaps_distinguish_absent_issuer_and_unrelated_quote():
     [
         ("fiscal_year", 2023, "filing year"),
         ("snippet", "Untrusted invented text", "continuous excerpt"),
-        ("citation_label", "[^2]", "add a matching citation item"),
-        ("answer", "Apple reported Untrusted revenue of $987 million [^1].", "Recheck figures cited with [^1]"),
-        ("answer", "Microsoft reported Untrusted revenue [^1].", "MSFT"),
-        ("answer", "Apple sales rose due to Untrusted demand [^1].", "causal claims cited with [^1]"),
-        ("answer", "Apple reported sales [^1]. Microsoft reported Untrusted sales.", "uncited claim for MSFT"),
+        ("citation_id", 2, "add a matching citation item"),
+        ("answer", "Apple reported Untrusted revenue of $987 million.", "Recheck figures cited with ID 1"),
+        ("answer", "Microsoft reported Untrusted revenue.", "MSFT"),
+        ("answer", "Apple sales rose due to Untrusted demand.", "causal claims cited with ID 1"),
+        ("answer", "Apple reported sales. Microsoft reported Untrusted sales.", "uncited claim for MSFT"),
         (
             "answer",
-            "Microsoft reported Untrusted sales [^1]. Amazon reported sales.",
+            "Microsoft reported Untrusted sales. Amazon reported sales.",
             "uncited claim for AMZN",
         ),
         ("snippet", "manufacture", "complete words"),
@@ -352,17 +357,22 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
 
     def reply(messages, info):
         calls.append(str(messages))
-        citation = CitationItem(
+        citation = DraftCitation(
             chunk_id=p.chunk_id,
             ticker=p.ticker,
             fiscal_year=2024,
-            citation_label="[^1]",
+            citation_id=1,
             snippet=p.text,
         )
         if len(calls) == 1 and field != "answer":
             setattr(citation, field, value)
-        draft = GroundedAnswer(
-            answer=value if field == "answer" and len(calls) == 1 else "Apple relies on third-party manufacturers [^1].",
+        text = value if field == "answer" and len(calls) == 1 else "Apple relies on third-party manufacturers."
+        first, _, rest = text.partition(". ")
+        claims = [Claim(text=first + "." if rest else first, citation_ids=[1])]
+        if rest:
+            claims.append(Claim(text=rest))
+        draft = AnswerDraft(
+            answer=claims,
             citations=[citation],
         )
         return ModelResponse(
@@ -384,7 +394,7 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
         assert hint in deps.correction_prompt and "Untrusted" not in deps.correction_prompt
         log.warning.assert_not_called()
         return
-    prefix = "[^1]: " if field == "citation_label" else "[^1]: check "
+    prefix = "ID 1: " if field == "citation_id" else "ID 1: check "
     assert prefix + hint in deps.correction_prompt
     assert "Untrusted" not in deps.correction_prompt
     log.warning.assert_called_once()
@@ -409,15 +419,15 @@ async def test_urgency_comparison_retries_once_then_marks_remaining_gap(repair, 
         claim = "Apple relies on suppliers"
         if repair and len(calls) == 2:
             claim = "Apple's supplier warning became more urgent"
-        draft = GroundedAnswer(
-            answer=claim + " [^1][^2].",
+        draft = AnswerDraft(
+            answer=[Claim(text=claim + ".", citation_ids=[1, 2])],
             has_sufficient_evidence=not partial or len(calls) > 1,
             citations=[
-                CitationItem(
+                DraftCitation(
                     chunk_id=p.chunk_id,
                     ticker=p.ticker,
                     fiscal_year=p.fiscal_year,
-                    citation_label=f"[^{i}]",
+                    citation_id=i,
                     snippet=p.text,
                 )
                 for i, p in enumerate(rows, 1)
@@ -512,14 +522,14 @@ async def test_missing_comparison_evidence_stays_partial_after_one_retry(breakdo
 
     def reply(messages, info):
         calls.append(str(messages))
-        draft = GroundedAnswer(
-            answer="Apple reported geographic revenue in Europe [^1].",
+        draft = AnswerDraft(
+            answer=[Claim(text="Apple reported geographic revenue in Europe.", citation_ids=[1])],
             citations=[
-                CitationItem(
+                DraftCitation(
                     chunk_id=p.chunk_id,
                     ticker=p.ticker,
                     fiscal_year=p.fiscal_year,
-                    citation_label="[^1]",
+                    citation_id=1,
                     snippet=p.text,
                 )
             ],
@@ -586,13 +596,13 @@ async def test_restart_after_failed_repair_uses_fresh_markers(monkeypatch, suppo
         calls.append(str(messages))
         if len(calls) == 2:
             raise orchestrator.ModelHTTPError(404, "primary")
-        label = "[^77]" if len(calls) == 1 else "[^1]"
-        citation = CitationItem(
+        label = 77 if len(calls) == 1 else 1
+        citation = DraftCitation(
             chunk_id=passage.chunk_id, ticker="AAPL", fiscal_year=2024,
-            citation_label=label,
+            citation_id=label,
             snippet=passage.text if supported and len(calls) > 1 else "private invention",
         )
-        draft = GroundedAnswer(answer=f"Apple reported sales {label}.", citations=[citation])
+        draft = AnswerDraft(answer=[Claim(text="Apple reported sales.", citation_ids=[label])], citations=[citation])
         return ModelResponse(parts=[
             ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
         ])
@@ -606,8 +616,8 @@ async def test_restart_after_failed_repair_uses_fresh_markers(monkeypatch, suppo
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert len(calls) == 3
-    assert "[^77]: check continuous excerpt" in calls[1]
-    assert "[^77]" not in calls[2] and "private invention" not in calls[2]
+    assert "ID 77: check continuous excerpt" in calls[1]
+    assert "ID 77" not in calls[2] and "private invention" not in calls[2]
     assert "Revise this draft" not in calls[2]
     assert "continuous verbatim excerpt" in calls[2]
     assert passage.text in calls[2]
@@ -864,8 +874,7 @@ def test_comparison_measure_emphasis(question, claim, excerpt, missing):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("label", ["1", "[1]", "^1", " [^1] ", "[^1]"])
-async def test_agent_resolves_source_selection_before_validation(label):
+async def test_agent_resolves_source_selection_before_validation():
     passage = source("Products and services. Apple reported sales of $42 million.")
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[passage])
     calls = []
@@ -877,13 +886,13 @@ async def test_agent_resolves_source_selection_before_validation(label):
                 ToolCallPart(
                     info.output_tools[0].name,
                     {
-                        "answer": "Apple reported sales of $42 million [^1].",
+                        "answer": [{"text": "Apple reported sales of $42 million.", "citation_ids": [1]}],
                         "citations": [
                             {
                                 "chunk_id": str(passage.chunk_id),
                                 "ticker": "AAPL",
                                 "fiscal_year": 2024,
-                                "citation_label": label,
+                                "citation_id": 1,
                                 "snippet": "@2",
                             }
                         ],
@@ -974,28 +983,27 @@ def test_partial_single_metric_is_visible_to_reader():
 @pytest.mark.parametrize(
     ("label", "snippet"),
     [
-        ("2", "@1"),
-        ("01", "@1"),
-        ("[^1]", "@0"),
-        ("1", "@3"),
-        ("1", "@1-2"),
-        ("1", "@2"),
-        ("1", "Apple reported $41 million."),
+        (2, "@1"),
+        (1, "@0"),
+        (1, "@3"),
+        (1, "@1-2"),
+        (1, "@2"),
+        (1, "Apple reported $41 million."),
     ],
 )
-def test_shorthand_cannot_bypass_publication(label, snippet):
+def test_integer_reference_cannot_bypass_publication(label, snippet):
     p = source(
         "Apple reported revenue of $42 million. Apple reported profit of $5 million."
     )
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
-    draft = GroundedAnswer(
-        answer="Apple reported revenue of $42 million [^1].",
+    draft = AnswerDraft(
+        answer=[Claim(text="Apple reported revenue of $42 million.", citation_ids=[1])],
         citations=[
-            CitationItem(
+            DraftCitation(
                 chunk_id=p.chunk_id,
                 ticker="AAPL",
                 fiscal_year=2024,
-                citation_label=label,
+                citation_id=label,
                 snippet=snippet,
             )
         ],
@@ -1006,22 +1014,22 @@ def test_shorthand_cannot_bypass_publication(label, snippet):
     assert not check.is_valid and not answer.citations and "$42" not in answer.answer
 
 
-def test_shorthand_collisions_and_unknown_sources_fail_closed():
+def test_integer_reference_collisions_and_unknown_sources_fail_closed():
     p = source("Apple reported higher sales.")
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
-    item = CitationItem(
+    item = DraftCitation(
         chunk_id=p.chunk_id,
         ticker="AAPL",
         fiscal_year=2024,
-        citation_label="1",
+        citation_id=1,
         snippet="@1",
     )
     for items in (
-        [item, item.model_copy(update={"citation_label": "[^1]"})],
+        [item, item],
         [item.model_copy(update={"chunk_id": uuid4()})],
     ):
-        draft = GroundedAnswer(
-            answer="Apple reported higher sales [^1].", citations=items
+        draft = AnswerDraft(
+            answer=[Claim(text="Apple reported higher sales.", citation_ids=[1])], citations=items
         )
         result = GroundingValidator().validate(_resolve_draft(draft, deps), [p])
         assert not result.is_valid and not result.verified_citations
@@ -1052,3 +1060,28 @@ async def test_streamed_clarification_skips_title_and_model(monkeypatch):
     assert "business segment" in save.call_args.kwargs["content"]
     title.assert_not_called()
     agent.run.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [True, False, "1", "[^1]", 1.0, 1.2, 0, -1, 2147483648, None])
+def test_reference_ids_are_strict_database_integers(bad):
+    with pytest.raises(ValidationError):
+        Claim(text="Sales.", citation_ids=[bad])
+    with pytest.raises(ValidationError):
+        DraftCitation(chunk_id=uuid4(), ticker="AAPL", fiscal_year=2024, citation_id=bad)
+
+
+@pytest.mark.parametrize("text", ["Already cited [^1].", "Manual [2]", " ", "Bad [^x]"])
+def test_model_cannot_insert_its_own_markers(text):
+    with pytest.raises(ValidationError):
+        Claim(text=text, citation_ids=[1])
+
+
+def test_backend_places_shared_repeated_and_out_of_order_references():
+    draft = AnswerDraft(answer=[
+        Claim(text="A comparison.", citation_ids=[7, 2]),
+        Claim(text="| Services | $42 |", citation_ids=[2]),
+        Claim(text="A limitation."),
+    ])
+    resolved = _resolve_draft(draft, DocumentAgentDeps(retriever=Mock()))
+    assert resolved.answer == "A comparison [^7][^2].\n| Services | $42 [^2] |\nA limitation."
+    assert not GroundingValidator().validate(resolved, [], requires_evidence=True).is_valid

@@ -22,7 +22,7 @@ from app.assistant.coverage import (
 )
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
-from app.assistant.schemas import GroundedAnswer
+from app.assistant.schemas import AnswerDraft, CitationItem, GroundedAnswer
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
@@ -68,25 +68,29 @@ def _excerpts(text: str) -> dict[str, str]:
     return {f"@{i}": span for i, span in enumerate(filter(str.strip, spans), 1)}
 
 
-def _resolve_draft(draft: GroundedAnswer, deps: DocumentAgentDeps) -> GroundedAnswer:
-    """Resolve model shorthand before both draft review and final validation."""
-    from app.grounding.evidence import inline_markers, valid_label
-
-    markers = inline_markers(draft.answer)
+def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswer:
+    """Convert the model's integer references before any grounding checks."""
     passages = {p.chunk_id: p for p in deps.all_retrieved_passages}
     citations = []
     for item in draft.citations:
-        label = item.citation_label.strip()
-        # Never infer a number by position or rewrite the claim itself.
-        if re.fullmatch(r"(?:\^?[1-9][0-9]{0,9}|\[[1-9][0-9]{0,9}\])", label):
-            label = f"[^{label.strip('[]^')}]"
-        if label not in markers or not valid_label(label):
-            label = item.citation_label
         snippet = item.snippet
         if snippet.startswith("@") and item.chunk_id in passages:
             snippet = _excerpts(passages[item.chunk_id].text).get(snippet, "")
-        citations.append(item.model_copy(update={"citation_label": label, "snippet": snippet}))
-    return draft.model_copy(update={"citations": citations})
+        citations.append(CitationItem(
+            **item.model_dump(exclude={"citation_id", "snippet"}),
+            citation_label=f"[^{item.citation_id}]",
+            snippet=snippet,
+        ))
+    return GroundedAnswer(
+        **draft.model_dump(exclude={"answer", "citations"}),
+        answer="\n".join(claim.render() for claim in draft.answer),
+        citations=citations,
+    )
+
+
+def submit_answer(ctx: RunContext[DocumentAgentDeps], draft: AnswerDraft) -> GroundedAnswer:
+    """Submit ordered claims and the sources supporting each claim."""
+    return _resolve_draft(draft, ctx.deps)
 
 
 def _source_record(passage: RetrievedPassage) -> str:
@@ -152,7 +156,7 @@ def create_document_agent(
         model=active_model,
         deps_type=DocumentAgentDeps,
         capabilities=[ProcessHistory(_attach_data)],
-        output_type=GroundedAnswer,
+        output_type=submit_answer,
         system_prompt=get_system_instructions(),
     )
 
@@ -162,8 +166,6 @@ def create_document_agent(
     ) -> GroundedAnswer:
         # The orchestrator still checks the final attempt before saving or streaming.
         deps = ctx.deps
-        if deps.can_research:
-            draft = _resolve_draft(draft, deps)
         if (
             deps.correction_prompt
             or ctx.retry
@@ -224,12 +226,14 @@ def create_document_agent(
                 )
             )
         )
-        feedback = " ".join([*result.correction_hints, *reasons]) or "Match each marker to a verified citation item."
+        feedback = " ".join([*result.correction_hints, *reasons]) or "Match each ID to a verified citation item."
+        # Grounding diagnostics use the published format. Keep it out of model examples.
+        feedback = re.sub(r"\[\^([0-9]+)\]", r"ID \1", feedback)
         deps.restart_guidance = (
             "Choose an @N excerpt key from the cited chunk or copy one continuous verbatim excerpt. "
-            "Keep one issuer per sentence with its matching marker. Omit unsupported introductions. "
+            "Keep one issuer per sentence with its matching citation IDs. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
-            "Return just the requested facts, with inline markers for each claim. "
+            "Return just the requested facts, with integer citation_ids on each claim. "
             "Include the local measure heading for segment, product and total rows. For flattened tables copy one exact cell with its heading. For Markdown tables quote the year header through the supporting row from the same chunk. "
             "Remove extra commentary and duplicate sources. Never join quotes. "
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "

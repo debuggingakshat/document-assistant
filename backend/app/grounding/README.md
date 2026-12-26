@@ -6,7 +6,7 @@ The [orchestrator](../chat/orchestrator.py) supplies the [validator](validator.p
 
 The agent receives a JSON object for each retrieved chunk. Its excerpt keys start at `@1` in each chunk. A model can select one key or supply a continuous quote directly. The backend resolves keys only against the specified chunk before checking the draft and again on the final attempt. An unknown key produces an empty excerpt and fails verification. Normal validation still checks the quoted words, figures, issuer, period and surrounding qualifications.
 
-The model must use `[^1]` style markers in its answer. At the agent boundary a definition such as `1`, `[1]` or `^1` can match that same numbered inline marker. The resolver never renumbers claims or maps by list position. Duplicate definitions still fail.
+The model returns ordered claims with integer `citation_ids` and source definitions with integer `citation_id`. The backend renders each claim and its references into the existing Markdown format before draft and publication checks. IDs must be positive signed 32-bit integers. The backend preserves the supplied IDs, including repeated references across claims. It never pairs claims with sources by position. Missing, duplicate and unused definitions still fail verification.
 
 An unresolved reference to a segment or division prompts a local clarification before search. A partial urgency comparison with two verified years for one issuer can use the existing correction attempt. The final answer labels remaining comparison gaps and marks other cited partial responses explicitly.
 

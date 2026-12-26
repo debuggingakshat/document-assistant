@@ -800,10 +800,10 @@ async def test_one_correction_before_saving_a_filing_answer(save, monkeypatch, c
         attempts.append(len(messages))
         good = corrected and len(attempts) == 2
         payload = {
-            "answer": "Apple reported iPhone sales of $201,183 million [^1].",
+            "answer": [{"text": "Apple reported iPhone sales of $201,183 million.", "citation_ids": [1]}],
             "citations": [{
                 "chunk_id": str(passage.chunk_id),
-                "citation_label": "[^1]",
+                "citation_id": 1,
                 "ticker": "AAPL",
                 "fiscal_year": 2024,
                 "snippet": passage.text if good else "invented quote",
@@ -823,6 +823,11 @@ async def test_one_correction_before_saving_a_filing_answer(save, monkeypatch, c
     assert save.call_count == 1
     assert result.validation.is_valid == corrected
     assert ("201,183" in save.call_args.kwargs["content"]) == corrected
+    if corrected:
+        assert save.call_args.kwargs["content"].endswith("million [^1].")
+        assert [row["citation_index"] for row in save.call_args.kwargs["citations"]] == [1]
+    else:
+        assert save.call_args.kwargs["citations"] == []
 
 
 def test_year_only_followup_preserves_metrics_but_not_comparison_requests():

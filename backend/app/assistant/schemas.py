@@ -1,17 +1,16 @@
 """Structured schemas for grounded assistant answers and citations."""
 
+import re
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+CitationId = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
 
 
-class CitationItem(BaseModel):
-    """A citation mapping an in-line claim to a specific filing chunk."""
-
+class _Source(BaseModel):
     chunk_id: uuid.UUID
-    citation_label: str = Field(
-        description="Copy the exact inline marker including brackets and caret, e.g. [^1]. Never use an excerpt key."
-    )
     ticker: str = Field(description="Company stock ticker, e.g. AAPL")
     company_name: str = Field(default="", description="Full company name")
     fiscal_year: int = Field(description="Filing fiscal year, e.g. 2024")
@@ -25,17 +24,52 @@ class CitationItem(BaseModel):
     )
 
 
-class GroundedAnswer(BaseModel):
-    """The structured, grounded response produced by the Document Assistant."""
+class CitationItem(_Source):
+    """Validated through the existing publication contract."""
 
-    answer: str = Field(
+    citation_label: str
+
+
+class DraftCitation(_Source):
+    model_config = ConfigDict(extra="forbid")
+    citation_id: CitationId = Field(
+        description="Unique positive integer for this source definition."
+    )
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(
         min_length=1,
-        description="Markdown formatted analyst answer with in-line citation indicators like [^1], [^2].",
+        description="One sentence or Markdown row without citation markers.",
     )
-    citations: list[CitationItem] = Field(
+    citation_ids: list[CitationId] = Field(
         default_factory=list,
-        description="List of all citations cited in the answer, referencing retrieved chunks.",
+        description="IDs of all supporting citations, in display order.",
     )
+
+    @field_validator("text")
+    @classmethod
+    def check_text(cls, text: str) -> str:
+        if not text.strip() or re.search(r"\[\s*\^|\[[0-9]+\]", text):
+            raise ValueError(
+                "Supply plain claim text and put integer IDs in citation_ids."
+            )
+        return text
+
+    def render(self) -> str:
+        if not self.citation_ids:
+            return self.text
+        markers = "".join(f"[^{i}]" for i in self.citation_ids)
+        text = self.text.rstrip()
+        if text.startswith("|") and text.endswith("|"):
+            return f"{text[:-1].rstrip()} {markers} |"
+        if text.endswith((".", "!", "?")):
+            return f"{text[:-1]} {markers}{text[-1]}"
+        return f"{text} {markers}"
+
+
+class _AnswerMetadata(BaseModel):
     has_sufficient_evidence: bool = Field(
         default=True,
         description="False for refusals, abstentions or partial evidence. Keep verified citations for supported parts. True for complete answers and general finance explanations.",
@@ -49,3 +83,20 @@ class GroundedAnswer(BaseModel):
         max_length=3,
         description="Up to three concise, highly substantive follow-up research questions an equity research analyst would ask next based on this disclosure and filings.",
     )
+
+
+class AnswerDraft(_AnswerMetadata):
+    """Model output. The backend owns citation formatting."""
+
+    model_config = ConfigDict(extra="forbid")
+    answer: list[Claim] = Field(
+        min_length=1, description="Ordered claims, joined with newlines."
+    )
+    citations: list[DraftCitation] = Field(default_factory=list)
+
+
+class GroundedAnswer(_AnswerMetadata):
+    """The structured answer used by validation, streaming and persistence."""
+
+    answer: str = Field(min_length=1)
+    citations: list[CitationItem] = Field(default_factory=list)

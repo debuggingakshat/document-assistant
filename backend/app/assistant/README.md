@@ -8,7 +8,7 @@ The [orchestrator](../chat/orchestrator.py) routes each turn before generation. 
 
 - `search_filings` invokes the [retriever](../retrieval/README.md) and registers additional results. At most two follow-up searches are available, subject to the remaining request and tool budgets.
 - `read_chunk` accepts an ID from the passages already registered for this turn.
-- The model returns a [GroundedAnswer](schemas.py) with text, evidence status and citation definitions. An output check can request corrections before the [final publication check](../grounding/README.md).
+- The model returns an [AnswerDraft](schemas.py) with ordered claims and integer citation IDs. The backend builds a GroundedAnswer with inline markers and matching citation labels. An output check can request corrections before the [final publication check](../grounding/README.md).
 
 ## Limits and retries
 
@@ -37,7 +37,7 @@ The API sends UTF-8 `text/plain` with `x-vercel-ai-data-stream: v1`. Each record
 | **[`instructions.md`](instructions.md)** | Core compliance prompt enforcing strict grounding, refusal directives, and citation guidelines. |
 | **[`instructions.py`](instructions.py)** | Cached system instructions loader with LRU caching. |
 | **[`model.py`](model.py)** | Gemini model factory and legacy selection aliases. |
-| **[`schemas.py`](schemas.py)** | Pydantic output schemas (`GroundedAnswer`, `CitationItem`). |
+| **[`schemas.py`](schemas.py)** | Pydantic output schemas (`AnswerDraft`, `Claim`, `DraftCitation`, `GroundedAnswer`, `CitationItem`). |
 
 ---
 
