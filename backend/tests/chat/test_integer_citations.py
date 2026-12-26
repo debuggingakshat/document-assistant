@@ -16,7 +16,8 @@ from app.retrieval.models import RetrievedPassage
 
 
 @pytest.mark.anyio
-async def test_gemini_integer_citations_round_trip():
+@pytest.mark.parametrize("first_draft", ["valid", "omitted", "unused"])
+async def test_gemini_integer_citations_round_trip(first_draft):
     passage = RetrievedPassage(
         chunk_id=uuid4(),
         document_id=uuid4(),
@@ -47,6 +48,14 @@ async def test_gemini_integer_citations_round_trip():
                 }
             ],
         }
+        if len(requests) == 1 and first_draft != "valid":
+            claim = args["answer"][0]
+            if first_draft == "omitted":
+                del claim["citation_ids"]
+            else:
+                claim["citation_ids"] = []
+            source = args["citations"][0]
+            args["citations"] = [dict(source, citation_id=i) for i in range(1, 10)]
         call = {"name": "final_result", "args": args}
         return httpx.Response(
             200,
@@ -77,10 +86,18 @@ async def test_gemini_integer_citations_round_trip():
     finally:
         await client.aio.aclose()
         client.close()
-    assert len(requests) == 1
+    assert len(requests) == (1 if first_draft == "valid" else 2)
+    if first_draft == "unused":
+        feedback = json.dumps(requests[1]["contents"][-1])
+        assert "For each unused citation_id" in feedback
+        assert "ID 1 ID 2 ID 3 ID 4 ID 5 and 4 more" in feedback
+        assert "[^" not in feedback
+    if first_draft == "omitted":
+        assert "citation_ids" in json.dumps(requests[1]["contents"][-1])
     tools = requests[0]["tools"][0]["functionDeclarations"]
     output = next(tool for tool in tools if tool["name"] == "final_result")
     definitions = output["parameters_json_schema"]["$defs"]
+    assert "citation_ids" in definitions["Claim"]["required"]
     reference = definitions["Claim"]["properties"]["citation_ids"]["items"]
     source = definitions["DraftCitation"]
     assert "citation_label" not in source["properties"]
@@ -90,5 +107,6 @@ async def test_gemini_integer_citations_round_trip():
         assert (schema["minimum"], schema["maximum"]) == (1, 2_147_483_647)
     assert "[^" not in json.dumps(requests[0]["systemInstruction"])
     assert result.output.answer == "Apple reported higher sales [^7]."
+    assert len(result.output.citations) == 1
     assert result.output.citations[0].citation_label == "[^7]"
     assert result.output.citations[0].snippet == passage.text

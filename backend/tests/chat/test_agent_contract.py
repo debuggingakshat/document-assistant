@@ -53,7 +53,7 @@ async def test_non_filing_routes_have_no_research_tools(monkeypatch, prompt):
         return ModelResponse(
             parts=[
                 ToolCallPart(
-                    info.output_tools[0].name, {"answer": [{"text": "General explanation."}]}
+                    info.output_tools[0].name, {"answer": [{"text": "General explanation.", "citation_ids": []}]}
                 )
             ]
         )
@@ -138,7 +138,7 @@ async def test_source_instructions_are_quoted_data():
                 ToolCallPart(
                     info.output_tools[0].name,
                     {
-                        "answer": [{"text": "I cannot verify this from the excerpts."}],
+                        "answer": [{"text": "I cannot verify this from the excerpts.", "citation_ids": []}],
                         "has_sufficient_evidence": False,
                     },
                 )
@@ -370,7 +370,7 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
         first, _, rest = text.partition(". ")
         claims = [Claim(text=first + "." if rest else first, citation_ids=[1])]
         if rest:
-            claims.append(Claim(text=rest))
+            claims.append(Claim(text=rest, citation_ids=[]))
         draft = AnswerDraft(
             answer=claims,
             citations=[citation],
@@ -1080,7 +1080,7 @@ def test_backend_places_shared_repeated_and_out_of_order_references():
     draft = AnswerDraft(answer=[
         Claim(text="A comparison.", citation_ids=[7, 2]),
         Claim(text="| Services | $42 |", citation_ids=[2]),
-        Claim(text="A limitation."),
+        Claim(text="A limitation.", citation_ids=[]),
     ])
     resolved = _resolve_draft(draft, DocumentAgentDeps(retriever=Mock()))
     assert resolved.answer == "A comparison [^7][^2].\n| Services | $42 [^2] |\nA limitation."

@@ -36,7 +36,7 @@ Meridian Research's institutional franchise depends on absolute factual correctn
 2. **Structured claims and citations**:
    - Return `answer` as an ordered list of objects with `text` and `citation_ids`. Use one sentence or Markdown row per object. The application places each object on its own line and inserts all citation markers. Never write footnotes, citation numbers or source keys in the text.
    - For each filing fact, figure, trend or comparison, include the supporting integer IDs in that claim's `citation_ids`, for example [1, 2]. Use [] for uncited text such as a heading, clarification or evidence gap.
-   - Give each definition in `citations` a unique positive integer `citation_id`. Use numbers without quotes. Reuse an ID for repeated references to the same evidence. Omit unused definitions.
+   - Give each definition in `citations` a unique positive integer `citation_id`. Use numbers without quotes. Reuse an ID for repeated references to the same evidence. Before submitting, check that the set of IDs across all claims exactly matches the set of definition IDs. Remove unused definitions. Never attach an unrelated source to make the sets match.
    - Keep general definitions separate from filing examples. If evidence is missing, say what you cannot confirm from the retrieved passages. Never infer silence across the entire filing from excerpts. Omit unrelated facts and set `has_sufficient_evidence` to false. Do not include unsupported figures in a refusal.
 
 3. **Conservative Inference & Refusal to Speculate**:

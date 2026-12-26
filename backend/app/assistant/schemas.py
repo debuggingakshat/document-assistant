@@ -44,8 +44,7 @@ class Claim(BaseModel):
         description="One sentence or Markdown row without citation markers.",
     )
     citation_ids: list[CitationId] = Field(
-        default_factory=list,
-        description="IDs of all supporting citations, in display order.",
+        description="Supporting citation_id values in display order. Use [] for uncited text.",
     )
 
     @field_validator("text")
@@ -92,7 +91,10 @@ class AnswerDraft(_AnswerMetadata):
     answer: list[Claim] = Field(
         min_length=1, description="Ordered claims, joined with newlines."
     )
-    citations: list[DraftCitation] = Field(default_factory=list)
+    citations: list[DraftCitation] = Field(
+        default_factory=list,
+        description="Define each ID used in answer[].citation_ids exactly once. Omit all other sources.",
+    )
 
 
 class GroundedAnswer(_AnswerMetadata):

@@ -243,7 +243,7 @@ async def test_agent_checks_parallel_search_budget_before_retrieval(count):
                 ToolCallPart(
                     info.output_tools[0].name,
                     {
-                        "answer": [{"text": "Insufficient evidence"}],
+                        "answer": [{"text": "Insufficient evidence", "citation_ids": []}],
                         "has_sufficient_evidence": False,
                     },
                 )
@@ -287,11 +287,11 @@ async def test_agent_finishes_within_budget(scenario):
                 parts=[ToolCallPart("search_filings", {"query": "revenue"})]
             )
         draft = {
-            "answer": [{"text": "I cannot confirm this from the retrieved passages."}],
+            "answer": [{"text": "I cannot confirm this from the retrieved passages.", "citation_ids": []}],
             "has_sufficient_evidence": False,
         }
         if scenario == "missing citations" and len(calls) == 1:
-            draft = {"answer": [{"text": "Apple reported a record increase."}]}
+            draft = {"answer": [{"text": "Apple reported a record increase.", "citation_ids": []}]}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, draft)])
 
     agent = create_document_agent(model=FunctionModel(answer))
@@ -335,7 +335,7 @@ async def test_fallback_keeps_evidence_from_prior_tool_calls():
             parts=[
                 ToolCallPart(
                     info.output_tools[0].name,
-                    {"answer": [{"text": "Cannot verify"}], "has_sufficient_evidence": False},
+                    {"answer": [{"text": "Cannot verify", "citation_ids": []}], "has_sufficient_evidence": False},
                 )
             ]
         )

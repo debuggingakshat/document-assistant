@@ -239,6 +239,12 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
+        if result.citation_failures.get("unused_label"):
+            deps.restart_guidance = (
+                "For each unused citation_id, put that number in citation_ids only on claims "
+                "the excerpt supports. Otherwise delete the definition. "
+                + deps.restart_guidance
+            )
         if comparison:
             deps.restart_guidance = f"{comparison} {deps.restart_guidance}"
         deps.correction_prompt = (
