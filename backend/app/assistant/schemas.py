@@ -37,7 +37,7 @@ class DraftCitation(_Source):
     )
     snippet: str = Field(
         min_length=1,
-        description="Required. Copy an existing @N key from this chunk's excerpts or one continuous verbatim quote.",
+        description="Required. Use a listed @N key, an inclusive @N..@M range in this chunk, or a continuous verbatim quote.",
     )
 
     @field_validator("snippet")

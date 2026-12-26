@@ -62,10 +62,29 @@ class DocumentAgentDeps:
                 existing_ids.add(p.chunk_id)
 
 
+def _excerpt_offsets(text: str) -> dict[str, tuple[int, int]]:
+    offsets = {}
+    start = 0
+    for split in re.finditer(r"\n+|(?<=[.!?])\s+(?=[A-Z])|\Z", text):
+        if split.start() > start:
+            offsets[f"@{len(offsets) + 1}"] = (start, split.start())
+        start = split.end()
+    return offsets
+
+
 def _excerpts(text: str) -> dict[str, str]:
-    """Chunk-local selectors keep the model from having to transcribe filing text."""
-    spans = re.split(r"\n+|(?<=[.!?])\s+(?=[A-Z])", text)
-    return {f"@{i}": span for i, span in enumerate(filter(str.strip, spans), 1)}
+    return {key: text[a:b] for key, (a, b) in _excerpt_offsets(text).items()}
+
+
+def _select_excerpt(text: str, selector: str) -> str:
+    # Slice the original chunk so table spacing and intervening sentences survive.
+    offsets = _excerpt_offsets(text)
+    first, separator, last = selector.partition("..")
+    if not separator:
+        last = first
+    if first not in offsets or last not in offsets:
+        return ""
+    return text[offsets[first][0]:offsets[last][1]]
 
 
 def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswer:
@@ -81,7 +100,7 @@ def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswe
             continue
         snippet = item.snippet
         if snippet.startswith("@") and item.chunk_id in passages:
-            snippet = _excerpts(passages[item.chunk_id].text).get(snippet, "")
+            snippet = _select_excerpt(passages[item.chunk_id].text, snippet)
         citations.append(CitationItem(
             **item.model_dump(exclude={"citation_id", "snippet"}),
             citation_label=f"[^{item.citation_id}]",
@@ -200,7 +219,7 @@ def create_document_agent(
         if gaps:
             guidance = (
                 "For each issuer, state how the warning changed in urgency or stayed similar. "
-                "Cite two distinct filing years together on that conclusion. Do not infer a trend without support. "
+                "Cite two distinct filing years together on that conclusion. Reuse both earlier and later IDs in the same citation_ids list. Do not infer a trend without support. "
                 if asks_about_urgency(deps.question)
                 else "Cite each requested category or measure separately. Exclude unrelated facts. "
             )
@@ -245,9 +264,9 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
-        if result.citation_failures.get("empty_excerpt"):
+        if result.citation_failures.keys() & {"empty_excerpt", "excerpt_not_found"}:
             deps.restart_guidance = (
-                "Use only @N keys listed in that exact chunk. If a key is missing, "
+                "Use only @N keys listed in that exact chunk. For consecutive excerpts use @1..@3. If a key is missing, "
                 "copy a continuous supporting quote from that chunk or omit the claim. "
                 + deps.restart_guidance
             )
@@ -274,6 +293,12 @@ def create_document_agent(
             # A fresh run sees the passages but cannot resolve draft-local markers.
             sections.append(ctx.deps.restart_guidance or ctx.deps.correction_prompt)
 
+        if asks_about_urgency(ctx.deps.question):
+            sections.append(
+                "Reuse the two source IDs from each issuer's dated claims on its conclusion. "
+                "For example, if the earlier claim uses [2] and the later uses [5], "
+                "the comparison uses citation_ids [2, 5]. Do not redefine those sources."
+            )
         if not ctx.deps.can_research:
             sections.append(
                 "Filing research is disabled. Return no citations. Follow the assigned request type."

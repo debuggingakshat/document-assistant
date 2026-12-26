@@ -126,6 +126,7 @@ async def test_stream_orchestrated_turn(save, index: int | None, same_chunk: boo
 
     passage.source_url = "https://www.sec.gov/Archives/edgar/data/1/2/report.htm"
     passage.page = 8
+    passage.full_context_text = "Adjacent chunk. " + passage.text
     row = {"chunk_id": str(chunk_id if same_chunk else uuid.uuid4()), "excerpt": passage.text}
     save.return_value = (uuid.uuid4(), uuid.uuid4(), [row])
     if index is not None:
@@ -173,7 +174,7 @@ async def test_stream_orchestrated_turn(save, index: int | None, same_chunk: boo
         assert citation["citation_index"] == 7
         assert citation["source_url"] == passage.source_url
         assert citation["page"] == 8
-        assert citation["full_context_text"] == passage.full_context_text
+        assert citation["full_context_text"] == passage.text
         assert citation["snippet"] == passage.text
         assert not citation.get("id")
     else:

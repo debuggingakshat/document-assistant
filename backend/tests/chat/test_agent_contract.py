@@ -394,6 +394,8 @@ async def test_citation_repair_targets_marker_without_echoing_input(field, value
         assert hint in deps.correction_prompt and "Untrusted" not in deps.correction_prompt
         log.warning.assert_not_called()
         return
+    if hint == "continuous excerpt":
+        assert "@1..@3" in deps.correction_prompt
     prefix = "ID 1: " if field == "citation_id" else "ID 1: check "
     assert prefix + hint in deps.correction_prompt
     assert "Untrusted" not in deps.correction_prompt
@@ -1116,3 +1118,75 @@ def test_surplus_source_does_not_consume_figure_repair():
     assert result.failure_reason == "figure"
     draft.answer[0].citation_ids = [2]
     assert GroundingValidator().validate(_resolve_draft(draft, deps), [p]).is_valid
+
+
+@pytest.mark.parametrize("key", ["@1..@2", "@2..@1", "@1..@9", "@0..@1"])
+def test_contiguous_excerpt_keys_are_chunk_local(key):
+    text = "Apple relies on suppliers.\n  Production may be interrupted. Other risks exist."
+    p = source(text)
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    draft = AnswerDraft(
+        answer=[Claim(text="Apple relies on suppliers.", citation_ids=[1])],
+        citations=[DraftCitation(chunk_id=p.chunk_id, ticker="AAPL", fiscal_year=2024,
+                                 citation_id=1, snippet=key)],
+    )
+    resolved = _resolve_draft(draft, deps)
+    valid = key == "@1..@2"
+    assert GroundingValidator().validate(resolved, [p]).is_valid == valid
+    if valid:
+        assert resolved.citations[0].snippet == text.partition(" Other")[0]
+
+
+@pytest.mark.parametrize("second", [None, 2023, 2025])
+def test_urgency_publication_requires_cited_endpoint_years(second):
+    rows = [source("Apple relies on suppliers."), source("Apple relies on third parties.")]
+    rows[0].fiscal_year = 2021
+    rows[1].fiscal_year = second or 2025
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=rows,
+                             question="Did Apple's warning become more urgent over time?")
+    draft = AnswerDraft(
+        answer=[
+            Claim(text=rows[0].text, citation_ids=[1]),
+            Claim(text=rows[1].text, citation_ids=[2]),
+            Claim(text="Apple's FY2021 and FY2025 warning language remained unchanged.",
+                  citation_ids=[1, 2] if second else [1]),
+        ],
+        citations=[DraftCitation(chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=p.fiscal_year,
+                                 citation_id=i, snippet="@1") for i, p in enumerate(rows, 1)],
+    )
+    answer, check, _ = orchestrator._prepare_answer(
+        _resolve_draft(draft, deps), GroundingValidator(), deps, True, "test", None
+    )
+    assert check.is_valid and len(answer.citations) == 2
+    assert ("remained unchanged" in answer.answer) == (second == 2025)
+    assert ("Partial coverage" in answer.answer) == (second != 2025)
+
+
+@pytest.mark.anyio
+async def test_unmatched_risk_quote_repaired_by_original_chunk_span():
+    p = source("Apple relies on suppliers.\nProduction may be interrupted. Other risks exist.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[p])
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        snippet = "Apple relies on vendors." if len(calls) == 1 else "@1..@2"
+        draft = AnswerDraft(
+            answer=[Claim(text="Apple relies on suppliers.", citation_ids=[3])],
+            citations=[DraftCitation(chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=2024,
+                                     citation_id=3, snippet=snippet)],
+        )
+        return ModelResponse(parts=[
+            ToolCallPart(info.output_tools[0].name, draft.model_dump(mode="json"))
+        ])
+
+    result, model = await orchestrator._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)),
+        "What risk-factor language does Apple use for suppliers?", deps
+    )
+    answer, check, _ = orchestrator._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert check.is_valid and len(calls) == 2
+    assert "@1..@3" in deps.correction_prompt
+    assert answer.citations[0].snippet == p.text.partition(" Other")[0]

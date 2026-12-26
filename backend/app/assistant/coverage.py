@@ -228,6 +228,52 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
             previous = set()
 
 
+def _is_trend(part: str) -> bool:
+    return bool(
+        _LANGUAGE.search(part)
+        and _CHANGE.search(part)
+        and not re.search(r"\b(?:whether|unclear|cannot|inconclusive)\b", part, re.IGNORECASE)
+    )
+
+
+def _covers_years(part: str, years: set[int]) -> bool:
+    return len(years) >= 2 and {int(y) for y in _PERIOD.findall(part)} <= years
+
+
+def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
+    """Drop unsupported urgency conclusions without borrowing nearby references."""
+    from app.grounding.evidence import inline_markers
+
+    sources = {c.citation_label: c for c in answer.citations}
+
+    def supported(line: str) -> bool:
+        for part, unanswered, named in _comparison_parts(line, set(sources)):
+            if unanswered or not _is_trend(_comparison_text(part)):
+                continue
+            years: dict[str, set[int]] = {}
+            for label in inline_markers(part) & sources.keys():
+                source = sources[label]
+                years.setdefault(source.ticker.upper(), set()).add(source.fiscal_year)
+            if not years or any(
+                not _covers_years(part, years.get(issuer, set()))
+                for issuer in named or years.keys()
+            ):
+                return False
+        return True
+
+    lines = answer.answer.splitlines()
+    kept = [line for line in lines if supported(line)]
+    if len(kept) == len(lines):
+        return answer
+    text = "\n".join(kept).strip() or "I cannot verify the change in urgency from the retrieved passages."
+    used = inline_markers(text)
+    return answer.model_copy(update={
+        "answer": text,
+        "citations": [c for label, c in sources.items() if label in used],
+        "has_sufficient_evidence": False,
+    })
+
+
 def comparison_gaps(
     question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
 ) -> list[str]:
@@ -317,16 +363,9 @@ def comparison_gaps(
                     periods[name].update(source_years.intersection(claimed))
             if citation.fiscal_year in filings and (group or matches):
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
-        if (
-            urgency
-            and not re.search(
-                r"\b(?:whether|unclear|cannot|inconclusive)\b", part, re.IGNORECASE
-            )
-            and _LANGUAGE.search(part)
-            and _CHANGE.search(part)
-        ):
+        if urgency and _is_trend(part):
             for issuer, filing_years in local_years.items():
-                if len(filing_years) >= 2:
+                if _covers_years(part, filing_years):
                     covered[issuer].add("urgency comparison")
     required = set(topics) | {f"FY{year} filing evidence" for year in filings}
     if periods:

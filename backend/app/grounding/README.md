@@ -10,12 +10,12 @@ The model returns ordered claims with integer `citation_ids` and source definiti
 
 The amount parser excludes SEC identifiers such as Item 1B and Rule 10b-5 from both claims and evidence. Real amounts alongside those identifiers still require matching support.
 
-An unresolved reference to a segment or division prompts a local clarification before search. A partial urgency comparison with two verified years for one issuer can use the existing correction attempt. The final answer labels remaining comparison gaps and marks other cited partial responses explicitly.
+An unresolved reference to a segment or division prompts a local clarification before search. A partial urgency comparison with two verified years for one issuer can use the existing correction attempt. The publication check removes urgency conclusions without two distinct cited filing years per issuer, including any years named on the conclusion. It revalidates the remaining claims and references. The final answer labels remaining comparison gaps and marks other cited partial responses explicitly.
 
 ## What the checks cover
 
 1. [Marker rules](evidence.py) match inline references such as `[^1]` to unique citation definitions. Malformed markers, unmatched references and unused definitions produce errors.
-2. Each definition must identify a registered chunk with the matching ticker and filing year. A neighboring passage displayed in the source viewer cannot supply a quotation for that ID.
+2. Each definition must identify a registered chunk with the matching ticker and filing year. A neighboring passage cannot supply a quotation for that ID.
 3. The validator matches a contiguous excerpt after normalizing whitespace. Boundary checks guard against dropping signs, currency symbols and parts of numbers. When matching reported figures, a minus sign or accounting parentheses mark a negative amount, including percentages written as (12)% or (12%). The check treats directly labeled losses as negative amounts in prose and table rows. It rejects opposing movement words next to the same figure, such as “rose by” versus “fell by”. A neutral figure alone does not establish direction. For prose, direct negations and recognized subjects are checked within individual clauses so equal figures cannot freely substitute across sales and expenses. The validator checks up to 100 characters before a numeric excerpt for omitted negation. Complex sentences, indirect language and ambiguous subjects still require review. For example, quoting `$201` from `$201,183` fails.
 4. Evidence rules check recognized claims, issuer attribution, figures, selected calculations and causal language. For a detected causal assertion the validator looks for the sentence in both the citation and its source, with a specific exception for explaining a gap in causal evidence.
 
@@ -94,7 +94,7 @@ When a claim compares multiple years, pair each reported amount with its year in
 
 ## Imported filing tables
 
-The model receives the cited chunk itself. The source viewer can also show neighboring context. When a model separates complete flattened table cells with spaces or ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
+The model receives the cited chunk itself. Streaming and history both show the cited chunk alone. A selector such as `@2..@4` resolves to the original continuous span within that chunk, preserving intervening text and line breaks. When a model separates complete flattened table cells with spaces or ellipses, the validator requires each cell to occur exactly once in the same chunk and in order. It uses the contiguous source text including intervening rows. A missing, changed or ambiguous cell fails verification.
 
 Some imported tables lose their unit heading. For matching document candidates the retriever reads stored filing Markdown in one batch. An unambiguous match on row name, year and value can restore a scale in the section label. Quoted text stays separate. This check covers common financial tables with explicit year columns. It does not establish arithmetic accuracy or general semantic entailment.
 

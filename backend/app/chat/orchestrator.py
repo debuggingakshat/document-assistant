@@ -20,7 +20,7 @@ from app.assistant.agent import (
     DocumentAgentDeps,
     create_document_agent,
 )
-from app.assistant.coverage import comparison_gaps
+from app.assistant.coverage import asks_about_urgency, comparison_gaps, supported_trends
 from app.assistant.model import (
     FALLBACK_MODELS,
     MODEL_ALIASES,
@@ -583,6 +583,13 @@ def _prepare_answer(
     grounded_answer = _publishable_answer(grounded_answer, val_result)
 
     if is_filing_query and val_result.is_valid:
+        if asks_about_urgency(deps.question):
+            filtered = supported_trends(grounded_answer)
+            if filtered is not grounded_answer:
+                val_result = validator.validate(
+                    filtered, deps.all_retrieved_passages, requires_evidence=True, phase="publication"
+                )
+                grounded_answer = _publishable_answer(filtered, val_result)
         gaps = comparison_gaps(deps.question, grounded_answer)
         if gaps:
             grounded_answer = grounded_answer.model_copy(update={
@@ -1092,7 +1099,7 @@ async def stream_orchestrated_turn(
                     "source_url": passage.source_url,
                     "page": passage.page,
                     "snippet": row["snippet"],
-                    "full_context_text": passage.full_context_text,
+                    "full_context_text": passage.text,
                     "is_table": passage.is_table,
                 }
             )
