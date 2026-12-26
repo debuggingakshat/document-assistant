@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
@@ -704,28 +704,24 @@ def _is_low_information_greeting(text: str) -> bool:
     return len(words) <= 8 and all(w in casual_words or w in filler_words for w in words)
 
 
+def _can_auto_title(title: str | None) -> bool:
+    # Saved titles need a stricter test than conversational prompts.
+    text = (title or "").strip()
+    if text in {"", "Untitled Analysis", "Untitled Thread", "New Thread"}:
+        return True
+    return text.casefold().rstrip("!?.") in {
+        "hi", "hello", "hey", "howdy", "yo", "sup", "greetings",
+        "good morning", "good evening", "good afternoon", "ok", "okay", "test",
+    }
+
+
 async def maybe_generate_thread_title(
     current_title: str | None,
     user_content: str,
 ) -> str | None:
     """Propose a title without modifying the thread before its answer commits."""
     try:
-        current_title = (current_title or "").strip()
-        is_placeholder_or_greeting = (
-            not current_title
-            or current_title in ("", "Untitled Analysis", "Untitled Thread", "New Thread")
-            or current_title.endswith("...")
-            or _is_low_information_greeting(current_title)
-            or any(
-                current_title.lower().startswith(p)
-                for p in (
-                    "hi", "hello", "hey", "howdy", "yo", "sup", "greetings",
-                    "good morning", "good evening", "good afternoon", "ok", "okay", "test"
-                )
-            )
-        )
-
-        if not is_placeholder_or_greeting:
+        if not _can_auto_title(current_title):
             return None
 
         # Fast pre-check: If user prompt is an obvious greeting or casual banter, defer titling immediately
@@ -797,7 +793,7 @@ async def stream_orchestrated_turn(
     prior_history: list[dict[str, Any]] | None = None,
     retitle: bool = False,
     current_title: str | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """Execute turn with progressive technical status updates and stream SSE events to frontend."""
     retriever = retriever or Retriever()
     validator = validator or GroundingValidator(strict=True)
@@ -825,169 +821,175 @@ async def stream_orchestrated_turn(
             maybe_generate_thread_title(None if retitle else current_title, user_content)
         )
 
-    active_llm_name = model_name or settings.llm_model
-    target_primary_name = MODEL_ALIASES.get(active_llm_name, active_llm_name)
-    llm_display_label = MODEL_DISPLAY_NAMES.get(target_primary_name, target_primary_name)
+    try:
+        active_llm_name = model_name or settings.llm_model
+        target_primary_name = MODEL_ALIASES.get(active_llm_name, active_llm_name)
+        llm_display_label = MODEL_DISPLAY_NAMES.get(target_primary_name, target_primary_name)
 
-    # 2. Path-aware status emission and context preparation
-    if is_filing_query:
-        # Step 1: Hybrid Retrieval
-        yield format_ai_sdk_status_part(
-            stage="searching",
-            title="Concurrent Hybrid Retrieval (FTS + pgvector)",
-            message="Embedding query via Google gemini-embedding-001 (768-d). Executing parallel tsvector FTS & pgvector cosine similarity search (<=>) in ThreadPoolExecutor...",
-            technical_details={
-                "embedding_model": "Google gemini-embedding-001",
-                "vector_dim": 768,
-                "fts_parser": "websearch_to_tsquery + ts_rank_cd",
-                "concurrency": "ThreadPoolExecutor (2 workers)",
-                "filter_ticker": route.ticker or "All Filings",
-                "filter_fy": route.fiscal_year or "All Years",
-                "conversation_memory": f"{len(prior_messages)} prior turns" if prior_messages else "New Session",
-            },
-        )
-
-        initial_passages = await route.retrieve(retriever)
-
-        # Step 2: RRF Fusion & Expansion
-        yield format_ai_sdk_status_part(
-            stage="fusion",
-            title="Reciprocal Rank Fusion & Neighbor Expansion",
-            message=f"Fused candidates via RRF (k={DEFAULT_RRF_K}). Expanded context window with ±1 neighbor chunks across {len(initial_passages)} top passages...",
-            technical_details={
-                "algorithm": f"Reciprocal Rank Fusion (k={DEFAULT_RRF_K})",
-                "top_passages": len(initial_passages),
-                "context_expansion": "±1 neighbor chunks",
-                "storage": "Supabase PostgreSQL (pgvector + tsvector)",
-            },
-        )
-
-        # Step 3: PydanticAI Reasoning
-        yield format_ai_sdk_status_part(
-            stage="reasoning",
-            title=f"PydanticAI Reasoning with {llm_display_label}",
-            message=f"Preparing a draft from the retrieved passages with {llm_display_label}...",
-            technical_details={
-                "orchestrator": "PydanticAI v2.52.0",
-                "llm": target_primary_name,
-                "system_prompt": "Meridian Research Trust Directives",
-                "compliance": "Strict corpus grounding, no non-causal speculation",
-            },
-        )
-    else:
-        logger.info("Non-filing intent '%s'; proceeding with zero-retrieval context", intent)
-        initial_passages = []
-
-        if intent == "general_finance":
+        # 2. Path-aware status emission and context preparation
+        if is_filing_query:
+            # Step 1: Hybrid Retrieval
             yield format_ai_sdk_status_part(
-                stage="reasoning",
-                title="General finance question",
-                message=f"Preparing a general explanation with {llm_display_label} without searching filings...",
+                stage="searching",
+                title="Concurrent Hybrid Retrieval (FTS + pgvector)",
+                message="Embedding query via Google gemini-embedding-001 (768-d). Executing parallel tsvector FTS & pgvector cosine similarity search (<=>) in ThreadPoolExecutor...",
                 technical_details={
-                    "domain": "General finance",
-                    "scope": "Financial History / Macro / Regulatory Policy",
-                    "llm": target_primary_name,
+                    "embedding_model": "Google gemini-embedding-001",
+                    "vector_dim": 768,
+                    "fts_parser": "websearch_to_tsquery + ts_rank_cd",
+                    "concurrency": "ThreadPoolExecutor (2 workers)",
+                    "filter_ticker": route.ticker or "All Filings",
+                    "filter_fy": route.fiscal_year or "All Years",
+                    "conversation_memory": f"{len(prior_messages)} prior turns" if prior_messages else "New Session",
                 },
             )
-        elif intent == "analyst_utility":
+
+            initial_passages = await route.retrieve(retriever)
+
+            # Step 2: RRF Fusion & Expansion
             yield format_ai_sdk_status_part(
-                stage="reasoning",
-                title="Analyst Utility Suite",
-                message=f"Evaluating analytical formula / financial utility inquiry with {llm_display_label}...",
+                stage="fusion",
+                title="Reciprocal Rank Fusion & Neighbor Expansion",
+                message=f"Fused candidates via RRF (k={DEFAULT_RRF_K}). Expanded context window with ±1 neighbor chunks across {len(initial_passages)} top passages...",
                 technical_details={
-                    "domain": "Analyst Productivity Suite",
-                    "utility": "Formulas / Math / Syntax",
-                    "llm": target_primary_name,
+                    "algorithm": f"Reciprocal Rank Fusion (k={DEFAULT_RRF_K})",
+                    "top_passages": len(initial_passages),
+                    "context_expansion": "±1 neighbor chunks",
+                    "storage": "Supabase PostgreSQL (pgvector + tsvector)",
                 },
             )
-        elif intent == "greeting_lifecycle":
+
+            # Step 3: PydanticAI Reasoning
             yield format_ai_sdk_status_part(
                 stage="reasoning",
-                title="Meridian Research Session",
-                message="Preparing session response...",
+                title=f"PydanticAI Reasoning with {llm_display_label}",
+                message=f"Preparing a draft from the retrieved passages with {llm_display_label}...",
                 technical_details={
-                    "mode": "Conversational Lifecycle",
-                    "coverage": "5 Issuers (FY21-FY25)",
+                    "orchestrator": "PydanticAI v2.52.0",
                     "llm": target_primary_name,
+                    "system_prompt": "Meridian Research Trust Directives",
+                    "compliance": "Strict corpus grounding, no non-causal speculation",
                 },
             )
         else:
+            logger.info("Non-filing intent '%s'; proceeding with zero-retrieval context", intent)
+            initial_passages = []
+
+            if intent == "general_finance":
+                yield format_ai_sdk_status_part(
+                    stage="reasoning",
+                    title="General finance question",
+                    message=f"Preparing a general explanation with {llm_display_label} without searching filings...",
+                    technical_details={
+                        "domain": "General finance",
+                        "scope": "Financial History / Macro / Regulatory Policy",
+                        "llm": target_primary_name,
+                    },
+                )
+            elif intent == "analyst_utility":
+                yield format_ai_sdk_status_part(
+                    stage="reasoning",
+                    title="Analyst Utility Suite",
+                    message=f"Evaluating analytical formula / financial utility inquiry with {llm_display_label}...",
+                    technical_details={
+                        "domain": "Analyst Productivity Suite",
+                        "utility": "Formulas / Math / Syntax",
+                        "llm": target_primary_name,
+                    },
+                )
+            elif intent == "greeting_lifecycle":
+                yield format_ai_sdk_status_part(
+                    stage="reasoning",
+                    title="Meridian Research Session",
+                    message="Preparing session response...",
+                    technical_details={
+                        "mode": "Conversational Lifecycle",
+                        "coverage": "5 Issuers (FY21-FY25)",
+                        "llm": target_primary_name,
+                    },
+                )
+            else:
+                yield format_ai_sdk_status_part(
+                    stage="reasoning",
+                    title="Checking question scope",
+                    message="Checking whether this question is in scope...",
+                    technical_details={
+                        "compliance": "Meridian Scope Directives",
+                        "intent": intent,
+                        "llm": target_primary_name,
+                    },
+                )
+
+        deps = DocumentAgentDeps(
+            retriever=retriever,
+            initial_passages=initial_passages,
+            intent=route.intent,
+            conversation_history=conversation_history_str,
+        )
+        # 3. Run PydanticAI Gemini agent with waterfall failover
+        agent_result, actual_model_used = await _run_agent_with_failover(
+            agent, route.followup or user_content, deps, requested_model_name=model_name
+        )
+        grounded_answer: GroundedAnswer = agent_result.output
+
+        # If auto-failover or endpoint aliasing switched models, inform the progress stepper
+        was_switched = actual_model_used not in {_POLICY, active_llm_name}
+        if was_switched:
+            failover_label = MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used)
+            requested_label = MODEL_DISPLAY_NAMES.get(active_llm_name, active_llm_name)
+            if actual_model_used != target_primary_name and not target_primary_name.endswith("-latest"):
+                reason = f"Switched from {requested_label} to {failover_label}."
+            else:
+                reason = f"{requested_label} resolved to {failover_label}."
+
             yield format_ai_sdk_status_part(
                 stage="reasoning",
-                title="Checking question scope",
-                message="Checking whether this question is in scope...",
+                title=f"Auto-Routed: {requested_label} → {failover_label}",
+                message=reason,
                 technical_details={
-                    "compliance": "Meridian Scope Directives",
-                    "intent": intent,
-                    "llm": target_primary_name,
+                    "orchestrator": "PydanticAI Multi-Key Waterfall",
+                    "requested_model": requested_label,
+                    "active_model": failover_label,
+                    "status": "auto_failover_success",
+                    "llm": actual_model_used,
                 },
             )
 
-    deps = DocumentAgentDeps(
-        retriever=retriever,
-        initial_passages=initial_passages,
-        intent=route.intent,
-        conversation_history=conversation_history_str,
-    )
-    # 3. Run PydanticAI Gemini agent with waterfall failover
-    agent_result, actual_model_used = await _run_agent_with_failover(
-        agent, route.followup or user_content, deps, requested_model_name=model_name
-    )
-    grounded_answer: GroundedAnswer = agent_result.output
-
-    # If auto-failover or endpoint aliasing switched models, inform the progress stepper
-    was_switched = actual_model_used not in {_POLICY, active_llm_name}
-    if was_switched:
-        failover_label = MODEL_DISPLAY_NAMES.get(actual_model_used, actual_model_used)
-        requested_label = MODEL_DISPLAY_NAMES.get(active_llm_name, active_llm_name)
-        if actual_model_used != target_primary_name and not target_primary_name.endswith("-latest"):
-            reason = f"Switched from {requested_label} to {failover_label}."
-        else:
-            reason = f"{requested_label} resolved to {failover_label}."
-
+        # Step 4: Grounding Validation
         yield format_ai_sdk_status_part(
-            stage="reasoning",
-            title=f"Auto-Routed: {requested_label} → {failover_label}",
-            message=reason,
+            stage="validating",
+            title="Checking citations" if is_filing_query else "Checking response",
+            message=(
+                "Checking source IDs, tickers, filing years, citation markers and excerpts..."
+                if is_filing_query else "Checking the draft without filing evidence..."
+            ),
             technical_details={
-                "orchestrator": "PydanticAI Multi-Key Waterfall",
-                "requested_model": requested_label,
-                "active_model": failover_label,
-                "status": "auto_failover_success",
-                "llm": actual_model_used,
+                "validator": "GroundingValidator",
+                "gate_1": "UUID Provenance Check",
+                "gate_2": "Entity / Ticker Consistency",
+                "gate_3": "Footnote Marker Synchronization",
+                "gate_4": "Lexical Snippet Verification",
+                "policy": "Fail-Closed Strict Enforcement",
             },
         )
 
-    # Step 4: Grounding Validation
-    yield format_ai_sdk_status_part(
-        stage="validating",
-        title="Checking citations" if is_filing_query else "Checking response",
-        message=(
-            "Checking source IDs, tickers, filing years, citation markers and excerpts..."
-            if is_filing_query else "Checking the draft without filing evidence..."
-        ),
-        technical_details={
-            "validator": "GroundingValidator",
-            "gate_1": "UUID Provenance Check",
-            "gate_2": "Entity / Ticker Consistency",
-            "gate_3": "Footnote Marker Synchronization",
-            "gate_4": "Lexical Snippet Verification",
-            "policy": "Fail-Closed Strict Enforcement",
-        },
-    )
-
-    grounded_answer, val_result, asst_metadata = _prepare_answer(
-        grounded_answer, validator, deps, is_filing_query, actual_model_used, model_name
-    )
-    final_answer_text = grounded_answer.answer
-    passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
-    citation_payloads = _citation_rows(grounded_answer, passage_by_id)
-    generated_title = None
-    if title_task:
-        try:
-            generated_title = await asyncio.wait_for(title_task, timeout=4.0)
-        except TimeoutError:
-            logger.info("title_deferred")
+        grounded_answer, val_result, asst_metadata = _prepare_answer(
+            grounded_answer, validator, deps, is_filing_query, actual_model_used, model_name
+        )
+        final_answer_text = grounded_answer.answer
+        passage_by_id = {p.chunk_id: p for p in deps.all_retrieved_passages}
+        citation_payloads = _citation_rows(grounded_answer, passage_by_id)
+        generated_title = None
+        if title_task:
+            try:
+                generated_title = await asyncio.wait_for(title_task, timeout=4.0)
+            except TimeoutError:
+                logger.info("title_deferred")
+    finally:
+        # A consumer can close at any status yield, before the normal title await.
+        if title_task is not None and not title_task.done():
+            title_task.cancel()
+            await asyncio.gather(title_task, return_exceptions=True)
     if retitle and not generated_title:
         generated_title = "Untitled Analysis"
     user_msg_id, asst_msg_id, saved_citations = await asyncio.to_thread(

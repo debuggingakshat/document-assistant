@@ -1190,3 +1190,54 @@ async def test_unmatched_risk_quote_repaired_by_original_chunk_span():
     assert check.is_valid and len(calls) == 2
     assert "@1..@3" in deps.correction_prompt
     assert answer.citations[0].snippet == p.text.partition(" Other")[0]
+
+
+@pytest.mark.parametrize("separator", [" ", "\n"])
+@pytest.mark.parametrize("trend_first", [True, False])
+def test_trend_filter_preserves_adjacent_fact(separator, trend_first):
+    fact = "Apple relies on suppliers [^7]."
+    trend = "Apple's supplier warning became more urgent [^2]."
+    rows = [source("Apple relies on suppliers."), source("Apple uses contractors.")]
+    rows[0].fiscal_year = 2021
+    deps = DocumentAgentDeps(
+        retriever=Mock(), initial_passages=rows,
+        question="Did Apple's supplier warning become more urgent over time?",
+    )
+    draft = GroundedAnswer(
+        answer=separator.join([trend, fact] if trend_first else [fact, trend]),
+        citations=[
+            CitationItem(chunk_id=p.chunk_id, ticker=p.ticker, fiscal_year=p.fiscal_year,
+                         citation_label=label, snippet=p.text)
+            for p, label in zip(rows, ["[^7]", "[^2]"], strict=True)
+        ],
+    )
+    answer, check, _ = orchestrator._prepare_answer(
+        draft, GroundingValidator(), deps, True, "test", None
+    )
+    assert check.is_valid and not answer.has_sufficient_evidence
+    assert answer.answer.startswith(fact) and "more urgent" not in answer.answer
+    assert [c.citation_label for c in answer.citations] == ["[^7]"]
+
+
+@pytest.mark.parametrize("include_supported", [False, True])
+def test_trend_filter_keeps_only_supported_issuer(include_supported):
+    from app.assistant.coverage import supported_trends
+
+    unsupported = "Apple's supplier warning became more urgent [^1]."
+    supported = "NVIDIA's warning remained unchanged [^4][^9]."
+    answer = GroundedAnswer(
+        answer=f"{unsupported} {supported}" if include_supported else unsupported,
+        citations=[
+            CitationItem(chunk_id=uuid4(), ticker=ticker, fiscal_year=year,
+                         citation_label=f"[^{label}]", snippet="Supplier dependence.")
+            for ticker, year, label in [("AAPL", 2021, 1), ("NVDA", 2024, 4), ("NVDA", 2025, 9)]
+        ],
+    )
+    result = supported_trends(answer)
+    assert not result.has_sufficient_evidence
+    assert "Apple" not in result.answer
+    if include_supported:
+        assert result.answer == supported
+        assert [c.citation_label for c in result.citations] == ["[^4]", "[^9]"]
+    else:
+        assert "cannot verify" in result.answer and not result.citations

@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -266,7 +266,7 @@ def _stream_error(exc: Exception) -> str:
     return "Unable to complete the answer. Please try again shortly."
 
 
-async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
+async def _safe_stream(parts: AsyncGenerator[str, None]) -> AsyncGenerator[str, None]:
     # Once headers are sent, failures have to travel in the data stream.
     finish = None
     has_text = False
@@ -313,6 +313,8 @@ async def _safe_stream(parts: AsyncIterator[str]) -> AsyncIterator[str]:
         message = _stream_error(exc)
         yield f"3:{json.dumps(message)}\n"
         yield format_ai_sdk_finish_part("error")
+    finally:
+        await parts.aclose()
 
 
 def _prepare_prompt(

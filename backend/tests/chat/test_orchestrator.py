@@ -1,5 +1,6 @@
 """Unit tests for chat turn orchestrator with mocked dependencies."""
 
+import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock
@@ -871,3 +872,75 @@ async def test_title_only_defers_expected_failures(title_model):
     title_model.side_effect = TypeError("unexpected bug")
     with pytest.raises(TypeError):
         await orchestrator.maybe_generate_thread_title(None, "Apple sales?")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("title", ["History of Apple", "Supply chain risks", "Testing margins", "Forecast..."])
+async def test_named_thread_keeps_title(save, title_model, title):
+    agent = MagicMock(run=AsyncMock(return_value=MagicMock(
+        output=GroundedAnswer(answer="Gross margin measures profitability.")
+    )))
+    stream = stream_orchestrated_turn(
+        write=MagicMock(), client=MagicMock(), thread_id=uuid.uuid4(),
+        user_content="Define gross margin.", current_title=title, prior_history=[],
+        retriever=MagicMock(), agent_override=agent,
+    )
+    assert "thread_title" not in "".join([part async for part in stream])
+    assert save.call_args.kwargs["title"] is None
+    title_model.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["close", "api_close", "failure", "cancel"])
+async def test_title_stops_with_stream(save, monkeypatch, mode):
+    from app.api.chat import _safe_stream
+
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+    running = asyncio.Event()
+
+    async def blocked_title(*args):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    async def answer(*args, **kwargs):
+        running.set()
+        if mode == "failure":
+            raise RuntimeError("model failed")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(orchestrator, "maybe_generate_thread_title", blocked_title)
+    monkeypatch.setattr(orchestrator, "_run_agent_with_failover", answer)
+    producer = stream_orchestrated_turn(
+        write=MagicMock(), client=MagicMock(), thread_id=uuid.uuid4(),
+        user_content="Define gross margin.", prior_history=[],
+        retriever=MagicMock(), agent_override=MagicMock(),
+    )
+    stream = _safe_stream(producer) if mode == "api_close" else producer
+    await anext(stream)
+    await asyncio.wait_for(started.wait(), 1)
+    if mode == "failure":
+        with pytest.raises(RuntimeError, match="model failed"):
+            await anext(stream)
+    elif mode == "cancel":
+        task = asyncio.create_task(anext(stream))
+        await asyncio.wait_for(running.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        await stream.aclose()
+    assert stopped.is_set()
+    save.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("title", [None, "Untitled Analysis", "Hello!", "Good morning"])
+async def test_placeholder_or_greeting_can_receive_title(title_model, title):
+    assert await orchestrator.maybe_generate_thread_title(
+        title, "Define gross margin."
+    ) == "Gross Margin Definition"
+    title_model.assert_not_called()

@@ -261,9 +261,19 @@ def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
                 return False
         return True
 
-    lines = answer.answer.splitlines()
-    kept = [line for line in lines if supported(line)]
-    if len(kept) == len(lines):
+    # One model row may contain several independently cited sentences.
+    kept = []
+    changed = False
+    for line in answer.answer.splitlines():
+        sentences = re.split(CLAIM_BREAK, line)
+        valid = [sentence for sentence in sentences if supported(sentence)]
+        if len(valid) == len(sentences):
+            kept.append(line)
+        else:
+            changed = True
+            if valid:
+                kept.append(" ".join(valid))
+    if not changed:
         return answer
     text = "\n".join(kept).strip() or "I cannot verify the change in urgency from the retrieved passages."
     used = inline_markers(text)
