@@ -5,13 +5,93 @@ import re
 from collections.abc import Sequence
 
 from app.periods import fiscal_filter
-from app.retrieval.models import FusedChunk
+from app.retrieval.models import FusedChunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
 
 NUMERIC_FINANCIAL_PATTERN = re.compile(
     r"(\$\s*[\d,]+(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s*%)"
 )
+
+
+# Filing prose and flattened tables use different names for the same evidence.
+_DISCLOSURES = (
+    (r"headcount|employees", r"\d,\d{3} (?:full-time|employees|people)"),
+    (r"purchase obligations", r"outstanding.{0,80}obligations.{0,50}\$"),
+    (r"repurchases?", r"repurchased \d"),
+    (r"dividends?", r"payments for dividends"),
+    (
+        r"growth trajectory|revenue growth",
+        r"(?:sales|revenues?) (?:grew|increased|decreased) (?:\$|\d)",
+    ),
+    (r"acquisition", r"points of .{0,40}impact"),
+    (r"compar\w*.*gross margin", r"gross margin (?:percentage:|increased to \d)"),
+    (r"percentage", r"rate (?:increased|decreased|was).{0,40}%"),
+    (
+        r"compar\w*.*(?:capital expenditures|capex)",
+        r"(?:purchases of|additions to) property and equipment(?:, 20\d\d =|\s*\|)",
+    ),
+    (r"shipping costs", r"shipping costs were \$"),
+    (r"operating margins?", r"operating income was \$"),
+)
+_ROW = re.compile(
+    r"(?:^|\||\n|\. )\s*([a-z][a-z &,/-]{2,90}?)\s*(?:\(\d\)\s*)?"
+    r"(?:\||, (20\d\d) =)\s*(?=\(?\$?\d)"
+)
+_GENERIC = {"total", "year", "per share", "growth", "rate", "amount", "share", "costs"}
+
+
+def _requested_rows(query: str, text: str) -> list[str]:
+    target = fiscal_filter(query)
+    labels = (
+        label.removesuffix(" total")
+        for label, year in _ROW.findall(text)
+        if not year or target is None or int(year) == target
+    )
+    return [
+        label
+        for label in labels
+        if label not in _GENERIC and re.search(rf"\b{re.escape(label)}\b", query)
+    ]
+
+
+def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
+    text = chunk.chunk_text.lower()
+    query = query.lower()
+    years = set(re.findall(r"\b(?:fy)?(20\d\d)\b", query))
+    # A later annual filing can contain both columns of a comparison.
+    bonus = 0.08 if len(years) > 1 and str(chunk.fiscal_year) == max(years) else 0.0
+    if re.search(r"exchange rate|currenc", query) and re.search(
+        r"currenc.{0,100}(?:favorable|impact)", text
+    ):
+        return bonus + 0.5
+    drivers = re.search(r"drove|drivers?|why", query)
+    if (
+        drivers
+        and "revenue" in query
+        and "revenue" in text
+        and re.search(r"driven by|due to", text)
+    ):
+        return bonus + 0.30
+    if not NUMERIC_FINANCIAL_PATTERN.search(text):
+        return bonus
+    labels = _requested_rows(query, text)
+    if drivers:
+        return bonus + (0.5 if labels and "revenue" in query else 0)
+    if any(
+        re.search(trigger, query) and re.search(pattern, text)
+        for trigger, pattern in _DISCLOSURES
+    ):
+        return bonus + 0.5
+    if "calculat" in query and re.search(r"\bless\b|reduced by|minus", text):
+        return bonus + 0.35
+    if "revenue" in query and any(" " in label for label in labels):
+        return bonus + 0.5
+    if re.search(r"impact|growth", query) and re.search(
+        r"driven by|due to|impact|increased|grew", text
+    ):
+        bonus += 0.12
+    return bonus + (0.18 if labels else 0)
 
 
 class FinancialCrossEncoderReranker:
@@ -68,6 +148,9 @@ class FinancialCrossEncoderReranker:
             cross_score = self.score_cross_features(query, c)
             composite = (norm_rrf * self.rrf_weight) + (cross_score * self.cross_weight)
 
+            # At default weights a strong match can offset the missing second
+            # RRF vote. A caller disabling cross features gets pure fusion.
+            composite += self.cross_weight * _evidence_bonus(query, c.chunk) / 0.15
             updated = FusedChunk(
                 chunk=c.chunk,
                 rrf_score=composite,

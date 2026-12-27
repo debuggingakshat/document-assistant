@@ -9,7 +9,7 @@ from sqlalchemy import Engine, text
 
 from app.database.engine import get_default_engine
 from app.issuers import covered_tickers
-from app.retrieval.expansion import expand_financial_query
+from app.retrieval.expansion import expand_financial_query, filing_keywords
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
 from app.retrieval.queries import (
@@ -135,11 +135,13 @@ class Retriever:
         # 0. Query Expansion: Enrich with official SEC GAAP line-item synonyms
         expanded_semantic_q, effective_kw_query = expand_financial_query(clean_query)
 
+        keywords = filing_keywords(clean_query, effective_kw_query)
+
         def _run_keyword_branch() -> list[RetrievedChunk]:
             with self.engine.connect() as conn:
                 return search_keyword(
                     conn=conn,
-                    query_text=effective_kw_query,
+                    query_text=keywords,
                     ticker=ticker,
                     fiscal_year=fiscal_year,
                     limit=candidate_limit,
@@ -189,13 +191,19 @@ class Retriever:
         if ticker and fiscal_year and top_n > 1:
             exact = _exact_table_hit(clean_query, fiscal_year, keyword_candidates)
         pool = max(top_n * 3, 15)
+        # A label-only hit can have half the fused score of a generic passage
+        # shared by both branches. Rerank the union when the candidates differ.
+        divergent = bool(semantic_candidates and keyword_candidates) and (
+            {c.id for c in semantic_candidates} != {c.id for c in keyword_candidates}
+        )
         all_hits = len(semantic_candidates) + len(keyword_candidates)
+        rerank_limit = max(pool, min(all_hits, 40)) if divergent else pool
         fused_candidates: list[FusedChunk] = reciprocal_rank_fusion(
             semantic_results=semantic_candidates,
             keyword_results=keyword_candidates,
             table_boost=1.10,
             item_boost=1.08,
-            top_n=all_hits if comparison or exact else pool,
+            top_n=all_hits if comparison or exact else rerank_limit,
         )
 
         if not fused_candidates:

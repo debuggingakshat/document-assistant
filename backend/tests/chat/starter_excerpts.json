@@ -7,7 +7,7 @@
       ["AAPL", 2024, "| Services (1) | 96,169 | 13% | 85,200 | 9% | 78,129 |"]
     ],
     "omitted": "Services sales",
-    "offline_ranks": [3, 3]
+    "offline_ranks": [2, 2]
   },
   {
     "question": "Did generative AI improve operating margins for Amazon in 2023?",
@@ -17,7 +17,7 @@
     ],
     "expect_sufficient": false,
     "omitted": "margin causality",
-    "offline_ranks": [null]
+    "offline_ranks": [1]
   },
   {
     "question": "What drove Nvidia's Data Center revenue growth in fiscal 2024?",
@@ -27,7 +27,7 @@
       ["NVDA", 2024, "Strong demand was driven by enterprise software and consumer internet applications, and multiple industry verticals including automotive, financial services, and healthcare."]
     ],
     "omitted": "growth drivers",
-    "offline_ranks": [3, 3]
+    "offline_ranks": [2, 2]
   },
   {
     "question": "What was Microsoft Intelligent Cloud revenue and Azure growth rate in fiscal 2024?",
@@ -37,7 +37,7 @@
       ["MSFT", 2024, "Azure and other cloud services revenue grew 30% driven by growth in our consumption-based services."]
     ],
     "omitted": "Azure growth",
-    "offline_ranks": [1, "pool"]
+    "offline_ranks": [1, 5]
   },
   {
     "question": "What were Microsoft's additions to property and equipment in fiscal 2024 to support cloud and AI?",
@@ -47,7 +47,7 @@
     ],
     "omitted": "amount",
     "partial_claim": "Microsoft reported additions to property and equipment.",
-    "offline_ranks": [null]
+    "offline_ranks": [3]
   },
   {
     "question": "What was Microsoft's commercial remaining performance obligation (RPO) and recognition schedule in 2024?",
@@ -88,7 +88,7 @@
     "expect_sufficient": true,
     "omitted": "2024 percentage",
     "partial_claim": "The TAC rate decreased.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [1]
   },
   {
     "question": "What were AWS net sales and operating income in 2023 and 2024, and what were AWS margins?",
@@ -98,7 +98,7 @@
       ["AMZN", 2024, "| AWS | 24,631 | 39,834 |"]
     ],
     "omitted": "operating income and margins",
-    "offline_ranks": ["pool", null]
+    "offline_ranks": [1, null]
   },
   {
     "question": "How much revenue did Amazon generate from Advertising Services in 2023 versus 2024?",
@@ -108,7 +108,7 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Amazon reported advertising services revenue.",
-    "offline_ranks": [null]
+    "offline_ranks": [1]
   },
   {
     "question": "What was Amazon's trailing 12-month Free Cash Flow in 2023 and 2024, and how was it calculated?",
@@ -128,7 +128,7 @@
     ],
     "omitted": "threshold and periods",
     "partial_claim": "NVIDIA disclosed Direct Customer A and Direct Customer B.",
-    "offline_ranks": [null]
+    "offline_ranks": [3]
   },
   {
     "question": "How much did Nvidia's GAAP gross margin expand between fiscal 2023 and fiscal 2024, and why?",
@@ -148,7 +148,7 @@
       ["NVDA", 2025, "| Networking | 12,990 | 8,575 | 3,688 |"]
     ],
     "omitted": "Networking revenue",
-    "offline_ranks": [null, null]
+    "offline_ranks": [1, 1]
   },
   {
     "question": "How much capital did Apple deploy toward common stock repurchases and dividends in fiscal 2024?",
@@ -158,7 +158,7 @@
       ["AAPL", 2024, "| Payments for dividends and dividend equivalents | (15,234) | (15,025) | (14,841) |"]
     ],
     "omitted": "dividends",
-    "offline_ranks": ["pool", "pool"]
+    "offline_ranks": [1, 3]
   },
   {
     "question": "What were Apple's net sales in Greater China across fiscal years 2022, 2023, and 2024?",
@@ -168,7 +168,7 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Apple reported Greater China sales.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [2]
   },
   {
     "question": "What primary factors drove Apple's products and services gross margin expansion in fiscal 2024?",
@@ -190,7 +190,7 @@
       ["GOOGL", 2024, "Google Cloud revenues increased $10.1 billion from 2023 to 2024 primarily driven by growth in Google Cloud Platform largely from infrastructure services."]
     ],
     "omitted": "other issuers",
-    "offline_ranks": [null, "pool", 4]
+    "offline_ranks": [2, "pool", 1]
   },
   {
     "question": "Compare the capital expenditures (CapEx) of Microsoft, Alphabet, and Amazon in fiscal 2024.",
@@ -201,7 +201,7 @@
       ["AMZN", 2024, "| Purchases of property and equipment | (63,645) | (52,729) | (82,999) |"]
     ],
     "omitted": "other issuers",
-    "offline_ranks": [null, null, null]
+    "offline_ranks": [null, 1, 2]
   },
   {
     "question": "Compare Apple's Products gross margin with Nvidia's overall gross margin in fiscal 2024.",
@@ -211,7 +211,7 @@
       ["NVDA", 2024, "Our overall gross margin increased to 72.7% in fiscal year 2024 from 56.9% in fiscal year 2023."]
     ],
     "omitted": "NVIDIA comparison",
-    "offline_ranks": ["pool", 2]
+    "offline_ranks": [2, 1]
   },
   {
     "question": "What was Apple's total net sales, gross margin, and net income in fiscal 2024?",
@@ -232,7 +232,7 @@
     ],
     "omitted": "segment impact",
     "partial_claim": "Microsoft reported an Activision Blizzard acquisition.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [3]
   },
   {
     "question": "How much did Alphabet record in employee severance and related charges during 2023 and 2024?",
@@ -262,7 +262,7 @@
     ],
     "omitted": "sales trend",
     "partial_claim": "Apple reported Wearables, Home and Accessories sales.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [3]
   },
   {
     "question": "What drove revenue growth in Microsoft's Productivity and Business Processes segment and Office 365 Commercial in 2024?",
@@ -272,7 +272,7 @@
     ],
     "omitted": "drivers",
     "partial_claim": "Office 365 Commercial revenue grew.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [1]
   },
   {
     "question": "How much did Amazon spend on fulfillment and shipping costs in 2023 and 2024, and what was the growth rate?",
@@ -292,7 +292,7 @@
       ["NVDA", 2025, "| Inventories | 10,080 | 5,282 |"]
     ],
     "omitted": "inventory levels",
-    "offline_ranks": [3, null]
+    "offline_ranks": [2, 3]
   },
   {
     "question": "What was the operating income and operating margin for Google Services (Search, YouTube, Android) in 2024?",
@@ -313,7 +313,7 @@
     "expect_sufficient": true,
     "omitted": "direction of impact",
     "partial_claim": "Apple discussed foreign currencies.",
-    "offline_ranks": ["pool"]
+    "offline_ranks": [2]
   },
   {
     "question": "What was the operating income or loss for Amazon's International segment in 2022, 2023, and 2024?",
@@ -342,7 +342,7 @@
       ["NVDA", 2025, "Automotive revenue for fiscal year 2025 was up 55% from a year ago, driven by sales of our self-driving platforms."]
     ],
     "omitted": "growth drivers",
-    "offline_ranks": [null, "pool"]
+    "offline_ranks": [1, 4]
   },
   {
     "question": "Compare the total full-time employee headcount disclosures of Microsoft, Apple, and Alphabet in their latest 10-K filings.",
@@ -353,7 +353,7 @@
       ["GOOGL", 2025, "As of December 31, 2025, we had 190,820 employees."]
     ],
     "omitted": "other issuers",
-    "offline_ranks": ["pool", null, null]
+    "offline_ranks": [1, 4, null]
   },
   {
     "question": "What were Google subscriptions, platforms, and devices revenues (formerly Google Other) in 2024?",

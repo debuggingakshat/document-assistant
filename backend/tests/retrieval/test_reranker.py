@@ -73,3 +73,25 @@ def test_fiscal_aliases_and_ranges():
         assert reranker.rerank(query, [earlier, expected])[0].chunk == expected.chunk
     assert reranker.score_cross_features("2023 to 2024", earlier) == 0
     assert reranker.score_cross_features("2023 to 2024", later) == 0
+
+
+def test_requested_row_can_recover_from_one_branch_without_substring_matches():
+    other = _make_fused_chunk("Operating expenses, 2024 = $95,000.", is_table=True)
+    owner = _make_fused_chunk(
+        "Advertising services, 2024 = $42,000.", is_table=True, rrf_score=0.016
+    )
+    question = "Advertising services revenue in 2024"
+    ranked = FinancialCrossEncoderReranker().rerank(question, [other, owner])
+    assert ranked[0].chunk.id == owner.chunk.id
+    for text in (
+        "Advertising services fees, 2024 = $42,000.",
+        "Advertising services, 2024 = .",
+        "Advertising services, 2023 = $42,000.",
+    ):
+        near = _make_fused_chunk(text, is_table=True, rrf_score=0.016)
+        assert (
+            FinancialCrossEncoderReranker().rerank(question, [other, near])[0].chunk
+            == other.chunk
+        )
+    pure = FinancialCrossEncoderReranker(cross_weight=0)
+    assert pure.rerank(question, [other, owner])[0].chunk == other.chunk

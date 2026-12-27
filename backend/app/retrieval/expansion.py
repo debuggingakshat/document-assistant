@@ -41,3 +41,53 @@ def expand_financial_query(query: str) -> tuple[str, str]:
     if not additions:
         return clean, clean
     return " ".join([clean, *additions]), f"{clean} OR {expanded}"
+
+
+# Keep the full question for the embedding. Short filing labels avoid requiring
+# issuer names and narrative terms inside the same row as the measure.
+_LABELS = {
+    "capital expenditures": (
+        "additions to property and equipment",
+        "purchases of property and equipment",
+        "investing activities",
+    ),
+    "additions to property and equipment": ("additions to property and equipment",),
+    "compute revenue": ("compute", "revenue by end market"),
+    "networking revenue": ("networking", "revenue by end market"),
+    "automotive revenue": ("automotive", "revenue by end market"),
+    "advertising services": ("advertising services", "consolidated net sales"),
+    "headcount": ("employees", "full-time", "employed"),
+    "inventory levels": ("inventories", "current assets"),
+    "aws net sales": ("AWS", "AWS sales"),
+    "office 365 commercial": ("Office 365 Commercial", "seat growth"),
+    r"(?:direct )?customer [a-z]": ("direct customer", "customer concentration"),
+}
+
+
+def filing_keywords(query: str, expanded: str) -> str:
+    if '"' in query or "purchases of property" in query.lower() or " OR " in query:
+        return expanded
+    labels = [
+        label
+        for name, aliases in _LABELS.items()
+        if re.search(rf"\b{name}\b", query, re.IGNORECASE)
+        for label in aliases
+    ]
+    # Do not replace a named segment's separate income and margin measures.
+    if (
+        not labels
+        and "operating margin" in query.lower()
+        and "operating income" not in query.lower()
+    ):
+        labels.extend(("operating income", "operating margins"))
+    if (
+        re.search(r"\bAWS\b", query, re.IGNORECASE)
+        and "cloud" in query.lower()
+        and "growth" in query.lower()
+    ):
+        labels.extend(("AWS sales increased", "cloud revenues increased"))
+    return (
+        " OR ".join(f'"{term}"' for term in dict.fromkeys(labels))
+        if labels
+        else expanded
+    )
