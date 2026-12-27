@@ -244,7 +244,13 @@ def _is_trend(part: str) -> bool:
     )
 
 
-def _covers_years(part: str, years: set[int]) -> bool:
+def _supports_trend(part: str, citations: list[CitationItem]) -> bool:
+    # Two filing dates alone cannot establish that a warning was repeated.
+    if re.search(r"\b(?:unchanged|no change)\b", part, re.IGNORECASE):
+        quotes = {" ".join(c.snippet.split()) for c in citations}
+        if len(quotes) != 1 or "" in quotes:
+            return False
+    years = {c.fiscal_year for c in citations}
     return len(years) >= 2 and {int(y) for y in PERIOD.findall(part)} <= years
 
 
@@ -258,13 +264,13 @@ def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
         for part, unanswered, named in _comparison_parts(line, set(sources)):
             if unanswered or not _is_trend(_comparison_text(part)):
                 continue
-            years: dict[str, set[int]] = {}
+            evidence: dict[str, list[CitationItem]] = {}
             for label in inline_markers(part) & sources.keys():
                 source = sources[label]
-                years.setdefault(source.ticker.upper(), set()).add(source.fiscal_year)
-            if not years or any(
-                not _covers_years(part, years.get(issuer, set()))
-                for issuer in named or years.keys()
+                evidence.setdefault(source.ticker.upper(), []).append(source)
+            if not evidence or any(
+                not _supports_trend(part, evidence.get(issuer, []))
+                for issuer in named or evidence.keys()
             ):
                 return False
         return True
@@ -342,7 +348,7 @@ def comparison_gaps(
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
     for part, unanswered, named in _comparison_parts(answer.answer, set(by_label)):
-        local_years = {}
+        local_sources = {}
         # Read markers from the original text before normalizing measure names.
         markers = inline_markers(part)
         part = _comparison_text(part)
@@ -367,7 +373,7 @@ def comparison_gaps(
                 continue
             excerpt = _comparison_text(citation.snippet)
             if urgency and relevant_supplier_pair(question, part, excerpt):
-                local_years.setdefault(issuer, set()).add(citation.fiscal_year)
+                local_sources.setdefault(issuer, []).append(citation)
             seen = covered[issuer]
             seen.add("filing evidence")
             if analysis and (not filings or citation.fiscal_year in filings):
@@ -396,8 +402,8 @@ def comparison_gaps(
             if citation.fiscal_year in filings and (group or matches):
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
         if urgency and _is_trend(part):
-            for issuer, filing_years in local_years.items():
-                if _covers_years(part, filing_years):
+            for issuer, sources in local_sources.items():
+                if _supports_trend(part, sources):
                     covered[issuer].add("urgency comparison")
     required = set(topics) | {f"FY{year} filing evidence" for year in filings}
     if periods:

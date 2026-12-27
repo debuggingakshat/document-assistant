@@ -1139,7 +1139,7 @@ def test_contiguous_excerpt_keys_are_chunk_local(key):
 
 @pytest.mark.parametrize("second", [None, 2023, 2025])
 def test_urgency_publication_requires_cited_endpoint_years(second):
-    rows = [source("Apple relies on suppliers."), source("Apple relies on third parties.")]
+    rows = [source("Apple relies on suppliers.") for _ in range(2)]
     rows[0].fiscal_year = 2021
     rows[1].fiscal_year = second or 2025
     deps = DocumentAgentDeps(retriever=Mock(), initial_passages=rows,

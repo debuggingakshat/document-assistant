@@ -911,3 +911,19 @@ def test_filing_language_supports_analysis(claim, excerpt, expected):
 
     assert analysis_tags(claim, excerpt) == expected
     assert not analysis_tags(claim, "Operating expenses increased.")
+
+
+def test_unchanged_warning_requires_comparable_quoted_wording():
+    from app.assistant.coverage import supported_trends
+
+    _, answer = wording_fixture()
+    question = "Did Apple and NVIDIA supplier warnings become more urgent over time?"
+    answer.citations[2].snippet = "We partner with suppliers to manufacture products."
+    answer.citations[3].snippet = "Dependency on suppliers reduces our control over quality."
+    assert any("NVDA" in gap for gap in comparison_gaps(question, answer))
+    filtered = supported_trends(answer)
+    assert "Apple" in filtered.answer and "unchanged" not in filtered.answer
+    assert not filtered.has_sufficient_evidence
+    assert [c.ticker for c in filtered.citations] == ["AAPL", "AAPL"]
+    answer.citations[3].snippet = answer.citations[2].snippet.replace(" ", "\n")
+    assert supported_trends(answer) is answer
