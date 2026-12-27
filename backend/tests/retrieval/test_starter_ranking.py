@@ -83,7 +83,7 @@ def _rank(index, weights, query, ticker, year, limit, *, phrases):
     return [r for _, r in sorted(scores, key=lambda x: -x[0])[:limit]]
 
 
-def _retrieve(monkeypatch, corpus, question):
+def offline_retriever(monkeypatch, corpus):
     branches = {}
 
     def search(
@@ -106,10 +106,13 @@ def _retrieve(monkeypatch, corpus, question):
     engine = MagicMock()
     embedding = Mock()
     embedding.embed_text.side_effect = lambda text: text
+    return retriever.Retriever(engine=engine, embedder=embedding), branches
+
+
+def _retrieve(monkeypatch, corpus, question):
+    service, branches = offline_retriever(monkeypatch, corpus)
     plan = plan_retrieval(question, [])
-    hits = retriever.Retriever(engine=engine, embedder=embedding).retrieve(
-        plan.query, plan.ticker, plan.fiscal_year
-    )
+    hits = service.retrieve(plan.query, plan.ticker, plan.fiscal_year)
     assert set(branches) == {False, True}
     return hits, branches
 
