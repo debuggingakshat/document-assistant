@@ -117,7 +117,7 @@ async def test_stalled_primary_leaves_time_for_backup(monkeypatch):
     monkeypatch.setattr(chat, "get_gemini_api_keys", lambda: ["first", "second"])
 
     async def stall(*args, **kwargs):
-        kwargs["usage"].requests += 1
+        # A stalled SDK request has no response usage.
         await asyncio.sleep(1)
 
     primary.run.side_effect = stall

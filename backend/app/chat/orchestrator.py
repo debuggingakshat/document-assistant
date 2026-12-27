@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
-from httpx import TransportError
+from httpx import TimeoutException, TransportError
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import AgentRunError, ModelHTTPError
 from pydantic_ai.usage import RunUsage, UsageLimits
@@ -37,6 +37,7 @@ from app.chat.streaming import (
 from app.config import get_gemini_api_keys, settings
 from app.database.chats import list_messages
 from app.database.turns import TurnWrite, save_turn
+from app.gemini_retry import retry_delay
 from app.grounding.validator import GroundingValidator, ValidationResult
 from app.issuers import covered_tickers
 from app.logging import get_logger
@@ -330,27 +331,7 @@ _POLICY = "Meridian Research policy"
 
 MODEL_DEADLINE = 75.0
 PRIMARY_DEADLINE = 50.0
-
-
-def _retry_delay(exc: ModelHTTPError, default: float | None = None) -> float | None:
-    """Only retry short explicit quota waits. Leave longer cooldowns to the user."""
-    headers = {k.lower(): v for k, v in (exc.headers or {}).items()}
-    delay = headers.get("retry-after")
-    if delay is None and isinstance(exc.body, dict):
-        error = exc.body.get("error", exc.body)
-        details = error.get("details") if isinstance(error, dict) else None
-        if isinstance(details, list):
-            for detail in details:
-                if isinstance(detail, dict) and "retryDelay" in detail:
-                    delay = str(detail["retryDelay"]).removesuffix("s")
-                    break
-    if delay is None:
-        return default
-    try:
-        seconds = float(delay)
-    except ValueError:
-        return None
-    return seconds if 0 <= seconds <= 5 else None
+TURN_TOKEN_LIMIT = 100_000
 
 
 async def _run_agent_with_failover(
@@ -389,7 +370,11 @@ async def _run_agent_with_failover(
 
     deps.question = user_content
     usage = RunUsage()
-    limits = UsageLimits(request_limit=TURN_REQUEST_LIMIT, tool_calls_limit=TURN_TOOL_LIMIT)
+    limits = UsageLimits(
+        request_limit=TURN_REQUEST_LIMIT,
+        tool_calls_limit=TURN_TOOL_LIMIT,
+        total_tokens_limit=TURN_TOKEN_LIMIT,
+    )
     model = target_primary_model
     async with asyncio.timeout(MODEL_DEADLINE):
         for attempt in range(2):
@@ -403,11 +388,16 @@ async def _run_agent_with_failover(
                 if isinstance(reported, str) and reported.startswith("gemini-"):
                     model = reported
                 return result, model
-            except TimeoutError:
-                if not primary.expired() or usage.requests >= TURN_REQUEST_LIMIT:
+            except (TimeoutError, TimeoutException) as exc:
+                if isinstance(exc, TimeoutError) and not primary.expired():
                     raise
-                logger.warning("primary_model_deadline", model=model, requests=usage.requests)
+                # The SDK counts returned responses. Reserve a slot for an interrupted run.
+                usage.requests += 1
+                if attempt or not alternative or usage.requests >= TURN_REQUEST_LIMIT:
+                    raise
+                logger.warning("model_timeout", model=model, requests=usage.requests)
             except ModelHTTPError as exc:
+                usage.requests += 1
                 logger.warning(
                     "model_request_failed", model=model, status=exc.status_code,
                     attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
@@ -415,7 +405,7 @@ async def _run_agent_with_failover(
                 if attempt or usage.requests >= TURN_REQUEST_LIMIT:
                     raise
                 if exc.status_code == 429:
-                    delay = _retry_delay(exc)
+                    delay = retry_delay(exc.headers, exc.body)
                     if delay is None:
                         raise
                     await asyncio.sleep(delay)
@@ -424,7 +414,9 @@ async def _run_agent_with_failover(
                     raise
                 if not alternative:
                     raise
-                delay = _retry_delay(exc, default=0 if exc.status_code == 404 else 1)
+                delay = retry_delay(
+                    exc.headers, exc.body, default=0 if exc.status_code == 404 else 1
+                )
                 if delay is None:
                     raise
                 if delay:

@@ -10,11 +10,25 @@ from google.genai.errors import APIError
 from httpx import TransportError
 
 from app.config import get_gemini_api_keys, settings
+from app.gemini_retry import retry_delay
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL_NAME = "gemini-embedding-001"
 EXPECTED_DIMENSIONS = 768
+
+
+def _interactive_wait(error: APIError | TransportError) -> float:
+    if isinstance(error, TransportError):
+        return 1
+    delay = retry_delay(
+        error.response.headers if error.response is not None else None,
+        error.details,
+        default=None if error.code == 429 else 1,
+    )
+    if delay is None:
+        raise RuntimeError("Embedding provider unavailable") from None
+    return delay
 
 
 class GoogleEmbedder:
@@ -70,9 +84,10 @@ class GoogleEmbedder:
 
     def embed_text(self, text: str) -> list[float]:
         """Generate normalized 768-dim embedding for a single text."""
-        result = self.embed_batch([text], batch_size=1, delay_between_batches=0.0)
-        if not result:
-            raise RuntimeError("Failed to generate embedding")
+        result = self._embed_chunk_with_retry(
+            [" ".join(text.split())], max_retries=2, interactive=True
+        )
+        self._rotate_to_next_active_key()
         return result[0]
 
     def embed_batch(
@@ -107,9 +122,19 @@ class GoogleEmbedder:
     def _embed_chunk_with_retry(
         self,
         batch: list[str],
-        max_retries: int = 8,
+        max_retries: int,
+        *,
+        interactive: bool = False,
     ) -> list[list[float]]:
-        """Embed a sub-batch of texts with exponential backoff on TPM limits and daily failover."""
+        """Keep ingestion pacing separate from latency-sensitive search."""
+        config = self.config
+        if interactive:
+            config = types.EmbedContentConfig(
+                output_dimensionality=self.dimensions,
+                http_options=types.HttpOptions(
+                    timeout=5000, retry_options=types.HttpRetryOptions(attempts=1)
+                ),
+            )
         for attempt in range(max_retries):
             if not self.active_keys:
                 raise RuntimeError("All Google API keys in pool have exhausted their daily quota.")
@@ -117,7 +142,7 @@ class GoogleEmbedder:
                 response = self.client.models.embed_content(
                     model=self.model_name,
                     contents=batch,
-                    config=self.config,
+                    config=config,
                 )
                 if not response.embeddings:
                     raise RuntimeError("Google API returned empty embeddings list")
@@ -144,9 +169,9 @@ class GoogleEmbedder:
 
                 if attempt + 1 == max_retries:
                     break
-                wait_seconds = 10 + (attempt * 5)
+                wait_seconds = _interactive_wait(err) if interactive else 10 + attempt * 5
                 logger.warning(
-                    "Embedding request failed (%d/%d). Pausing for %ds...",
+                    "Embedding request failed (%d/%d). Pausing for %s seconds...",
                     attempt + 1,
                     max_retries,
                     wait_seconds,

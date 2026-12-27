@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from httpx import TimeoutException
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 from supabase import Client
@@ -249,7 +250,7 @@ async def list_message_citations(
 def _stream_error(exc: Exception) -> str:
     if isinstance(exc, UsageLimitExceeded):
         return "This question reached the research limit. Try a narrower question."
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, (TimeoutError, TimeoutException)):
         return "The answer timed out. Try a narrower question."
     if isinstance(exc, ModelConfigurationError):
         return "The model configuration needs attention."

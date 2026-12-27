@@ -179,6 +179,7 @@ def create_document_agent(
 
     agent: Agent[DocumentAgentDeps, GroundedAnswer] = Agent(
         model=active_model,
+        model_settings={"max_tokens": 16_384},
         deps_type=DocumentAgentDeps,
         capabilities=[ProcessHistory(_attach_data)],
         output_type=submit_answer,
