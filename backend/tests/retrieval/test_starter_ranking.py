@@ -83,8 +83,7 @@ def _rank(index, weights, query, ticker, year, limit, *, phrases):
     return [r for _, r in sorted(scores, key=lambda x: -x[0])[:limit]]
 
 
-@pytest.mark.parametrize("case", _CASES, ids=range(1, 37))
-def test_starter_ranks(monkeypatch, corpus, case):
+def _retrieve(monkeypatch, corpus, question):
     branches = {}
 
     def search(
@@ -107,11 +106,17 @@ def test_starter_ranks(monkeypatch, corpus, case):
     engine = MagicMock()
     embedding = Mock()
     embedding.embed_text.side_effect = lambda text: text
-    plan = plan_retrieval(case["question"], [])
+    plan = plan_retrieval(question, [])
     hits = retriever.Retriever(engine=engine, embedder=embedding).retrieve(
         plan.query, plan.ticker, plan.fiscal_year
     )
     assert set(branches) == {False, True}
+    return hits, branches
+
+
+@pytest.mark.parametrize("case", _CASES, ids=range(1, 37))
+def test_starter_ranks(monkeypatch, corpus, case):
+    hits, branches = _retrieve(monkeypatch, corpus, case["question"])
     ranks = []
     for ticker, year, quote in case["excerpts"]:
         assert any(
@@ -136,3 +141,65 @@ def test_starter_ranks(monkeypatch, corpus, case):
             assert actual is not None
         elif isinstance(baseline, int):
             assert isinstance(actual, int) and actual <= baseline
+
+
+# Evaluation only. Frozen before comparing 76190fc and 103d6ec. Do not tune
+# retrieval on these questions. Scores pin the paired review to those revisions.
+_UNSEEN = json.loads(Path(__file__).with_name("unseen_filings.json").read_text())
+
+
+def test_unseen_inventory():
+    assert len(_UNSEEN) == len({q for _, _, q, _ in _UNSEEN}) == 20
+    assert Counter(t for t, _, _, _ in _UNSEEN) == dict.fromkeys(
+        ("AAPL", "AMZN", "GOOGL", "MSFT", "NVDA"), 4
+    )
+    assert not {q for _, _, q, _ in _UNSEEN}.intersection(c["question"] for c in _CASES)
+    assert not {(t, y) for t, y, _, _ in _UNSEEN}.intersection(
+        (t, y) for c in _CASES for t, y, _ in c["excerpts"]
+    )
+
+
+def _rank_of(hits, ticker, year, *fragments):
+    return next(
+        (
+            i
+            for i, hit in enumerate(hits, 1)
+            if hit.ticker == ticker
+            and hit.fiscal_year == year
+            and all(fragment in hit.text for fragment in fragments)
+        ),
+        None,
+    )
+
+
+def test_unseen_filing_ranks(monkeypatch, corpus):
+    ranks = []
+    for ticker, year, question, quote in _UNSEEN:
+        assert any(
+            row.ticker == ticker and row.fiscal_year == year and quote in row.chunk_text
+            for row, _, _ in corpus[0]
+        ), question
+        hits, _ = _retrieve(monkeypatch, corpus, question)
+        ranks.append(_rank_of(hits, ticker, year, quote))
+    print("Evaluation ranks in fixture order", ranks)
+    print("MRR@5", sum(1 / r for r in ranks if r) / len(ranks))
+    assert ranks.count(1) >= 16
+    # An aggregate improvement should not hide losing an earlier top-five hit.
+    missed = {i for i, rank in enumerate(ranks, 1) if rank is None}
+    assert missed <= {3, 16, 20}
+
+
+# Alternative evidence is scored separately. Keep the original exact anchors
+# unchanged, including the distinction between a pool hit and a missing row.
+_ALTERNATIVES = {
+    7: ("GOOGL", 2024, "**Revenues:**", "| Google Cloud | 26,280 | 33,088 | 43,229 |"),
+    10: ("AMZN", 2024, "**AWS**", "| Operating income | $22,841 | $24,631 | $39,834 |"),
+    12: ("AMZN", 2024, "| Free cash flow | 36,813 | 38,219 |"),
+    35: ("GOOGL", 2025, "As of December 31, 2025, Alphabet had 190,820 employees."),
+}
+
+
+@pytest.mark.parametrize("number", _ALTERNATIVES)
+def test_alternative_evidence(monkeypatch, corpus, number):
+    hits, _ = _retrieve(monkeypatch, corpus, _CASES[number - 1]["question"])
+    assert _rank_of(hits, *_ALTERNATIVES[number]) is not None

@@ -1,0 +1,22 @@
+[
+  ["AAPL", 2022, "In fiscal 2022 what did Apple book in iPad sales?", "iPad (1) | 29,292"],
+  ["AAPL", 2022, "Apple's 2022 balance sheet puts total liabilities at what amount?", "Total liabilities | 302,083"],
+  ["AAPL", 2022, "For Apple in FY2022, what did repurchases cost and how many shares were bought?", "repurchased 569 million shares of its common stock for $ 90.2 billion"],
+  ["AAPL", 2022, "How big was the Greater China business for Apple by sales in 2022?", "Greater China | 74,200"],
+  ["AMZN", 2022, "Break out Amazon's 2022 net sales from subscription services.", "Subscription services (4) | 25,207 | 31,768 | 35,218"],
+  ["AMZN", 2022, "In 2022, how much did Amazon earn from advertising services alone?", "Advertising services (5) | 19,773 | 31,160 | 37,739"],
+  ["AMZN", 2022, "Give me the fulfillment expense Amazon incurred in fiscal 2022.", "Fulfillment | 75,111 | 84,299"],
+  ["AMZN", 2022, "For 2022, report the operating profit of Amazon's AWS division.", "AWS | 18,532 | 22,841"],
+  ["GOOGL", 2023, "Alphabet's headcount at the close of 2023 was how many people?", "182,502 employees"],
+  ["GOOGL", 2023, "How much did Google Network bring Alphabet in 2023?", "Google Network | 32,780 | 31,312"],
+  ["GOOGL", 2023, "Find Alphabet's 2023 capital expenditures in the cash flow statement.", "Purchases of property and equipment | (24,640) | (31,485) | (32,251)"],
+  ["GOOGL", 2023, "Which offerings led Google Cloud growth for Alphabet in FY2023?", "Growth was primarily driven by Google Cloud Platform followed by Google Workspace"],
+  ["MSFT", 2023, "Microsoft's fiscal 2023 More Personal Computing unit generated what operating income?", "More Personal Computing | 16,450 | 20,490"],
+  ["MSFT", 2023, "For Microsoft in FY2023, how much cash went into property and equipment additions?", "Additions to property and equipment | (28,107)"],
+  ["MSFT", 2023, "What was the pace of seat growth for Office 365 Commercial at Microsoft in 2023?", "Office 365 Commercial revenue grew 13% with seat growth of 11%"],
+  ["MSFT", 2023, "Give Microsoft's FY2023 cloud revenue figure and growth percentage.", "Microsoft Cloud revenue increased 22% to $111.6 billion"],
+  ["NVDA", 2023, "Show NVIDIA inventory levels at its fiscal 2023 year end.", "Inventories | 5,159 | 2,605"],
+  ["NVDA", 2023, "In fiscal 2023 what was NVIDIA's Professional Visualization business worth in revenue?", "Professional Visualization | 1,544 | 2,111"],
+  ["NVDA", 2023, "What fueled NVIDIA automotive revenue growth in FY2023?", "Automotive revenue was up 60% from a year ago reflecting growth in sales of self-driving solutions"],
+  ["NVDA", 2023, "How much did gaming contribute to NVIDIA sales in FY2023?", "Gaming | 9,067 | 12,462"]
+]
