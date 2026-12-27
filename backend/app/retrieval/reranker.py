@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 
 from app.periods import fiscal_filter
-from app.retrieval.expansion import sales_contributor
+from app.retrieval.expansion import research_staffing, sales_contributor
 from app.retrieval.models import FusedChunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ def _requested_rows(query: str, text: str) -> list[str]:
 
 def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     text = chunk.chunk_text.lower()
+    staffing = research_staffing(query)
     query = query.lower()
     years = set(re.findall(r"\b(?:fy)?(20\d\d)\b", query))
     # A later annual filing can contain both columns of a comparison.
@@ -74,6 +75,17 @@ def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
         and re.search(r"driven by|due to", text)
     ):
         return bonus + 0.30
+    if staffing:
+        # A company total and an R&D expense can share a passage. Require
+        # the count itself to be linked to the department.
+        team = re.search(
+            r"(?<![\w$,.])(?<!\$ )\d[\d,]* "
+            r"(?:(?:employees|people|staff|workers|personnel) (?:in |(?:worked|work|working) in )"
+            r"|(?:were |are )?(?:engaged|employed|working|worked|work) in )"
+            r"(?:research (?:and|&) development|r&d)\b",
+            text,
+        )
+        return bonus + (0.5 if team else 0)
     if not NUMERIC_FINANCIAL_PATTERN.search(text):
         return bonus
     labels = _requested_rows(query, text)

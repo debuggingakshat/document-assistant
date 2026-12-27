@@ -155,3 +155,19 @@ def test_contribution_accepts_segment_table_without_adjacent_revenue_word():
         "What did medical devices contribute to annual sales?", [overview, table]
     )
     assert hits[0].chunk == table.chunk
+
+
+def test_department_headcount_beats_payroll_and_company_total():
+    total = _make_fused_chunk(
+        "We had 12,800 employees. Research and development expenses were $300 million."
+    )
+    expense = _make_fused_chunk("We invested $ 4,200 in research and development.")
+    for wording in (
+        "720 employees worked in research and development.",
+        "2,410 were engaged in research and development.",
+    ):
+        team = _make_fused_chunk(wording, rrf_score=0.017)
+        hits = FinancialCrossEncoderReranker().rerank(
+            "How many employees were in R&D?", [total, expense, team]
+        )
+        assert hits[0].chunk == team.chunk

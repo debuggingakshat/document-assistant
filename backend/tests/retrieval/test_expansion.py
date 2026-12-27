@@ -69,3 +69,28 @@ def test_sales_contribution_seeks_revenue_without_changing_literal_search():
         filing_keywords("What did inflation contribute to costs?", "original")
         == "original"
     )
+
+
+def test_department_staff_search_pairs_function_with_people_terms():
+    for query in (
+        "How many people work in R&D?",
+        "Research and development headcount",
+        "R & D staff size",
+    ):
+        dense, expanded = expand_financial_query(query)
+        assert query in dense
+        assert "research and development" in dense.lower()
+        keywords = filing_keywords(query, expanded)
+        assert 'employees "research and development"' in keywords
+        assert 'personnel "research and development"' in keywords
+
+
+def test_department_staff_search_respects_other_intents():
+    for query in (
+        "R&D expenses",
+        "What did we spend on R&D per employee?",
+        '"R&D" staff',
+        "R&D OR staff",
+    ):
+        dense, expanded = expand_financial_query(query)
+        assert dense == filing_keywords(query, expanded) == query

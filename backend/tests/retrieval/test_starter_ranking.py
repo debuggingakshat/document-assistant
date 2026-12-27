@@ -238,8 +238,8 @@ def test_transfer_ranks(monkeypatch, corpus):
         ranks.append(rank)
         print(ticker, group, rank or ("pool" if pool else "outside"), question)
     print("FY2021", ranks)
-    assert ranks.count(1) >= 14
-    assert {i for i, rank in enumerate(ranks, 1) if rank is None} <= {2, 6, 19}
+    assert ranks.count(1) >= 15
+    assert {i for i, rank in enumerate(ranks, 1) if rank is None} <= {2, 6}
 
 
 # Reviewed after scoring. Report separately from the frozen exact references.

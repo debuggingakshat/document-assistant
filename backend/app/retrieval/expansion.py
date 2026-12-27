@@ -25,9 +25,38 @@ _TERM = re.compile(
 )
 
 
+_RESEARCH = re.compile(
+    r"\b(?:r\s*&\s*d|research (?:and|&) development)\b", re.IGNORECASE
+)
+
+
+def research_staffing(query: str) -> bool:
+    """Keep department counts distinct from research spending and literal searches."""
+    return (
+        '"' not in query
+        and " OR " not in query
+        and bool(_RESEARCH.search(query))
+        and bool(
+            re.search(
+                r"\b(?:headcount|staff(?:ing)?|employees|personnel|people|workers)\b",
+                query,
+                re.IGNORECASE,
+            )
+        )
+        and not re.search(
+            r"\b(?:expenses?|costs?|spend(?:ing)?|spent|per employee)\b",
+            query,
+            re.IGNORECASE,
+        )
+    )
+
+
 def expand_financial_query(query: str) -> tuple[str, str]:
     """Keep literal wording searchable and leave user-quoted phrases intact."""
     clean = " ".join(query.split())
+    if research_staffing(clean):
+        # Single-letter tokens in R&D disappear during keyword extraction.
+        return f"{clean} research and development employees", clean
     additions: dict[str, None] = {}
 
     def expand(match: re.Match[str]) -> str:
@@ -82,6 +111,11 @@ def sales_contributor(query: str) -> str | None:
 def filing_keywords(query: str, expanded: str) -> str:
     if '"' in query or "purchases of property" in query.lower() or " OR " in query:
         return expanded
+    if research_staffing(query):
+        return " OR ".join(
+            f'{term} "research and development"'
+            for term in ("employees", "personnel", "staff")
+        )
     contributor = sales_contributor(query)
     if contributor:
         return f'"{contributor} revenue" OR "{contributor} sales"'
