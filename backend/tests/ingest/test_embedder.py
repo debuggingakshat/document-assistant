@@ -57,3 +57,18 @@ def test_daily_quota_stops_without_waiting(provider):
         model.embed_text("test")
     assert not model.active_keys
     sleep.assert_not_called()
+
+
+def test_daily_quota_uses_remaining_embedding_key(monkeypatch):
+    first, second = Mock(), Mock()
+    first.models.embed_content.side_effect = APIError(
+        429, {"quota": "EmbedContentRequestsPerDay"}
+    )
+    second.models.embed_content.return_value = Mock(embeddings=[Mock(values=[0.5])])
+    monkeypatch.setattr(embedder.genai, "Client", Mock(side_effect=[first, second]))
+    monkeypatch.setattr(embedder.time, "sleep", Mock())
+    model = embedder.GoogleEmbedder(api_key="primary,secondary")
+    assert model.embed_text("test") == [0.5]
+    assert model.active_keys == ["secondary"]
+    first.models.embed_content.assert_called_once()
+    second.models.embed_content.assert_called_once()
