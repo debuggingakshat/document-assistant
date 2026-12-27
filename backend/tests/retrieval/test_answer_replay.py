@@ -17,7 +17,17 @@ corpus = ranking.corpus
 
 # These extracts omit requested detail. Narrowing a citation must not
 # silently upgrade them to complete answers.
-_PARTIAL = {f"starter-{i}" for i in (2, 10, 13, 19, 27, 28, 30, 33)} | {"transfer-6"}
+_PARTIAL = {
+    "starter-2": "explicit limits on inferring that generative AI improved margins",
+    "starter-10": "margin",
+    "starter-13": "Customer A FY2024, Customer B FY2024",
+    "starter-19": "AMZN cloud revenue, GOOGL cloud revenue",
+    "starter-27": "Productivity and Business Processes drivers",
+    "starter-28": "growth rate",
+    "starter-30": "margin",
+    "starter-33": "payment",
+    "transfer-6": "percentage",
+}
 
 
 def _cases():
@@ -177,6 +187,9 @@ async def test_answer_replay(monkeypatch, corpus, case, question, targets):
                 "partial" if scenario == "partial" or case in _PARTIAL else "accepted"
             )
             assert outcome == expected
+            if case in _PARTIAL and scenario != "partial":
+                missing = result.answer.answer.partition("Missing cited support for ")[2]
+                assert _PARTIAL[case] in missing
     assert outcomes["whole"] == outcomes["excerpt"] == outcomes["repair"]
 
 
