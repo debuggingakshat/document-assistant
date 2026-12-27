@@ -17,41 +17,7 @@ corpus = ranking.corpus
 
 # These extracts omit requested detail. Narrowing a citation must not
 # silently upgrade them to complete answers.
-_PARTIAL = {
-    f"starter-{i}"
-    for i in (
-        2,
-        4,
-        5,
-        7,
-        8,
-        10,
-        11,
-        12,
-        13,
-        15,
-        17,
-        19,
-        25,
-        26,
-        27,
-        28,
-        29,
-        30,
-        32,
-        33,
-        34,
-        36,
-    )
-} | {
-    "evaluation-6",
-    "transfer-4",
-    "transfer-6",
-    "transfer-9",
-    "transfer-13",
-    "transfer-15",
-    "transfer-18",
-}
+_PARTIAL = {f"starter-{i}" for i in (2, 10, 13, 19, 27, 28, 30, 33)} | {"transfer-6"}
 
 
 def _cases():
@@ -150,7 +116,17 @@ def _check_publication(result, saved, targets):
         assert row["citation_index"] == i and citation.citation_label == f"[^{i}]"
         line = answer.answer.splitlines()[i - 1]
         assert citation.citation_label in line
-        assert fragments[-1].rstrip(". |") in line
+        if " — " in line and "|" in fragments[-1]:
+            # Test the displayed label and values independently of the renderer.
+            label, *values = fragments[-1].strip(" |").split(" | ")
+            assert label in line
+            remaining = line.split(" — ", 1)[1]
+            for value in values:
+                assert value in remaining
+                remaining = remaining.partition(value)[2]
+            assert str(year) in line
+        else:
+            assert fragments[-1].rstrip(". |") in line
     assert ("Partial coverage" in answer.answer) == (not answer.has_sufficient_evidence)
     return "accepted" if answer.has_sufficient_evidence else "partial"
 
@@ -202,3 +178,46 @@ async def test_answer_replay(monkeypatch, corpus, case, question, targets):
             )
             assert outcome == expected
     assert outcomes["whole"] == outcomes["excerpt"] == outcomes["repair"]
+
+
+@pytest.mark.anyio
+async def test_segment_driver_retry_uses_another_retrieved_source(monkeypatch, corpus):
+    question = ranking._CASES[26]["question"]
+    targets = [ranking._CASES[26]["excerpts"][0]]
+    service, _ = ranking.offline_retriever(monkeypatch, corpus)
+    monkeypatch.setattr(orchestrator, "list_messages", Mock(return_value=[]))
+    save = Mock(return_value=(uuid4(), uuid4(), []))
+    monkeypatch.setattr(orchestrator, "save_turn", save)
+    calls = []
+
+    def respond(messages, info):
+        if calls:
+            assert "Productivity and Business Processes drivers" in str(messages)
+            assert "other supplied excerpts" in str(messages)
+            targets.append(
+                (
+                    "MSFT",
+                    2024,
+                    "Productivity and Business Processes revenue increased driven by Office 365 Commercial.",
+                )
+            )
+        calls.append(1)
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name, _draft(messages, targets, "excerpt")
+                )
+            ]
+        )
+
+    result = await orchestrator.orchestrate_turn(
+        Mock(),
+        uuid4(),
+        question,
+        Mock(),
+        retriever=service,
+        agent_override=create_document_agent(model=FunctionModel(respond)),
+    )
+    assert len(calls) == 2
+    assert _check_publication(result, save.call_args.kwargs, targets) == "accepted"
+    assert len({c.chunk_id for c in result.answer.citations}) == 2

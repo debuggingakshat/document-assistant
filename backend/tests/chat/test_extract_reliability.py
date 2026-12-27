@@ -115,3 +115,79 @@ def test_each_business_needs_both_level_and_change(sales, complete):
     )
     assert check.is_valid
     assert result.has_sufficient_evidence is complete
+
+
+@pytest.mark.parametrize("join", [" ", "\n"])
+def test_dated_extract_preserves_column_order_and_history(join):
+    from app.database.chats import visible_message
+
+    row = "| Licensing | (3,200) | 5,400 |"
+    table = join.join(
+        [
+            "| In millions | 2023 | 2024 |",
+            "|---|---|---|",
+            "| **Operating income** | | |",
+            row,
+        ]
+    )
+    result, validation = _replay([("AAPL", table, row, row)])
+    assert validation.is_valid
+    assert (
+        result.answer
+        == "In millions · Operating income · Licensing — 2023: (3,200) · 2024: 5,400 [^1]"
+    )
+    assert result.citations[0].snippet == table
+    message = {
+        "role": "assistant",
+        "content": result.answer,
+        "citations": [{"citation_index": 1, "snippet": table}],
+    }
+    assert not visible_message(message)["citations"][0].get("incomplete_excerpt")
+    for altered in ("2023: 5,400 · 2024: (3,200)", "2023: 3,200 · 2024: 5,400"):
+        _, validation = _replay(
+            [
+                (
+                    "AAPL",
+                    table,
+                    "In millions · Operating income · Licensing — " + altered,
+                    table,
+                )
+            ]
+        )
+        assert not validation.is_valid
+
+
+@pytest.mark.parametrize(
+    "header", ["2023 | 2023", "2023 | 2024E", "2023 | Forecast", "2023 | 2024 | 2025"]
+)
+def test_no_automatic_assignment_for_ambiguous_columns(header):
+    from app.grounding.dated_rows import dated_rows
+
+    assert dated_rows(f"| Sales | {header} | |---|---|---| | Books | 40 | 50 |") == {}
+
+
+def test_duplicate_cells_across_sections_are_not_resolved():
+    from app.grounding.dated_rows import dated_rows
+
+    row = "| Books | 40 | 50 |"
+    assert not dated_rows(
+        f"| Sales | 2023 | 2024 | |---|---|---| {row} | Expenses | | | {row}"
+    )
+
+
+def test_recover_whole_sentence_including_fiscal_period_and_offset():
+    fragment = "Sales rose 15%"
+    text = fragment + " in fiscal year 2024, partially offset by returns."
+    result, validation = _replay([("AAPL", text, fragment, fragment)])
+    assert validation.is_valid
+    assert result.citations[0].snippet == text
+    assert "fiscal year 2024, partially offset by returns" in result.answer
+
+
+@pytest.mark.parametrize("amount", ["(40", "40)", "4,0", "$$40"])
+def test_malformed_amounts_do_not_gain_period_labels(amount):
+    from app.grounding.dated_rows import dated_rows
+
+    assert not dated_rows(
+        f"| Sales | 2023 | 2024 | |---|---|---| | Books | {amount} | 50 |"
+    )

@@ -8,6 +8,7 @@ from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
+from app.grounding.dated_rows import dated_rows
 from app.issuers import (
     CLAIM_BREAK,
     QUOTE_BREAK,
@@ -856,6 +857,20 @@ def unsupported_markers(
         labels = inline_markers(part)
         quotes = [snippets[label] for label in labels if label in snippets]
         statement = _MARKER.sub("", part)
+        if (
+            len(labels) == 1
+            and quotes
+            and " — " in statement
+            and quotes[0].startswith("|")
+        ):
+            owner = originals.get(next(iter(labels))) if originals else quotes[0]
+            if re.search(r" — (?:[A-Z][a-z]{2} \d{1,2}, )?20\d\d: ", statement):
+                if (
+                    owner != quotes[0]
+                    or statement.strip() not in dated_rows(owner).values()
+                ):
+                    unsupported.update(labels)
+                continue
         if quotes and not supports_figures(statement, quotes):
             if len(labels) == 1 and originals and "|" in statement:
                 owner = originals.get(next(iter(labels)), "")

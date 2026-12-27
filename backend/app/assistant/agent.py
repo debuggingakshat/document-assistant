@@ -23,6 +23,7 @@ from app.assistant.coverage import (
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import AnswerDraft, CitationItem, Claim, GroundedAnswer
+from app.grounding.dated_rows import dated_rows
 from app.issuers import QUOTE_BREAK
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
@@ -131,6 +132,20 @@ def _complete_extract(
         if not re.fullmatch(r",? [\w ,’'-]{1,160}[.!?]", sentence[len(text) :]):
             return claim
         completed = sentence
+    elif (
+        not passage.is_table
+        and re.search(r"\d[\d,.]*\s*(?:%|million|billion)", text)
+        and not re.search(r"\b20\d\d\b", text)
+    ):
+        # A numeric fragment alone loses the reporting period. Only restore
+        # a bounded, verbatim sentence, including its comparative language.
+        completed = next((s for s in re.split(QUOTE_BREAK, source) if text in s), "")
+        if not (
+            re.fullmatch(r"[\w ,.$%/’'()-]{1,380}[.!?]", completed)
+            and re.search(r"\bfiscal years? 20\d\d\b", completed, re.IGNORECASE)
+            and re.fullmatch(r"[\w ,–-]{0,80}", completed.partition(text)[0])
+        ):
+            return claim
     else:
         return claim
     if citation.snippet == text:
@@ -154,11 +169,13 @@ def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswe
         snippet = item.snippet
         if snippet.startswith("@") and item.chunk_id in passages:
             snippet = _select_excerpt(passages[item.chunk_id].text, snippet)
-        citations.append(CitationItem(
-            **item.model_dump(exclude={"citation_id", "snippet"}),
-            citation_label=f"[^{item.citation_id}]",
-            snippet=snippet,
-        ))
+        citations.append(
+            CitationItem(
+                **item.model_dump(exclude={"citation_id", "snippet"}),
+                citation_label=f"[^{item.citation_id}]",
+                snippet=snippet,
+            )
+        )
     claims = []
     by_marker = {c.citation_label: c for c in citations}
     for claim in draft.answer:
@@ -166,6 +183,17 @@ def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswe
             citation = by_marker.get(f"[^{claim.citation_ids[0]}]")
             if citation and citation.chunk_id in passages:
                 claim = _complete_extract(claim, citation, passages[citation.chunk_id])
+                if (
+                    claim.text.startswith("|")
+                    and claim.text in citation.snippet
+                    and citation.snippet in passages[citation.chunk_id].text
+                ):
+                    passage = passages[citation.chunk_id]
+                    if passage.is_table and passage.text.count(claim.text) == 1:
+                        rendered = dated_rows(passage.text).get(claim.text)
+                        if rendered:
+                            citation.snippet = passage.text
+                            claim = claim.model_copy(update={"text": rendered})
         claims.append(claim.render())
     return GroundedAnswer(
         **draft.model_dump(exclude={"answer", "citations"}),
@@ -174,7 +202,9 @@ def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswe
     )
 
 
-def submit_answer(ctx: RunContext[DocumentAgentDeps], draft: AnswerDraft) -> GroundedAnswer:
+def submit_answer(
+    ctx: RunContext[DocumentAgentDeps], draft: AnswerDraft
+) -> GroundedAnswer:
     """Submit ordered claims and the sources supporting each claim."""
     return _resolve_draft(draft, ctx.deps)
 
@@ -285,6 +315,12 @@ def create_document_agent(
                 if asks_about_urgency(deps.question)
                 else "Cite each requested category or measure separately. Exclude unrelated facts. "
             )
+            if any(gap.endswith(" drivers") for gap in gaps):
+                guidance += (
+                    "Check the other supplied excerpts for the named segment's own explanation. "
+                    "Quote its complete sentence with a separate citation. A product's growth "
+                    "rate alone cannot explain its parent segment. "
+                )
             if asks_for_full_group(deps.question):
                 guidance += "Check all five issuers. Cite the requested filings for each supported claim. "
             comparison = (
