@@ -286,3 +286,18 @@ async def test_default_search_skips_neighbors_without_changing_rank_or_units(mon
     assert [p.model_dump(exclude={"full_context_text"}) for p in default] == [
         p.model_dump(exclude={"full_context_text"}) for p in expanded
     ]
+
+
+@patch("app.retrieval.retriever.search_keyword")
+@patch("app.retrieval.retriever.search_semantic")
+def test_matching_branches_keep_late_numeric_evidence(semantic, keyword):
+    doc = uuid.uuid4()
+    rows = [_sample_chunk(doc, i) for i in range(20)]
+    rows[-1].chunk_text = "We repurchased 35 million shares for $410 million."
+    semantic.return_value = keyword.return_value = rows
+    hits = Retriever(embedder=MockEmbedder(), engine=MagicMock()).retrieve(
+        "What did share repurchases total in 2024?", "AAPL", 2024
+    )
+    assert len(hits) == 5
+    assert hits[0].chunk_id == rows[-1].id
+    assert semantic.call_args.kwargs["limit"] == keyword.call_args.kwargs["limit"] == 20

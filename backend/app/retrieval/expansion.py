@@ -69,9 +69,22 @@ _LABELS = {
 }
 
 
+def sales_contributor(query: str) -> str | None:
+    """Identify a product or segment asked about as a share of sales."""
+    match = re.search(
+        r"\b(?:did|does|do) ([\w-]+(?: [\w-]+){0,3}) contribute to (?:[\w'-]+ ){0,4}(?:sales|revenues?)\b",
+        query,
+        re.IGNORECASE,
+    )
+    return match[1] if match else None
+
+
 def filing_keywords(query: str, expanded: str) -> str:
     if '"' in query or "purchases of property" in query.lower() or " OR " in query:
         return expanded
+    contributor = sales_contributor(query)
+    if contributor:
+        return f'"{contributor} revenue" OR "{contributor} sales"'
     labels = [
         label
         for name, aliases in _LABELS.items()

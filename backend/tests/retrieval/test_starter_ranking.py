@@ -183,10 +183,10 @@ def test_unseen_filing_ranks(monkeypatch, corpus):
         ranks.append(_rank_of(hits, ticker, year, quote))
     print("Evaluation ranks in fixture order", ranks)
     print("MRR@5", sum(1 / r for r in ranks if r) / len(ranks))
-    assert ranks.count(1) >= 16
+    assert ranks.count(1) >= 18
     # An aggregate improvement should not hide losing an earlier top-five hit.
     missed = {i for i, rank in enumerate(ranks, 1) if rank is None}
-    assert missed <= {3, 16, 20}
+    assert not missed
 
 
 # Alternative evidence is scored separately. Keep the original exact anchors

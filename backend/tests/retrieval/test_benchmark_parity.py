@@ -64,7 +64,7 @@ async def test_real_chat_pipeline(pipeline):
     assert retriever.reranker.rerank.call_count == 2
     for call in retriever.reranker.rerank.call_args_list:
         candidates = call.kwargs["candidates"]
-        assert len(candidates) == 15
+        assert {c.chunk.chunk_index for c in candidates} == set(range(1, 18))
         target = next(c for c in candidates if c.chunk.chunk_index == 7)
         assert target.rrf_score == pytest.approx(2 / 47 * 1.1 * 1.08)
         assert call.kwargs["top_n"] == 5

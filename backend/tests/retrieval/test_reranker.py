@@ -117,3 +117,41 @@ def test_growth_rate_prefers_requested_row_with_both_periods() -> None:
         FinancialCrossEncoderReranker().rerank(query, [partial, full])[0].chunk
         == full.chunk
     )
+
+
+def test_segment_growth_prefers_requested_measure_over_margin():
+    margin = _make_fused_chunk("Mobile gross margin increased to 42%.", rrf_score=0.032)
+    other = _make_fused_chunk("Hardware revenue increased 18% to $17 billion.")
+    sales = _make_fused_chunk(
+        "Mobile revenue grew 12% to $14 billion.", rrf_score=0.024
+    )
+    hits = FinancialCrossEncoderReranker().rerank(
+        "Report mobile revenue totals and its percentage growth", [margin, other, sales]
+    )
+    assert hits[0].chunk == sales.chunk
+
+
+def test_sales_contribution_prefers_amount_over_product_description():
+    overview = _make_fused_chunk(
+        "Wearables are a fast growing product.", rrf_score=0.032
+    )
+    amount = _make_fused_chunk(
+        "Wearables revenue for fiscal 2024 was $6 billion.", rrf_score=0.023
+    )
+    hits = FinancialCrossEncoderReranker().rerank(
+        "How much did Wearables contribute to total sales in 2024?", [overview, amount]
+    )
+    assert hits[0].chunk == amount.chunk
+
+
+def test_contribution_accepts_segment_table_without_adjacent_revenue_word():
+    table = _make_fused_chunk(
+        "| Revenue | 2024 | 2023 | Medical devices | 2,300 | 1,200 |",
+        is_table=True,
+        rrf_score=0.015,
+    )
+    overview = _make_fused_chunk("Medical devices include surgical instruments.")
+    hits = FinancialCrossEncoderReranker().rerank(
+        "What did medical devices contribute to annual sales?", [overview, table]
+    )
+    assert hits[0].chunk == table.chunk

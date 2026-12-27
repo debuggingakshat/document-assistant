@@ -56,3 +56,16 @@ def test_spending_keywords_target_filing_tables() -> None:
     assert '"operating expenses"' in filing_keywords("Fulfillment costs", "fallback")
     assert filing_keywords("Fulfillment center locations", "original") == "original"
     assert filing_keywords('"fulfillment costs"', "literal") == "literal"
+
+
+def test_sales_contribution_seeks_revenue_without_changing_literal_search():
+    query = "What did medical devices contribute to consolidated sales?"
+    assert '"medical devices revenue"' in filing_keywords(query, query)
+    assert (
+        filing_keywords('What did "medical devices" contribute to sales?', "literal")
+        == "literal"
+    )
+    assert (
+        filing_keywords("What did inflation contribute to costs?", "original")
+        == "original"
+    )

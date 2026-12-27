@@ -190,7 +190,8 @@ class Retriever:
         exact = None
         if ticker and fiscal_year and top_n > 1:
             exact = _exact_table_hit(clean_query, fiscal_year, keyword_candidates)
-        pool = max(top_n * 3, 15)
+        pool = max(top_n * 3, 20)
+        # Even matching branches can bury numeric evidence at the end of the default page.
         # A label-only hit can have half the fused score of a generic passage
         # shared by both branches. Rerank the union when the candidates differ.
         divergent = bool(semantic_candidates and keyword_candidates) and (

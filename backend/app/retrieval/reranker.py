@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 
 from app.periods import fiscal_filter
+from app.retrieval.expansion import sales_contributor
 from app.retrieval.models import FusedChunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -78,19 +79,36 @@ def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     labels = _requested_rows(query, text)
     if drivers:
         return bonus + (0.5 if labels and "revenue" in query else 0)
+    contributor = sales_contributor(query)
+    if contributor and (
+        contributor in labels
+        or re.search(
+            rf"\b{re.escape(contributor)} (?:revenues?|sales)\b[^.!?]{{0,65}}\$", text
+        )
+    ):
+        return bonus + 0.5
     # The same issuer can report many unrelated growth figures. Match
     # the named business next to the measure, not elsewhere in the passage.
     if "growth" in query:
-        subjects = re.findall(r"\b(?:aws|\w+ cloud)\b", query)
-        if len(set(subjects)) > 1:
-            if any(
-                re.search(
-                    rf"\b{re.escape(subject)} (?:sales|revenues?) (?:grew|increased|decreased) (?:\$|\d)",
-                    text,
+        subjects = set(re.findall(r"\b(?:aws|\w+ cloud)\b", query))
+        comparison = len(subjects) > 1
+        if not comparison:
+            subjects = set(
+                re.findall(
+                    r"\b([\w-]+) (?:revenues?|sales) (?:figures? |amounts? |totals? )?"
+                    r"(?:and )?(?:its )?(?:percentage )?growth\b",
+                    query,
                 )
-                for subject in subjects
-            ):
-                return bonus + 0.6
+            )
+        if any(
+            re.search(
+                rf"\b{re.escape(subject)} (?:sales|revenues?) (?:grew|increased|decreased) (?:\$|\d)",
+                text,
+            )
+            for subject in subjects
+        ):
+            return bonus + 0.6
+        if comparison:
             return bonus
     if (
         labels
