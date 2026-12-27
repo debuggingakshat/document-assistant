@@ -15,20 +15,43 @@ from tests.retrieval import test_starter_ranking as ranking
 corpus = ranking.corpus
 
 
-# A withheld draft is safe but still a reliability miss. Keep the replay
-# sensitive to new misses without requiring known failures to persist.
-_WITHHELD = {
-    "starter-4": "citation",
-    "starter-23": "cause",
-    "starter-24": "figure",
-    "evaluation-12": "cause",
-    "evaluation-13": "citation",
-    "transfer-15": "citation",
-}
+# These extracts omit requested detail. Narrowing a citation must not
+# silently upgrade them to complete answers.
 _PARTIAL = {
     f"starter-{i}"
-    for i in (2, 7, 8, 10, 11, 12, 13, 17, 25, 26, 27, 28, 30, 32, 33, 34)
-} | {"transfer-6"}
+    for i in (
+        2,
+        4,
+        5,
+        7,
+        8,
+        10,
+        11,
+        12,
+        13,
+        15,
+        17,
+        19,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        32,
+        33,
+        34,
+        36,
+    )
+} | {
+    "evaluation-6",
+    "transfer-4",
+    "transfer-6",
+    "transfer-9",
+    "transfer-13",
+    "transfer-15",
+    "transfer-18",
+}
 
 
 def _cases():
@@ -172,9 +195,10 @@ async def test_answer_replay(monkeypatch, corpus, case, question, targets):
         assert 1 <= len(attempts) <= 2
         if scenario in corruptions:
             assert outcome == "withheld" and len(attempts) == 2
-        elif scenario != "whole" and outcome == "withheld":
-            assert result.validation.failure_reason == _WITHHELD.get(case)
-        elif scenario == "partial" or case in _PARTIAL:
-            assert outcome != "accepted"
-    if outcomes["whole"] == "withheld" and outcomes["excerpt"] != "withheld":
-        assert outcomes["repair"] == outcomes["excerpt"]
+        else:
+            assert outcome != "withheld", result.validation.errors
+            expected = (
+                "partial" if scenario == "partial" or case in _PARTIAL else "accepted"
+            )
+            assert outcome == expected
+    assert outcomes["whole"] == outcomes["excerpt"] == outcomes["repair"]

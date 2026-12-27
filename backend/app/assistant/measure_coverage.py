@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable, Iterator
+from uuid import UUID
 
 from app.assistant.schemas import CitationItem
 
@@ -158,7 +159,9 @@ def _measures(question: str) -> Iterator[tuple[str, tuple[str, ...]]]:
             )
 
 
-def measure_gaps(question: str, pairs: Iterable[tuple[str, CitationItem]]) -> list[str]:
+def measure_gaps(
+    question: str, pairs: Iterable[tuple[str, CitationItem]], ambiguous: set[UUID]
+) -> list[str]:
     pairs = list(pairs)
     gaps = []
     years = set(PERIOD.findall(question))
@@ -170,7 +173,9 @@ def measure_gaps(question: str, pairs: Iterable[tuple[str, CitationItem]]) -> li
         supported = set()
         for claim, source in pairs:
             if _matches(claim, *patterns) and _matches(source.snippet, *patterns):
-                cited = set(PERIOD.findall(source.snippet)) or {str(source.fiscal_year)}
+                cited = set(PERIOD.findall(source.snippet))
+                if not cited and source.chunk_id not in ambiguous:
+                    cited = {str(source.fiscal_year)}
                 stated = set(PERIOD.findall(claim))
                 # An unlabeled claim cannot fill several requested periods from
                 # a multi-year excerpt. A single explicit source year is unambiguous.

@@ -830,8 +830,26 @@ def scaled_quote(section: str | None, quote: str) -> str:
     return f"{scale[1]}\n{quote}" if scale else quote
 
 
+def copied_table_row(statement: str, source: str) -> bool:
+    """An unchanged complete row can be quoted without guessing column bindings."""
+    row = statement.strip()
+    if not source.startswith("|") or _FORECAST_LABEL.search(source):
+        return False
+    # Claim.render places the marker immediately before the last pipe.
+    row = re.sub(r" +\|$", " |", row)
+    if not row.startswith("|") or not row.endswith("|") or source.count(row) != 1:
+        return False
+    before, _, after = source.partition(row)
+    return (not before or before.rstrip().endswith("|")) and (
+        not after or after.lstrip().startswith("|")
+    )
+
+
 def unsupported_markers(
-    text: str, snippets: dict[str, str], *, originals: dict[str, str] | None = None,
+    text: str,
+    snippets: dict[str, str],
+    *,
+    originals: dict[str, str] | None = None,
 ) -> set[str]:
     unsupported = set()
     for part in re.split(r"\n+|" + CLAIM_BREAK, join_suffix_wraps(text)):
@@ -839,6 +857,11 @@ def unsupported_markers(
         quotes = [snippets[label] for label in labels if label in snippets]
         statement = _MARKER.sub("", part)
         if quotes and not supports_figures(statement, quotes):
+            if len(labels) == 1 and originals and "|" in statement:
+                owner = originals.get(next(iter(labels)), "")
+                row = re.sub(r" +\|$", " |", statement.strip())
+                if row in quotes[0] and copied_table_row(row, owner):
+                    continue
             # A filing can state two amounts followed by two years. No inference
             # about their pairing is needed to reproduce the entire sentence.
             sentence = re.sub(r" +([.!?])$", r"\1", statement.strip())
@@ -849,8 +872,14 @@ def unsupported_markers(
                 and "|" not in sentence
             ):
                 label = next(iter(labels))
-                source = originals.get(label, "") if originals is not None else quotes[0]
-                if sentence == quotes[0] and sentence in re.split(QUOTE_BREAK, source):
+                source = (
+                    originals.get(label, "") if originals is not None else quotes[0]
+                )
+                if (
+                    sentence
+                    in [s.removeprefix("• ") for s in re.split(QUOTE_BREAK, source)]
+                    and sentence in quotes[0]
+                ):
                     continue
             unsupported.update(labels)
     return unsupported
@@ -955,7 +984,7 @@ def is_causal_gap(statement: str) -> bool:
 
 def _sentences(text: str) -> set[str]:
     return {
-        " ".join(sentence.strip(' -*".“”').split()).casefold()
+        " ".join(sentence.strip(' •-*".“”').split()).casefold()
         for sentence in re.split(QUOTE_BREAK, join_suffix_wraps(text))
     }
 

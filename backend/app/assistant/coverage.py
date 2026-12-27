@@ -24,6 +24,7 @@ from app.issuers import (
     reporting_issuers,
 )
 from app.periods import asks_for_latest_filing, fiscal_filter
+from app.retrieval.models import RetrievedPassage
 
 _TOPICS = {
     "capital expenditures": re.compile(
@@ -424,8 +425,69 @@ def comparison_gaps(
     ]
 
 
+_CLOUD_BUSINESSES = {
+    "AMZN": r"AWS|Amazon Web Services",
+    "MSFT": r"Microsoft Cloud",
+    "GOOGL": r"Google Cloud",
+}
+
+
+_CLOUD_METRICS = {
+    "revenue": (
+        r"(?:net )?(?:revenues?|sales) "
+        r"(?:(?:was|were|of|totaled|reached) |(?:grew|increased|decreased|declined) "
+        r"(?:by )?(?:\d[\d,.]*%|\$[\d,.]+ (?:million|billion)) to )?\$\s*\d"
+    ),
+    "growth": (
+        r"(?:(?:net )?(?:revenues?|sales) )?"
+        r"(?:grew|increased|decreased|declined|growth)(?: by| of| was)? (?:\$\s*\d|\d[\d,.]*%)"
+    ),
+}
+
+
+def _cloud_gaps(
+    question: str, answer: GroundedAnswer, citations: list[CitationItem]
+) -> list[str]:
+    businesses = {
+        ticker: rf"\b(?:{pattern})\b"
+        for ticker, pattern in _CLOUD_BUSINESSES.items()
+        if re.search(rf"\b(?:{pattern})\b", question, re.IGNORECASE)
+    }
+    if len(businesses) < 2 or not re.search(
+        r"\b(?:(?:revenues?|sales)\s*(?:and|&|,)\s*growth|growth\s*(?:and|&|,)\s*(?:revenues?|sales))\b",
+        question,
+        re.IGNORECASE,
+    ):
+        return []
+    from app.grounding.evidence import inline_markers
+
+    labels = {c.citation_label: c for c in citations}
+    missing = {ticker: {"revenue", "growth"} for ticker in businesses}
+    for part, unanswered, _ in _comparison_parts(answer.answer, set(labels)):
+        if unanswered:
+            continue
+        for marker in inline_markers(part) & labels.keys():
+            source = labels[marker]
+            ticker = source.ticker.upper()
+            if ticker not in businesses:
+                continue
+            for metric, pattern in _CLOUD_METRICS.items():
+                expression = businesses[ticker] + r"(?:['’]s)?\s+" + pattern
+                if all(
+                    re.search(expression, text, re.IGNORECASE)
+                    for text in (part, source.snippet)
+                ):
+                    missing[ticker].discard(metric)
+    return [
+        f"{ticker} cloud {metric}"
+        for ticker, metrics in missing.items()
+        for metric in sorted(metrics)
+    ]
+
+
 def answer_gaps(
-    question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
+    question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None,
+    passages: list[RetrievedPassage] | None = None,
 ) -> list[str]:
     """Check comparison scope and causal limits at every answer boundary."""
     gaps = comparison_gaps(question, answer, verified=verified)
@@ -441,7 +503,13 @@ def answer_gaps(
             if not unanswered and (not named or named == issuers)
             for label in inline_markers(part) & by_label.keys()
         )
-        gaps.extend(measure_gaps(question, pairs))
+        # Surrounding years can disallow a fallback, never supply missing evidence.
+        ambiguous = {
+            p.chunk_id for p in passages or [] if len(set(PERIOD.findall(p.text))) > 1
+        }
+        gaps.extend(measure_gaps(question, pairs, ambiguous))
+    if citations:
+        gaps.extend(_cloud_gaps(question, answer, citations))
     if citations and asks_for_margin_proof(question):
         gaps.extend(margin_gaps(answer.answer, citations))
     return gaps

@@ -22,7 +22,8 @@ from app.assistant.coverage import (
 )
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
-from app.assistant.schemas import AnswerDraft, CitationItem, GroundedAnswer
+from app.assistant.schemas import AnswerDraft, CitationItem, Claim, GroundedAnswer
+from app.issuers import QUOTE_BREAK
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
@@ -87,6 +88,58 @@ def _select_excerpt(text: str, selector: str) -> str:
     return text[offsets[first][0]:offsets[last][1]]
 
 
+def _complete_extract(
+    claim: Claim, citation: CitationItem, passage: RetrievedPassage
+) -> Claim:
+    """Restore only verbatim, uniquely located extracts, before normal validation."""
+    text = claim.text.strip()
+    source = passage.text
+    if text not in citation.snippet or source.count(text) != 1:
+        return claim
+    if (
+        passage.is_table
+        and "|" in text
+        and re.search(r"\d", text)
+        and not text.startswith("|")
+    ):
+        # A model can copy the first cells of a Markdown row without its
+        # outer delimiters. Require the exact row label and complete cells.
+        prefix, _, tail = source.partition(text)
+        if (
+            not prefix.endswith("| ")
+            or not tail.startswith(" |")
+            or not re.fullmatch(r"[\w &(),./-]+", text.split("|", 1)[0])
+        ):
+            return claim
+        rest = re.split(r"(?<=\|)\s+(?=\|)|\n", tail, maxsplit=1)[0]
+        if not re.fullmatch(r" \|(?: [($€£¥+−\d.,%)-]+ \|)*", rest):
+            return claim
+        completed = "| " + text + rest
+    elif re.search(
+        r"\b(?:driven by|due to|because of|caused by)\b", text, re.IGNORECASE
+    ):
+        # A clipped cause must never be published alone. Keep the visible
+        # statement and its excerpt identical, including the qualification.
+        sentence = next(
+            (
+                s
+                for s in re.split(QUOTE_BREAK, source)
+                if s.startswith((text + " ", text + ", "))
+            ),
+            "",
+        )
+        if not re.fullmatch(r",? [\w ,’'-]{1,160}[.!?]", sentence[len(text) :]):
+            return claim
+        completed = sentence
+    else:
+        return claim
+    if citation.snippet == text:
+        citation.snippet = completed
+    elif completed not in citation.snippet:
+        return claim
+    return claim.model_copy(update={"text": completed})
+
+
 def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswer:
     """Convert the model's integer references before any grounding checks."""
     passages = {p.chunk_id: p for p in deps.all_retrieved_passages}
@@ -106,9 +159,17 @@ def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswe
             citation_label=f"[^{item.citation_id}]",
             snippet=snippet,
         ))
+    claims = []
+    by_marker = {c.citation_label: c for c in citations}
+    for claim in draft.answer:
+        if len(claim.citation_ids) == 1:
+            citation = by_marker.get(f"[^{claim.citation_ids[0]}]")
+            if citation and citation.chunk_id in passages:
+                claim = _complete_extract(claim, citation, passages[citation.chunk_id])
+        claims.append(claim.render())
     return GroundedAnswer(
         **draft.model_dump(exclude={"answer", "citations"}),
-        answer="\n".join(claim.render() for claim in draft.answer),
+        answer="\n".join(claims),
         citations=citations,
     )
 
@@ -216,7 +277,7 @@ def create_document_agent(
             if not any(len(periods) >= 2 for periods in years.values()):
                 return draft
         comparison = ""
-        gaps = answer_gaps(deps.question, draft, verified=result.verified_citations)
+        gaps = answer_gaps(deps.question, draft, verified=result.verified_citations, passages=deps.all_retrieved_passages)
         if gaps:
             guidance = (
                 "For each issuer, state how the warning changed in urgency or stayed similar. "

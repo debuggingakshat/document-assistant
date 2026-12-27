@@ -14,6 +14,7 @@ from app.grounding.evidence import (
     INLINE_ERROR,
     MALFORMED_MARKER,
     NO_SOURCE_ERROR,
+    copied_table_row,
     cropped_qualification,
     evidence_errors,
     inline_markers,
@@ -249,6 +250,15 @@ class GroundingValidator:
 
             cit = _table_excerpt(passage, cit)
             failure = _quote_failure(passage.text, cit.snippet)
+            if (
+                failure == "missing_table_context"
+                and passage.is_table
+                and copied_table_row(cit.snippet, passage.text)
+            ):
+                # Keep the scale and section visible and validate again with
+                # the original context. Never synthesize a missing header.
+                cit = cit.model_copy(update={"snippet": passage.text})
+                failure = _quote_failure(passage.text, cit.snippet)
             if failure:
                 source_hints[_EXCERPT_HINTS[failure]].append(label)
                 errors.append(

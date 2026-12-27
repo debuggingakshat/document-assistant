@@ -582,7 +582,7 @@ def _prepare_answer(
                     filtered, deps.all_retrieved_passages, requires_evidence=True, phase="publication"
                 )
                 grounded_answer = _publishable_answer(filtered, val_result)
-        gaps = answer_gaps(deps.question, grounded_answer)
+        gaps = answer_gaps(deps.question, grounded_answer, passages=deps.all_retrieved_passages)
         if gaps:
             grounded_answer = grounded_answer.model_copy(update={
                 "has_sufficient_evidence": False,
