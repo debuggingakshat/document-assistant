@@ -192,20 +192,7 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
     selected = [smoke.QUESTIONS[n - 1] for n in numbers]
     passages, results = [], []
     for case in selected:
-        passage, answer = fixture_answer(case.expected_ticker or "AAPL")
-        if case.check_refusal:
-            passage, answer = causal_fixture()
-        rows = [passage]
-        if case.number in (1, 2, 5):
-            rows, answer = breakdown_fixture(case)
-        if case.number in (3, 4):
-            rows, answer = disclosure_fixture(case.number)
-        if case.number in (6, 9):
-            rows, answer = group_fixture(case.number)
-        if case.number == 7:
-            rows, answer = wording_fixture()
-        if case.number == 8:
-            rows, answer = comparison_fixture(["MSFT", "GOOGL", "AMZN", "NVDA"])
+        rows, answer = brief_fixture(case)
         passages.append(rows)
         results.append(MagicMock(output=answer))
     retriever.retrieve_async.side_effect = passages
@@ -621,3 +608,113 @@ def test_chat_keeps_citations_and_names_missing_period(number, missing):
     assert result.is_valid and len(published.citations) == len(rows)
     assert not published.has_sufficient_evidence
     assert missing in published.answer.split("Partial coverage")[1]
+
+
+def brief_fixture(case):
+    if case.check_refusal:
+        passage, answer = causal_fixture()
+        return [passage], answer
+    if case.number in (1, 2, 5):
+        return breakdown_fixture(case)
+    if case.number in (3, 4):
+        return disclosure_fixture(case.number)
+    if case.number in (6, 9):
+        return group_fixture(case.number)
+    if case.number == 7:
+        return wording_fixture()
+    assert case.number == 8
+    return comparison_fixture(["MSFT", "GOOGL", "AMZN", "NVDA"])
+
+
+def publish(case, rows, answer):
+    from app.assistant.agent import DocumentAgentDeps
+    from app.chat.orchestrator import _prepare_answer
+
+    deps = DocumentAgentDeps(
+        retriever=MagicMock(), initial_passages=rows, question=case.query
+    )
+    return _prepare_answer(answer, smoke.GroundingValidator(), deps, True, "test", None)
+
+
+@pytest.mark.parametrize("case", smoke.QUESTIONS, ids=lambda case: str(case.number))
+@pytest.mark.parametrize("fault", [None, "snippet", "owner", "marker"])
+async def test_brief_citation_integrity(providers, case, fault):
+    rows, answer = brief_fixture(case)
+    last = answer.citations[-1]
+    if fault == "snippet":
+        last.snippet = "This excerpt is absent from the source."
+    elif fault == "owner":
+        last.chunk_id = uuid4()
+    elif fault == "marker":
+        answer.answer = answer.answer.replace(last.citation_label, "[^99]")
+
+    retriever, agent = providers
+    retriever.retrieve_async.return_value = rows
+    agent.run.return_value = MagicMock(output=answer)
+    report = await smoke.run_single_question(
+        case, retriever, agent, smoke.GroundingValidator()
+    )
+    published, validation, _ = publish(case, rows, answer)
+    assert report["passed"] == (fault is None)
+    assert validation.is_valid == (fault is None)
+    if fault:
+        assert not published.citations
+        assert not published.has_sufficient_evidence
+    else:
+        assert [c.chunk_id for c in published.citations] == [row.chunk_id for row in rows]
+
+
+@pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9])
+def test_missing_final_comparison_preserves_verified_claims_as_partial(number):
+    case = smoke.QUESTIONS[number - 1]
+    rows, answer = brief_fixture(case)
+    answer.answer = answer.answer.rsplit(". ", 1)[0] + "."
+    # The final urgency comparison cites two separate years.
+    removed = 2 if number == 7 else 1
+    del answer.citations[-removed:]
+    published, validation, _ = publish(case, rows, answer)
+    assert validation.is_valid
+    assert not published.has_sufficient_evidence
+    assert "Partial coverage" in published.answer
+    assert [c.chunk_id for c in published.citations] == [
+        c.chunk_id for c in answer.citations
+    ]
+
+
+def incomplete_brief(number):
+    """Keep claim and excerpt aligned while removing the requested analysis."""
+    case = smoke.QUESTIONS[number - 1]
+    rows, answer = brief_fixture(case)
+    replacements = {
+        2: [("operating income and margin", "revenue")],
+        3: [("supply constraints", "supply constraints in Gaming")],
+        4: [
+            (
+                "AI infrastructure faced cloud capacity constraints",
+                "AI infrastructure and cloud capacity were discussed",
+            )
+        ],
+        5: [("revenue", "expenses")],
+        7: [("Reliance on suppliers", "Excess inventory"), ("supplier", "inventory")],
+        8: [("purchase commitments", "purchase commitments for office furniture")],
+        9: [("Geographic revenue increased in Europe", "Operating expenses increased")],
+    }
+    if number == 10:
+        answer.answer = answer.answer.split(" [^1].")[0] + " [^1]."
+        answer.has_sufficient_evidence = True
+    for old, new in replacements.get(number, []):
+        answer.answer = answer.answer.replace(old, new)
+        for row, citation in zip(rows, answer.citations, strict=True):
+            revised = citation.snippet.replace(old, new)
+            row.text = row.full_context_text = citation.snippet = revised
+    return case, rows, answer
+
+
+@pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9, 10])
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="Cited draft skips requested analysis"
+)
+def test_publication_requires_requested_analysis(number):
+    case, rows, answer = incomplete_brief(number)
+    published, _, _ = publish(case, rows, answer)
+    assert not published.has_sufficient_evidence
