@@ -3,6 +3,15 @@
 import re
 from collections.abc import Iterator
 
+from app.assistant.analysis_coverage import (
+    analysis_tags,
+    asks_for_margin_proof,
+    margin_gaps,
+    relevant_supplier_pair,
+    requested_analysis,
+    requested_measures,
+    supported_measures,
+)
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
 from app.issuers import (
@@ -326,6 +335,11 @@ def comparison_gaps(
         }
     citations = answer.citations if verified is None else verified
     by_label = {c.citation_label: c for c in citations}
+    analysis = requested_analysis(question)
+    measures = requested_measures(question) if periods else {}
+    measure_periods = {
+        metric: {name: set() for name in topics} for metric in measures
+    }
     covered = {issuer: set() for issuer in issuers}
     years = {issuer: set() for issuer in issuers}
     for part, unanswered, named in _comparison_parts(answer.answer, set(by_label)):
@@ -352,16 +366,21 @@ def comparison_gaps(
             # The cited years remain observable even without a trend conclusion.
             if unanswered:
                 continue
-            if urgency:
+            excerpt = _comparison_text(citation.snippet)
+            if urgency and relevant_supplier_pair(question, part, excerpt):
                 local_years.setdefault(issuer, set()).add(citation.fiscal_year)
             seen = covered[issuer]
             seen.add("filing evidence")
-            excerpt = _comparison_text(citation.snippet)
+            if analysis and (not filings or citation.fiscal_year in filings):
+                seen.update(analysis_tags(part, excerpt))
             matches = {
                 name
                 for name, pattern in topics.items()
                 if pattern.search(part) and pattern.search(excerpt)
             }
+            if "Data Center" in topics and "Data Center" not in matches:
+                # Other divisions can disclose the same risks in the same filing.
+                matches.clear()
             seen.update(matches)
             if periods and matches:
                 # A later filing may contain several historical comparison columns.
@@ -369,8 +388,12 @@ def comparison_gaps(
                 if not source_years:
                     source_years.add(str(citation.fiscal_year))
                 claimed = _PERIOD.findall(part)
+                supported = source_years.intersection(claimed)
                 for name in matches:
-                    periods[name].update(source_years.intersection(claimed))
+                    periods[name].update(supported)
+                for metric in supported_measures(measures, part, excerpt):
+                    for name in matches:
+                        measure_periods[metric][name].update(supported)
             if citation.fiscal_year in filings and (group or matches):
                 seen.add(f"FY{citation.fiscal_year} filing evidence")
         if urgency and _is_trend(part):
@@ -379,8 +402,13 @@ def comparison_gaps(
                     covered[issuer].add("urgency comparison")
     required = set(topics) | {f"FY{year} filing evidence" for year in filings}
     if periods:
-        gaps = sorted(_period_gaps(periods, endpoints))
-        return [f"{next(iter(issuers))} ({', '.join(gaps)})"] if gaps else []
+        issuer = next(iter(issuers))
+        gaps = _period_gaps(periods, endpoints)
+        if not gaps:
+            for metric, supported in measure_periods.items():
+                gaps.update(f"{gap} {metric}" for gap in _period_gaps(supported, endpoints))
+            gaps.update(analysis - covered[issuer])
+        return [f"{issuer} ({', '.join(sorted(gaps))})"] if gaps else []
     elif urgency:
         required.update({"two filing years", "urgency comparison"})
         for issuer, filing_years in years.items():
@@ -388,8 +416,22 @@ def comparison_gaps(
                 covered[issuer].add("two filing years")
     elif not required:
         required.add("filing evidence")
+    # Give the model the missing primary facts before asking for interpretation.
+    if all(required <= seen for seen in covered.values()):
+        required.update(analysis)
     return [
         f"{issuer} ({', '.join(sorted(required - covered[issuer]))})"
         for issuer in sorted(issuers)
         if required - covered[issuer]
     ]
+
+
+def answer_gaps(
+    question: str, answer: GroundedAnswer, *, verified: list[CitationItem] | None = None
+) -> list[str]:
+    """Check comparison scope and causal limits at every answer boundary."""
+    gaps = comparison_gaps(question, answer, verified=verified)
+    citations = answer.citations if verified is None else verified
+    if citations and asks_for_margin_proof(question):
+        gaps.extend(margin_gaps(answer.answer, citations))
+    return gaps

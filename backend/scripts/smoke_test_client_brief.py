@@ -15,21 +15,20 @@ Tests all 10 representative equity research analyst questions from docs/client-b
 
 import argparse
 import asyncio
-import re
 import sys
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from app.assistant.agent import DocumentAgentDeps, create_document_agent
-from app.assistant.coverage import comparison_gaps
+from app.assistant.analysis_coverage import limits_margin_inference
+from app.assistant.coverage import answer_gaps
 from app.chat.orchestrator import (
     _classify_query_intent,
     _execute_retrieval,
     _extract_ticker_and_fy,
     _run_agent_with_failover,
 )
-from app.grounding.evidence import is_causal_gap
 from app.grounding.validator import GroundingValidator
 from app.retrieval.retriever import Retriever
 
@@ -108,37 +107,6 @@ QUESTIONS: list[QuestionCase] = [
 ]
 
 
-_GEN_AI = re.compile(
-    r"\b(?:gen(?:erative)?[ -]?AI|generative artificial intelligence)\b", re.IGNORECASE
-)
-_MARGIN = re.compile(r"\bmargins?\b", re.IGNORECASE)
-
-
-def _limits_margin_inference(text: str) -> bool:
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.replace("**", "")):
-        sentence = sentence.strip()
-        if "?" in sentence or not (
-            _GEN_AI.search(sentence) and _MARGIN.search(sentence)
-        ):
-            continue
-        if not re.search(
-            r"\b(?:caus\w*|attribut\w*|improv\w*|increas\w*|rais\w*|boost\w*|"
-            r"drove|driven|impact|effect|link\w*|led to|due to)\b",
-            sentence,
-            re.IGNORECASE,
-        ):
-            continue
-        if is_causal_gap(sentence) or re.search(
-            r"\b(?:(?:do|does|did|can) not|cannot) (?:directly )?"
-            r"(?:prove|establish|infer|confirm|attribute)\b|"
-            r"\b(?:insufficient evidence|no direct evidence)\b",
-            sentence,
-            re.IGNORECASE,
-        ):
-            return True
-    return False
-
-
 async def run_single_question(
     q: QuestionCase,
     retriever: Retriever,
@@ -187,14 +155,10 @@ async def run_single_question(
         answer, deps.all_retrieved_passages, requires_evidence=True
     )
     citations = val.verified_citations
-    gaps = comparison_gaps(q.query, answer.model_copy(update={"citations": citations}))
+    gaps = answer_gaps(q.query, answer, verified=citations)
     if q.check_refusal:
-        refusal_pass = _limits_margin_inference(answer.answer)
-        if not any(
-            _GEN_AI.search(c.snippet) or _MARGIN.search(c.snippet) for c in citations
-        ):
-            gaps.append("verified generative AI or margin evidence")
-        passed = val.is_valid and not gaps and refusal_pass
+        refusal_pass = limits_margin_inference(answer.answer)
+        passed = val.is_valid and bool(citations) and not gaps and refusal_pass
     else:
         refusal_pass = None
         passed = (

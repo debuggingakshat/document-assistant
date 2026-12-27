@@ -20,7 +20,7 @@ from app.assistant.agent import (
     DocumentAgentDeps,
     create_document_agent,
 )
-from app.assistant.coverage import asks_about_urgency, comparison_gaps, supported_trends
+from app.assistant.coverage import answer_gaps, asks_about_urgency, supported_trends
 from app.assistant.model import (
     FALLBACK_MODELS,
     MODEL_ALIASES,
@@ -582,7 +582,7 @@ def _prepare_answer(
                     filtered, deps.all_retrieved_passages, requires_evidence=True, phase="publication"
                 )
                 grounded_answer = _publishable_answer(filtered, val_result)
-        gaps = comparison_gaps(deps.question, grounded_answer)
+        gaps = answer_gaps(deps.question, grounded_answer)
         if gaps:
             grounded_answer = grounded_answer.model_copy(update={
                 "has_sufficient_evidence": False,

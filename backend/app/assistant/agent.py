@@ -16,9 +16,9 @@ from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 
 from app.assistant.coverage import (
+    answer_gaps,
     asks_about_urgency,
     asks_for_full_group,
-    comparison_gaps,
 )
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
@@ -216,7 +216,7 @@ def create_document_agent(
             if not any(len(periods) >= 2 for periods in years.values()):
                 return draft
         comparison = ""
-        gaps = comparison_gaps(deps.question, draft, verified=result.verified_citations)
+        gaps = answer_gaps(deps.question, draft, verified=result.verified_citations)
         if gaps:
             guidance = (
                 "For each issuer, state how the warning changed in urgency or stayed similar. "

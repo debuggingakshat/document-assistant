@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.assistant.coverage import comparison_gaps
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.chat.orchestrator import _classify_query_intent
 from app.retrieval.models import RetrievedPassage
@@ -120,19 +121,19 @@ def group_fixture(number):
 
 @pytest.mark.parametrize("number", [6, 9])
 def test_group_requires_requested_filings_for_every_issuer(number):
-    _, answer = group_fixture(number)
+    _, answer = brief_fixture(smoke.QUESTIONS[number - 1])
     query = smoke.QUESTIONS[number - 1].query
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
     answer.citations[-1].fiscal_year = 2024
-    assert smoke.comparison_gaps(query, answer) == ["NVDA (FY2025 filing evidence)"]
+    assert comparison_gaps(query, answer) == ["NVDA (FY2025 filing evidence)"]
 
 
 def test_group_scope_does_not_expand_named_subset_or_any_company():
     _, answer = comparison_fixture(["AAPL", "NVDA"])
-    assert not smoke.comparison_gaps(
+    assert not comparison_gaps(
         "For Apple and NVIDIA, compare each company's revenue", answer
     )
-    assert not smoke.comparison_gaps(smoke.QUESTIONS[9].query, answer)
+    assert not comparison_gaps(smoke.QUESTIONS[9].query, answer)
 
 
 def wording_fixture():
@@ -161,8 +162,8 @@ def wording_fixture():
 )
 def test_static_or_unsubstantiated_trend_is_incomplete(claim):
     _, answer = wording_fixture()
-    answer.answer = claim + " NVIDIA's warning softened [^3][^4]."
-    assert smoke.comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
+    answer.answer = claim + " NVIDIA's supplier warning softened [^3][^4]."
+    assert comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
         "AAPL (urgency comparison)"
     ]
 
@@ -170,13 +171,11 @@ def test_static_or_unsubstantiated_trend_is_incomplete(claim):
 def test_two_chunks_from_same_filing_year_cannot_show_change():
     _, answer = wording_fixture()
     answer.citations[1].fiscal_year = 2023
-    assert smoke.comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
+    assert comparison_gaps(smoke.QUESTIONS[6].query, answer) == [
         "AAPL (two filing years, urgency comparison)"
     ]
-    assert not smoke.comparison_gaps(
-        "Which warning is more urgent, Apple or NVIDIA?", answer
-    )
-    assert not smoke.comparison_gaps("Compare Apple and NVIDIA supplier risks", answer)
+    assert not comparison_gaps("Which warning is more urgent, Apple or NVIDIA?", answer)
+    assert not comparison_gaps("Compare Apple and NVIDIA supplier risks", answer)
 
 
 @pytest.mark.parametrize(
@@ -228,7 +227,8 @@ async def test_invalid_invocations_stop_before_setup(monkeypatch, providers, arg
 
 
 @pytest.mark.parametrize(
-    "problem", ["wrong issuer", "orphan marker", "causal claim", "wrong filter", "private draft"]
+    "problem",
+    ["wrong issuer", "orphan marker", "causal claim", "wrong filter", "private draft"],
 )
 async def test_reject_bad_results(monkeypatch, providers, problem, capsys):
     retriever, agent = providers
@@ -306,10 +306,10 @@ async def test_all_issuers_present_but_acquisition_is_not_capex(providers, capsy
 def test_group_language_comparison_requires_earlier_filing_too():
     _, answer = group_fixture(6)
     answer.citations[0].fiscal_year = 2025
-    assert smoke.comparison_gaps(smoke.QUESTIONS[5].query, answer) == [
+    assert comparison_gaps(smoke.QUESTIONS[5].query, answer) == [
         "AAPL (FY2021 filing evidence)"
     ]
-    assert not smoke.comparison_gaps(
+    assert not comparison_gaps(
         "Compare revenue between 2021 and 2025 across all five companies", answer
     )
 
@@ -409,14 +409,14 @@ def test_segment_needs_matching_claim_and_source(location):
     answer.citations[0].snippet = "iPhone sales grew."
     answer.citations[1].snippet = "Mac sales fell."
     query = "Compare Apple iPhone and Mac sales."
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
     if location == "claim":
         answer.answer = "iPhone sales grew [^1]. Sales fell [^2]."
     elif location == "excerpt":
         answer.citations[1].snippet = "Total sales fell."
     else:
         answer.citations[1].ticker = "AMZN"
-    assert smoke.comparison_gaps(query, answer) == ["AAPL (Mac)"]
+    assert comparison_gaps(query, answer) == ["AAPL (Mac)"]
 
 
 @pytest.mark.parametrize(
@@ -429,7 +429,7 @@ def test_segment_needs_matching_claim_and_source(location):
 )
 def test_breakdowns_do_not_expand_unrelated_requests(query):
     _, answer = comparison_fixture(["AAPL", "AMZN"])
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
 
 
 def disclosure_fixture(number):
@@ -472,8 +472,8 @@ async def test_generic_revenue_does_not_cover_disclosures(providers, number):
 @pytest.mark.parametrize("problem", ["claim", "excerpt", "year", "irrelevant endpoint"])
 def test_disclosure_coverage_requires_relevant_endpoints(number, problem):
     query = smoke.QUESTIONS[number - 1].query
-    _, answer = disclosure_fixture(number)
-    assert not smoke.comparison_gaps(query, answer)
+    _, answer = brief_fixture(smoke.QUESTIONS[number - 1])
+    assert not comparison_gaps(query, answer)
     topic = "customer concentration" if number == 3 else "AI infrastructure"
     if problem == "claim":
         answer.answer = answer.answer.replace(
@@ -497,20 +497,20 @@ def test_disclosure_coverage_requires_relevant_endpoints(number, problem):
             )
             answer.answer += " Sales grew [^3]."
         topic = "FY2021"
-    assert topic in smoke.comparison_gaps(query, answer)[0]
+    assert topic in comparison_gaps(query, answer)[0]
 
 
 def test_out_of_range_filing_cannot_supply_a_missing_topic():
     _, answer = disclosure_fixture(4)
     answer.citations[1].fiscal_year = 2020
-    gaps = smoke.comparison_gaps(smoke.QUESTIONS[3].query, answer)
+    gaps = comparison_gaps(smoke.QUESTIONS[3].query, answer)
     assert "AI infrastructure" in gaps[0] and "cloud capacity" in gaps[0]
 
 
 def test_single_year_question_does_not_require_historical_disclosures():
     _, answer = disclosure_fixture(4)
     query = "How did Microsoft describe Azure and AI infrastructure in FY2025?"
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
 
 
 @pytest.mark.parametrize("number", [3, 4])
@@ -554,14 +554,14 @@ def test_period_support_is_specific_to_each_product(side):
         c.fiscal_year = 2025
         c.snippet = f"{product} sales grew from FY2023 to FY2025."
     answer.answer = "iPhone sales grew from FY2023 to FY2025 [^1]. Mac sales grew from FY2023 to FY2025 [^2]."
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
     if side == "claim":
         answer.answer = answer.answer.replace(
             "Mac sales grew from FY2023", "Mac sales grew from FY2024"
         )
     else:
         answer.citations[1].snippet = "Mac sales grew from FY2024 to FY2025."
-    assert smoke.comparison_gaps(query, answer) == ["AAPL (Mac FY2023)"]
+    assert comparison_gaps(query, answer) == ["AAPL (Mac FY2023)"]
 
 
 def test_separate_filings_can_support_each_category_over_time():
@@ -576,16 +576,16 @@ def test_separate_filings_can_support_each_category_over_time():
         )
     answer.answer = " ".join(claims)
     query = "Compare Apple iPhone and Mac sales from 2021 through 2025."
-    assert not smoke.comparison_gaps(query, answer)
+    assert not comparison_gaps(query, answer)
     answer.citations[-1].snippet = "iPhone sales grew in FY2024."
-    assert smoke.comparison_gaps(query, answer) == ["AAPL (iPhone FY2025)"]
+    assert comparison_gaps(query, answer) == ["AAPL (iPhone FY2025)"]
 
 
 def test_open_trend_needs_two_distinct_years_per_category():
     case = smoke.QUESTIONS[4]
     _, answer = breakdown_fixture(case)
     answer.answer = answer.answer.replace("FY2021", "FY2025", 1)
-    assert smoke.comparison_gaps(case.query, answer) == [
+    assert comparison_gaps(case.query, answer) == [
         "GOOGL (Google Search across two cited years)"
     ]
 
@@ -610,7 +610,7 @@ def test_chat_keeps_citations_and_names_missing_period(number, missing):
     assert missing in published.answer.split("Partial coverage")[1]
 
 
-def brief_fixture(case):
+def structural_fixture(case):
     if case.check_refusal:
         passage, answer = causal_fixture()
         return [passage], answer
@@ -661,7 +661,10 @@ async def test_brief_citation_integrity(providers, case, fault):
         assert not published.citations
         assert not published.has_sufficient_evidence
     else:
-        assert [c.chunk_id for c in published.citations] == [row.chunk_id for row in rows]
+        assert [c.chunk_id for c in published.citations] == [
+            row.chunk_id for row in rows
+        ]
+        assert published.has_sufficient_evidence == answer.has_sufficient_evidence
 
 
 @pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9])
@@ -684,7 +687,7 @@ def test_missing_final_comparison_preserves_verified_claims_as_partial(number):
 def incomplete_brief(number):
     """Keep claim and excerpt aligned while removing the requested analysis."""
     case = smoke.QUESTIONS[number - 1]
-    rows, answer = brief_fixture(case)
+    rows, answer = structural_fixture(case)
     replacements = {
         2: [("operating income and margin", "revenue")],
         3: [("supply constraints", "supply constraints in Gaming")],
@@ -711,10 +714,152 @@ def incomplete_brief(number):
 
 
 @pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9, 10])
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="Cited draft skips requested analysis"
-)
-def test_publication_requires_requested_analysis(number):
+async def test_publication_requires_requested_analysis(providers, number):
     case, rows, answer = incomplete_brief(number)
-    published, _, _ = publish(case, rows, answer)
+    published, validation, _ = publish(case, rows, answer)
+    assert validation.is_valid
+    assert not published.has_sufficient_evidence
+    assert "Partial coverage" in published.answer
+    retriever, agent = providers
+    retriever.retrieve_async.return_value = rows
+    agent.run.return_value = MagicMock(output=answer)
+    report = await smoke.run_single_question(
+        case, retriever, agent, smoke.GroundingValidator()
+    )
+    assert not report["passed"]
+    assert report["coverage_gaps"]
+    assert all(gap in published.answer for gap in report["coverage_gaps"])
+
+
+def brief_fixture(case):
+    rows, answer = structural_fixture(case)
+    if case.number not in {2, 3, 4, 8, 9}:
+        return rows, answer
+    claims = []
+    for row, citation in zip(rows, answer.citations, strict=True):
+        text = row.text
+        if case.number == 2 and "International" in text:
+            text = text[:-1] + " but International reported operating losses in FY2021."
+        if case.number == 3 and row.fiscal_year == 2025:
+            text = "Customer concentration increased amid supply constraints in Data Center."
+        if case.number == 4 and row.fiscal_year == 2025:
+            text = "AI infrastructure and cloud capacity constraints became more prominent."
+        if case.number == 8:
+            text = f"{row.ticker} reported higher capital expenditures and purchase commitments for cloud infrastructure through FY2025."
+        if case.number == 9:
+            text = (
+                f"{row.ticker} geographic revenue increased in Europe year over year."
+            )
+        row.text = row.full_context_text = citation.snippet = text
+        claims.append(f"{text[:-1]} {citation.citation_label}.")
+    answer.answer = " ".join(claims)
+    return rows, answer
+
+
+@pytest.mark.parametrize(
+    ("number", "original", "replacement", "gap"),
+    [
+        (2, "and margin", "", "margin"),
+        (2, "operating losses", "sales", "years of losses"),
+        (3, "in Data Center", "in Gaming", "supply constraints"),
+        (4, "became more prominent", "were discussed", "change or continuity"),
+        (5, "revenue", "cost of revenue", "revenue"),
+        (7, "suppliers", "inventory", "urgency comparison"),
+        (8, "through FY2025", "", "investment timing"),
+        (8, "higher", "", "investment scale"),
+        (9, "year over year", "in FY2025", "year-over-year change"),
+        (9, "geographic revenue", "operating expenses", "geographic revenue"),
+    ],
+)
+@pytest.mark.parametrize("side", ["claim", "excerpt"])
+def test_requested_analysis_needs_local_support(
+    number, original, replacement, gap, side
+):
+    case = smoke.QUESTIONS[number - 1]
+    _, answer = brief_fixture(case)
+    if side == "claim":
+        if number == 7:
+            original = "supplier"
+        answer.answer = answer.answer.replace(original, replacement, 1)
+    else:
+        item = next(c for c in answer.citations if original in c.snippet)
+        item.snippet = item.snippet.replace(original, replacement)
+    gaps = comparison_gaps(case.query, answer)
+    assert len(gaps) == 1 and gap in gaps[0]
+
+
+def test_separate_margin_and_income_claims_can_cover_same_segment():
+    case = smoke.QUESTIONS[1]
+    _, answer = brief_fixture(case)
+    income = answer.citations[0]
+    margin = income.model_copy(
+        update={
+            "citation_label": "[^4]",
+            "snippet": income.snippet.replace("operating income and margin", "margin"),
+        }
+    )
+    answer.citations.append(margin)
+    income.snippet = income.snippet.replace(" and margin", "")
+    answer.answer = (
+        answer.answer.replace(" and margin", "", 1) + f" {margin.snippet[:-1]} [^4]."
+    )
+    assert not comparison_gaps(case.query, answer)
+
+
+@pytest.mark.parametrize("earlier", [2023, 2024])
+def test_geographic_change_needs_consecutive_years(earlier):
+    case = smoke.QUESTIONS[8]
+    _, answer = brief_fixture(case)
+    period = f"from FY{earlier} to FY2025"
+    answer.answer = answer.answer.replace("year over year", period, 1)
+    item = answer.citations[0]
+    item.snippet = item.snippet.replace("year over year", period)
+    assert bool(comparison_gaps(case.query, answer)) == (earlier != 2024)
+
+
+@pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9, 10])
+async def test_agent_requests_one_correction_for_missing_analysis(number):
+    import re
+
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from app.assistant.agent import DocumentAgentDeps, create_document_agent
+    from app.assistant.coverage import answer_gaps
+
+    case, rows, answer = incomplete_brief(number)
+    gaps = answer_gaps(case.query, answer)
+    assert gaps
+    # Replay the same incomplete response twice through the integer-ID contract.
+    claims = []
+    for sentence in answer.answer.split(". "):
+        labels = re.findall(r"\[\^(\d+)\]", sentence)
+        claims.append(
+            {
+                "text": sentence.split(" [^")[0].rstrip(".") + ".",
+                "citation_ids": [int(label) for label in labels],
+            }
+        )
+    citations = [
+        dict(c.model_dump(mode="json", exclude={"citation_label"}), citation_id=i)
+        for i, c in enumerate(answer.citations, 1)
+    ]
+    calls = []
+
+    def reply(messages, info):
+        calls.append(str(messages))
+        call = ToolCallPart(
+            info.output_tools[0].name, {"answer": claims, "citations": citations}
+        )
+        return ModelResponse(parts=[call])
+
+    deps = DocumentAgentDeps(
+        retriever=MagicMock(), initial_passages=rows, question=case.query
+    )
+    agent = create_document_agent(model=FunctionModel(reply))
+    result = await agent.run(case.query, deps=deps)
+    assert len(calls) == 2
+    assert all(gap in calls[1] for gap in gaps)
+    published, validation, _ = publish(case, rows, result.output)
+    assert validation.is_valid
     assert not published.has_sufficient_evidence
