@@ -25,6 +25,21 @@ def covered_tickers(text: str) -> set[str]:
     return {ticker for ticker, pattern in _ISSUERS.items() if pattern.search(text)}
 
 
+def asks_for_full_group(question: str) -> bool:
+    if re.search(
+        r"\b(?:all|the) (?:five|5) (?:covered )?(?:companies|issuers)\b",
+        question,
+        re.IGNORECASE,
+    ):
+        return True
+    # A named subset takes precedence over an unqualified "each company".
+    return not covered_tickers(question) and bool(
+        re.search(
+            r"^\s*for each (?:covered )?(?:company|issuer),", question, re.IGNORECASE
+        )
+    )
+
+
 # A lowercase continuation can qualify the quote or supply the reporting verb.
 _AFTER_SUFFIX = r"(?i:(?<=\binc\.)|(?<=\bcorp\.))"
 _EMPHASIS = r"(?:\*{1,2}|_{1,2})"

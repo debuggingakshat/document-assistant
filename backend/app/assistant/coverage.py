@@ -18,6 +18,7 @@ from app.financial_rows import BREAKDOWNS
 from app.issuers import (
     CLAIM_BREAK,
     COVERED_TICKERS,
+    asks_for_full_group,
     claim_text,
     covered_tickers,
     join_suffix_wraps,
@@ -110,21 +111,6 @@ def asks_about_urgency(question: str) -> bool:
             r"\b(?:over time|chang\w*|became|become|earlier|later|since|from .{0,20} to)\b",
             question,
             re.IGNORECASE,
-        )
-    )
-
-
-def asks_for_full_group(question: str) -> bool:
-    if re.search(
-        r"\b(?:all|the) (?:five|5) (?:covered )?(?:companies|issuers)\b",
-        question,
-        re.IGNORECASE,
-    ):
-        return True
-    # A named subset takes precedence over an unqualified "each company".
-    return not covered_tickers(question) and bool(
-        re.search(
-            r"^\s*for each (?:covered )?(?:company|issuer),", question, re.IGNORECASE
         )
     )
 

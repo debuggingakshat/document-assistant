@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
+from app.retrieval.comparison import Comparison
 from app.retrieval.models import RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -41,12 +42,31 @@ def extract_salient_keywords(query: str) -> list[str]:
     ))
 
 
+def _balanced_search(sql: str, comparison: Comparison, params: dict[str, Any], *, semantic: bool) -> str:
+    """Give each requested filing a candidate before taking second hits."""
+    params["issuers"] = sorted(comparison.tickers)
+    scope = "ticker = ANY(:issuers)"
+    if comparison.years:
+        scope += " AND fiscal_year = ANY(:years)"
+        params["years"] = list(comparison.years)
+    partition = "ticker, fiscal_year" if comparison.over_time else "ticker"
+    score = "distance ASC" if semantic else "rank DESC"
+    return f"""
+        SELECT * FROM ({sql}) AS candidates
+        WHERE {scope}
+        ORDER BY row_number() OVER (PARTITION BY {partition} ORDER BY {score}, id ASC),
+                 {score}, id ASC
+        LIMIT :limit
+    """
+
+
 def search_semantic(
     conn: Connection,
     query_embedding: Sequence[float],
     ticker: str | None = None,
     fiscal_year: int | None = None,
     limit: int = 20,
+    comparison: Comparison | None = None,
 ) -> list[RetrievedChunk]:
     """Execute pgvector cosine distance search over document_chunks."""
     where_clauses: list[str] = ["dc.embedding IS NOT NULL"]
@@ -82,9 +102,11 @@ def search_semantic(
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
-        ORDER BY dc.embedding <=> CAST(:query_vec AS vector) ASC, dc.id ASC
-        LIMIT :limit;
     """
+    if comparison:
+        sql_str = _balanced_search(sql_str, comparison, params, semantic=True)
+    else:
+        sql_str += " ORDER BY dc.embedding <=> CAST(:query_vec AS vector) ASC, dc.id ASC LIMIT :limit"
 
     rows = conn.execute(text(sql_str), params).mappings().fetchall()
     results: list[RetrievedChunk] = []
@@ -121,6 +143,7 @@ def search_keyword(
     ticker: str | None = None,
     fiscal_year: int | None = None,
     limit: int = 20,
+    comparison: Comparison | None = None,
 ) -> list[RetrievedChunk]:
     """Execute Postgres full-text search with keyword extraction and fallback OR ranking."""
     clean_query = " ".join(query_text.split())
@@ -174,9 +197,11 @@ def search_keyword(
         FROM document_chunks dc
         JOIN source_documents sd ON dc.document_id = sd.id AND sd.metadata ->> 'retired_index' IS NULL
         {where_sql}
-        ORDER BY rank DESC, dc.id ASC
-        LIMIT :limit;
     """
+    if comparison:
+        sql_str = _balanced_search(sql_str, comparison, params, semantic=False)
+    else:
+        sql_str += " ORDER BY rank DESC, dc.id ASC LIMIT :limit"
 
     rows = conn.execute(text(sql_str), params).mappings().fetchall()
     # Fetch the full limit before de-duplication: strict hits can also top the OR list.

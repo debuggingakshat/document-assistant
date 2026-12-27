@@ -5,7 +5,11 @@ import re
 from collections.abc import Sequence
 
 from app.periods import fiscal_filter
-from app.retrieval.expansion import research_staffing, sales_contributor
+from app.retrieval.expansion import (
+    geographic_sales,
+    research_staffing,
+    sales_contributor,
+)
 from app.retrieval.models import FusedChunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -63,6 +67,18 @@ def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     years = set(re.findall(r"\b(?:fy)?(20\d\d)\b", query))
     # A later annual filing can contain both columns of a comparison.
     bonus = 0.08 if len(years) > 1 and str(chunk.fiscal_year) == max(years) else 0.0
+    if re.search(r"\brisk[- ]factors?\b", query) and re.search(
+        r"\b(?:adversely|risks?|uncertainties|could)\b", text
+    ):
+        bonus += 0.25
+    if geographic_sales(query):
+        # Regional amounts distinguish revenue tables from currency-risk prose.
+        amounts = re.findall(
+            r"\b(united states|china|japan|taiwan|europe|emea|apac|other countries|other international)"
+            r"\b[^.\n]{0,40}?[\d,]+,\d{3}", text,
+        )
+        if len(set(amounts)) >= 2:
+            return bonus + 0.5
     if re.search(r"exchange rate|currenc", query) and re.search(
         r"currenc.{0,100}(?:favorable|impact)", text
     ):

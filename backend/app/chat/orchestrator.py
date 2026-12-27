@@ -42,6 +42,7 @@ from app.grounding.validator import GroundingValidator, ValidationResult
 from app.issuers import covered_tickers
 from app.logging import get_logger
 from app.periods import change_period, fiscal_filter, has_period, year_only
+from app.retrieval.comparison import comparison_scope
 from app.retrieval.fusion import DEFAULT_RRF_K
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
@@ -434,10 +435,13 @@ async def _execute_retrieval(
     query: str,
     ticker: str | None,
     fiscal_year: int | None,
-    top_n: int = 5,
+    top_n: int | None = None,
     expand_neighbors: bool = False,
 ) -> list[Any]:
     """Execute retrieval asynchronously if supported to keep event loop free, with sync fallback for test mocks."""
+    if top_n is None:
+        scope = comparison_scope(query, ticker, fiscal_year)
+        top_n = scope.passage_limit if scope else 5
     if hasattr(retriever, "retrieve_async"):
         res = retriever.retrieve_async(
             query=query,

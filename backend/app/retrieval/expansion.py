@@ -108,9 +108,17 @@ def sales_contributor(query: str) -> str | None:
     return match[1] if match else None
 
 
+def geographic_sales(query: str) -> bool:
+    return bool(re.search(r"\bgeographic(?:al)? (?:net )?(?:revenues?|sales)\b", query, re.IGNORECASE))
+
+
 def filing_keywords(query: str, expanded: str) -> str:
     if '"' in query or "purchases of property" in query.lower() or " OR " in query:
         return expanded
+    if re.search(r"\brisk[- ]factors?\b", query, re.IGNORECASE):
+        return f'{expanded} OR "adversely affect" OR "material adverse"'
+    if geographic_sales(query):
+        return 'revenue "United States" OR "net sales" "United States" OR "geographic areas"'
     if research_staffing(query):
         return " OR ".join(
             f'{term} "research and development"'

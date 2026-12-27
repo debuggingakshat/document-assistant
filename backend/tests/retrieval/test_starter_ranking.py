@@ -87,7 +87,14 @@ def offline_retriever(monkeypatch, corpus):
     branches = {}
 
     def search(
-        *, ticker, fiscal_year, limit, query_text=None, query_embedding=None, **kwargs
+        *,
+        ticker,
+        fiscal_year,
+        limit,
+        comparison=None,
+        query_text=None,
+        query_embedding=None,
+        **kwargs,
     ):
         phrase = query_embedding is not None
         rows = _rank(
@@ -95,9 +102,23 @@ def offline_retriever(monkeypatch, corpus):
             query_embedding or query_text,
             ticker,
             fiscal_year,
-            limit,
+            len(corpus[0]) if comparison else limit,
             phrases=phrase,
         )
+        if comparison:
+            # Simulate the SQL window before truncating either branch.
+            counts = Counter()
+            candidates = []
+            for row in rows:
+                if row.ticker not in comparison.tickers:
+                    continue
+                if comparison.years and row.fiscal_year not in comparison.years:
+                    continue
+                key = (row.ticker, row.fiscal_year if comparison.over_time else None)
+                counts[key] += 1
+                candidates.append((counts[key], row))
+            candidates.sort(key=lambda item: item[0])
+            rows = [row for _, row in candidates[:limit]]
         branches[phrase] = rows
         return rows
 

@@ -8,7 +8,7 @@ import uuid
 from sqlalchemy import Engine, text
 
 from app.database.engine import get_default_engine
-from app.issuers import covered_tickers
+from app.retrieval.comparison import comparison_scope
 from app.retrieval.expansion import expand_financial_query, filing_keywords
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
@@ -69,25 +69,6 @@ def _exact_table_hit(
     return None
 
 
-def _comparison_hits(
-    ranked: list[FusedChunk], issuers: set[str], limit: int
-) -> list[FusedChunk]:
-    """Reserve the best available hit per named issuer, then keep rank order."""
-    selected: set[int] = set()
-    remaining = issuers.copy()
-    for index, item in enumerate(ranked):
-        if len(selected) >= limit:
-            break
-        if item.chunk.ticker in remaining:
-            selected.add(index)
-            remaining.remove(item.chunk.ticker)
-    for index in range(len(ranked)):
-        if len(selected) >= limit:
-            break
-        selected.add(index)
-    return [ranked[index] for index in sorted(selected)]
-
-
 class Retriever:
     """Hybrid search retriever over SEC 10-K document chunks with two-stage heuristic re-ranking."""
 
@@ -135,6 +116,8 @@ class Retriever:
         # 0. Query Expansion: Enrich with official SEC GAAP line-item synonyms
         expanded_semantic_q, effective_kw_query = expand_financial_query(clean_query)
 
+        comparison = comparison_scope(clean_query, ticker, fiscal_year)
+        balance = comparison if comparison and comparison.balance_candidates else None
         keywords = filing_keywords(clean_query, effective_kw_query)
 
         def _run_keyword_branch() -> list[RetrievedChunk]:
@@ -145,6 +128,7 @@ class Retriever:
                     ticker=ticker,
                     fiscal_year=fiscal_year,
                     limit=candidate_limit,
+                    comparison=balance,
                 )
 
         def _run_semantic_branch() -> list[RetrievedChunk]:
@@ -157,6 +141,7 @@ class Retriever:
                     ticker=ticker,
                     fiscal_year=fiscal_year,
                     limit=candidate_limit,
+                    comparison=balance,
                 )
 
         # 1. Execute keyword search and semantic search concurrently
@@ -183,9 +168,6 @@ class Retriever:
             keyword_candidates = [c for c in keyword_candidates if c.document_id not in retired]
             semantic_candidates = [c for c in semantic_candidates if c.document_id not in retired]
 
-        # A comparison issuer can be crowded out before reranking.
-        issuers = covered_tickers(clean_query)
-        comparison = not ticker and len(issuers) > 1
         # A single-branch exact row can otherwise fall outside even the reranking pool.
         exact = None
         if ticker and fiscal_year and top_n > 1:
@@ -223,7 +205,7 @@ class Retriever:
             top_n=len(fused_candidates) if comparison or exact else top_n,
         )
         if comparison:
-            reranked_candidates = _comparison_hits(reranked_candidates, issuers, top_n)
+            reranked_candidates = comparison.select(reranked_candidates, top_n)
         elif exact:
             selected = reranked_candidates[:top_n]
             if not any(hit.chunk.id == exact for hit in selected):

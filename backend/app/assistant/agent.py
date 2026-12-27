@@ -18,13 +18,12 @@ from pydantic_ai.tools import ToolDefinition
 from app.assistant.coverage import (
     answer_gaps,
     asks_about_urgency,
-    asks_for_full_group,
 )
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import AnswerDraft, CitationItem, Claim, GroundedAnswer
 from app.grounding.dated_rows import dated_rows
-from app.issuers import QUOTE_BREAK
+from app.issuers import QUOTE_BREAK, asks_for_full_group
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 

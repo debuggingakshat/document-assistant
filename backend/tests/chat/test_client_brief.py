@@ -206,7 +206,7 @@ async def test_cli_runs_selected_queries(monkeypatch, providers, args, numbers):
             "query": q.query,
             "ticker": q.expected_ticker,
             "fiscal_year": 2025 if q.number == 9 else None,
-            "top_n": 5,
+            "top_n": 10 if q.number == 6 else 5,
             "expand_neighbors": False,
         }
         for q in selected
