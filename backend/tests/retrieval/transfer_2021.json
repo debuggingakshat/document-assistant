@@ -1,0 +1,22 @@
+[
+  ["AAPL", "related", "How many shares did Apple repurchase during fiscal 2021?", "repurchased 656 million shares"],
+  ["AAPL", "related", "What did Services contribute to Apple sales in FY2021?", "Services (3) | 68,425"],
+  ["AAPL", "other", "In FY2021 how much did Apple owe suppliers under accounts payable at close?", "Accounts payable | $54,763"],
+  ["AAPL", "other", "What was Apple's fiscal 2021 research and development spend and its annual percentage change?", "Research and development | $21,914 | 17%"],
+  ["AMZN", "related", "Report Amazon's international sales growth percentage for 2021.", "International sales increased 22% in 2021"],
+  ["AMZN", "related", "What percentage increase did AWS post in sales for Amazon in 2021?", "AWS sales increased 37% in 2021"],
+  ["AMZN", "other", "What was the value of Amazon's short-term assets in total at year-end 2021?", "Total current assets | 132,733 | 161,580"],
+  ["AMZN", "other", "At the end of 2021 what cash and cash equivalents did Amazon carry?", "Cash and cash equivalents | $42,122 | $36,220"],
+  ["GOOGL", "related", "How much did YouTube ads contribute to Alphabet revenue in fiscal 2021?", "YouTube ads | 19,772 | 28,845"],
+  ["GOOGL", "related", "Quantify Google Network revenue growth at Alphabet in dollars for 2021.", "Google Network revenues increased $8.6 billion"],
+  ["GOOGL", "other", "What fraction of Alphabet revenues went to research and development expenses in 2021?", "Research and development expenses as a percentage of revenues | 15.1% | 12.3%"],
+  ["GOOGL", "other", "Find Alphabet's year-end accounts payable balance for fiscal 2021.", "Accounts payable | $5,589 | $6,037"],
+  ["MSFT", "related", "For FY2021 how much did Microsoft pay for buybacks and how many shares did it acquire?", "repurchased 101 million shares and 126 million shares of our common stock for $23.0 billion"],
+  ["MSFT", "related", "Which product drove Intelligent Cloud revenue higher at Microsoft during fiscal 2021?", "Intelligent Cloud revenue increased driven by Azure"],
+  ["MSFT", "other", "Give Microsoft's FY2021 sales and marketing outlay and its year-over-year percentage change.", "Sales and marketing | $20,117 | $19,598 | 3%"],
+  ["MSFT", "other", "Where did Microsoft's total current assets stand at the June 2021 close?", "Total current assets | 184,406 | 181,915"],
+  ["NVDA", "related", "What did Data Center contribute to NVIDIA sales in fiscal 2021?", "Data Center | 6,696 | 2,983"],
+  ["NVDA", "related", "By what percentage did NVIDIA's Graphics segment revenue rise during FY2021?", "Graphics segment revenue increased by 29%"],
+  ["NVDA", "other", "How many staff worked in R&D at NVIDIA when fiscal 2021 closed?", "13,532 were engaged in research and development"],
+  ["NVDA", "other", "What was NVIDIA's closing balance of cash and equivalents for fiscal 2021?", "Cash and cash equivalents | $847 | $10,896"]
+]

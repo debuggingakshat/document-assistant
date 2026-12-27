@@ -203,3 +203,56 @@ _ALTERNATIVES = {
 def test_alternative_evidence(monkeypatch, corpus, number):
     hits, _ = _retrieve(monkeypatch, corpus, _CASES[number - 1]["question"])
     assert _rank_of(hits, *_ALTERNATIVES[number]) is not None
+
+
+_TRANSFER = json.loads(Path(__file__).with_name("transfer_2021.json").read_text())
+
+
+def test_transfer_inventory():
+    previous = {(t, y) for t, y, _, _ in _UNSEEN}
+    previous.update((t, y) for c in _CASES for t, y, _ in c["excerpts"])
+    assert len({q for _, _, q, _ in _TRANSFER}) == len(_TRANSFER) == 20
+    assert not previous.intersection((t, 2021) for t, _, _, _ in _TRANSFER)
+    assert Counter((t, group) for t, group, _, _ in _TRANSFER) == {
+        (t, group): 2
+        for t in ("AAPL", "AMZN", "GOOGL", "MSFT", "NVDA")
+        for group in ("related", "other")
+    }
+
+
+def test_transfer_ranks(monkeypatch, corpus):
+    # Freeze the targets before comparing revisions. Only score citable owners.
+    ranks = []
+    for ticker, group, question, anchor in _TRANSFER:
+        owners = {
+            row.id
+            for row, _, _ in corpus[0]
+            if row.ticker == ticker
+            and row.fiscal_year == 2021
+            and anchor in row.chunk_text
+        }
+        assert owners, question
+        hits, branches = _retrieve(monkeypatch, corpus, question)
+        rank = _rank_of(hits, ticker, 2021, anchor)
+        pool = any(row.id in owners for rows in branches.values() for row in rows)
+        ranks.append(rank)
+        print(ticker, group, rank or ("pool" if pool else "outside"), question)
+    print("FY2021", ranks)
+    assert ranks.count(1) >= 14
+    assert {i for i, rank in enumerate(ranks, 1) if rank is None} <= {2, 6, 19}
+
+
+# Reviewed after scoring. Report separately from the frozen exact references.
+_TRANSFER_ALTERNATIVES = {
+    2: ("**Net sales:**", "| Services | 68,425 | 53,768 | 46,291 |"),
+    6: ("**Year-over-year Percentage Growth:**", "| AWS | 30 | 37 |"),
+}
+
+
+@pytest.mark.parametrize("number", _TRANSFER_ALTERNATIVES)
+def test_transfer_alternative(monkeypatch, corpus, number):
+    ticker, _, question, anchor = _TRANSFER[number - 1]
+    hits, _ = _retrieve(monkeypatch, corpus, question)
+    rank = _rank_of(hits, ticker, 2021, *_TRANSFER_ALTERNATIVES[number])
+    print("Alternative", number, rank)
+    assert rank or _rank_of(hits, ticker, 2021, anchor)
