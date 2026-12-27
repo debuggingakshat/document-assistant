@@ -3,6 +3,8 @@
 import re
 
 Cell = tuple[str, str, str]
+# Retain accounting parentheses so a positive amount cannot inherit an outflow's scale.
+_AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\(\d{1,3}(?:,\d{3})+\))"
 
 
 def table_units(markdown: str) -> dict[Cell, str]:
@@ -19,6 +21,10 @@ def table_units(markdown: str) -> dict[Cell, str]:
                     r"\((?:dollars )?in (thousands|millions|billions|trillions)\):\s*$",
                     line.lower(),
                 )
+                if not match:
+                    match = re.fullmatch(
+                        r"\(in (thousands|millions|billions|trillions)\)", line.strip().lower()
+                    )
                 caption = match[1] if match else ""
             continue
         cells = [field.strip(" *$").lower() for field in line.strip("|").split("|")]
@@ -35,7 +41,7 @@ def table_units(markdown: str) -> dict[Cell, str]:
                 caption = ""
         elif scale and cells[0]:
             for i, year in years.items():
-                if i < len(cells) and re.fullmatch(r"\d{1,3}(?:,\d{3})+", cells[i]):
+                if i < len(cells) and re.fullmatch(_AMOUNT, cells[i]):
                     key = (cells[0], year, cells[i])
                     found.setdefault(key, set()).add(scale)
     return {
@@ -45,7 +51,7 @@ def table_units(markdown: str) -> dict[Cell, str]:
 
 def cell_scale(quote: str, units: dict[Cell, str]) -> str | None:
     cells = re.findall(
-        r"(?:^|\. |\n)([^.\n]+?), (20\d\d) = \$?([\d,]+)\.(?= |$|\n)", quote
+        rf"(?:^|\. |\n)([^.\n]+?), (20\d\d) = \$?({_AMOUNT})\.(?= |$|\n)", quote
     )
     scales = {
         units.get((name.strip().lower(), year, value)) for name, year, value in cells

@@ -25,3 +25,18 @@ def test_caption_applies_only_to_the_next_table_with_year_columns():
 | Other | 15,000 |"""
     assert table_units(table) == {("services (2)", "2023", "85,200"): "millions"}
     assert not table_units(table.replace("):", "):\nUnrelated paragraph."))
+
+
+def test_standalone_caption_and_signed_cells():
+    from app.retrieval.table_units import cell_scale
+
+    table = """(in millions)
+
+| Description | 2024 |
+|---|---|
+| Equipment | (82,999) |"""
+    units = table_units(table)
+    assert cell_scale("Equipment, 2024 = (82,999).", units) == "millions"
+    assert cell_scale("Equipment, 2024 = 82,999.", units) is None
+    assert not table_units(table.replace("(in millions)", "Unrelated figures (in millions)"))
+    assert not table_units(table + "\n\n" + table.replace("millions", "billions"))

@@ -2,6 +2,7 @@
 
 import concurrent.futures
 import logging
+import re
 import uuid
 
 from sqlalchemy import Engine, text
@@ -11,7 +12,12 @@ from app.issuers import covered_tickers
 from app.retrieval.expansion import expand_financial_query
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import FusedChunk, RetrievedChunk, RetrievedPassage
-from app.retrieval.queries import fetch_neighbor_chunks, search_keyword, search_semantic
+from app.retrieval.queries import (
+    extract_salient_keywords,
+    fetch_neighbor_chunks,
+    search_keyword,
+    search_semantic,
+)
 from app.retrieval.reranker import FinancialCrossEncoderReranker
 from app.retrieval.table_units import table_units
 from ingest.embedder import GoogleEmbedder
@@ -40,6 +46,27 @@ def _context(chunk: RetrievedChunk, cache: dict[tuple[uuid.UUID, int], str]) -> 
     if after:
         parts.append(f"[... Next Chunk {index + 1} ...]\n{after}")
     return "\n\n".join(parts)
+
+
+def _exact_table_hit(
+    query: str, year: int, candidates: list[RetrievedChunk]
+) -> uuid.UUID | None:
+    """Find a specific requested line item among the strongest keyword hits."""
+    question = query.casefold()
+    for chunk in candidates[:5]:
+        if not chunk.metadata.get("is_table") or chunk.fiscal_year != year:
+            continue
+        for cell in re.split(r"\. |\n", chunk.chunk_text):
+            label, sep, value = cell.partition(f", {year} = ")
+            if not sep or not re.fullmatch(r"\(?\$?\d[\d,]*(?:\.\d+)?\)?\.?", value.strip()):
+                continue
+            label = label.strip().casefold()
+            if label not in question or len(extract_salient_keywords(label)) < 3:
+                continue
+            # A longer qualified measure (e.g. net of proceeds) is a different row.
+            if re.search(rf"(?<!\w)(?<!net ){re.escape(label)}(?!\w|,?\s+net\b)", question):
+                return chunk.id
+    return None
 
 
 def _comparison_hits(
@@ -157,25 +184,42 @@ class Retriever:
         # A comparison issuer can be crowded out before reranking.
         issuers = covered_tickers(clean_query)
         comparison = not ticker and len(issuers) > 1
-        pool = len(semantic_candidates) + len(keyword_candidates) if comparison else max(top_n * 3, 15)
+        # A single-branch exact row can otherwise fall outside even the reranking pool.
+        exact = None
+        if ticker and fiscal_year and top_n > 1:
+            exact = _exact_table_hit(clean_query, fiscal_year, keyword_candidates)
+        pool = max(top_n * 3, 15)
+        all_hits = len(semantic_candidates) + len(keyword_candidates)
         fused_candidates: list[FusedChunk] = reciprocal_rank_fusion(
             semantic_results=semantic_candidates,
             keyword_results=keyword_candidates,
             table_boost=1.10,
             item_boost=1.08,
-            top_n=pool,
+            top_n=all_hits if comparison or exact else pool,
         )
 
         if not fused_candidates:
             return []
 
+        if exact:
+            # Preserve the ordinary pool and admit at most one additional candidate.
+            overflow = fused_candidates[pool:]
+            fused_candidates = fused_candidates[:pool] + [
+                hit for hit in overflow if hit.chunk.id == exact
+            ]
+
         reranked_candidates = self.reranker.rerank(
             query=clean_query,
             candidates=fused_candidates,
-            top_n=len(fused_candidates) if comparison else top_n,
+            top_n=len(fused_candidates) if comparison or exact else top_n,
         )
         if comparison:
             reranked_candidates = _comparison_hits(reranked_candidates, issuers, top_n)
+        elif exact:
+            selected = reranked_candidates[:top_n]
+            if not any(hit.chunk.id == exact for hit in selected):
+                selected[-1] = next(hit for hit in reranked_candidates if hit.chunk.id == exact)
+            reranked_candidates = selected
 
         passages: list[RetrievedPassage] = []
         neighbor_cache: dict[tuple[uuid.UUID, int], str] = {}
