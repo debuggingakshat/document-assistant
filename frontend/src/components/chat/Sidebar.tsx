@@ -1,58 +1,24 @@
-import { byActivity, filterThreads, groupThreads } from "@/lib/threadList"
+import { filterThreads, groupThreads } from "@/lib/threadList"
 import { formatRelativeTime } from "@/lib/dateUtils"
-import { useEffect, useMemo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
-import { Link, useNavigate } from "react-router-dom"
-import {
-  Archive,
-  ArchiveRestore,
-  Check,
-  FolderArchive,
-  Link2Off,
-  LogOut,
-  MessageCircle,
-  MessageSquare,
-  MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
-  Pin,
-  Plus,
-  Search,
-  SquarePen,
-  Trash2,
-  X,
-} from "lucide-react"
+import { useMemo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useNavigate } from "react-router-dom"
+import { Archive, FolderArchive, LogOut, MessageCircle, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, SquarePen, Trash2, X } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import {
-  deleteThread,
-  listThreads,
-  revokeThreadShares,
-  updateThread,
-  type Thread,
-} from "@/lib/api"
+import { deleteThread, updateThread, type Thread } from "@/lib/api"
 import { useAuth } from "@/lib/auth"
 import { cn } from "@/lib/utils"
+
+import { SidebarThreadItem } from "@/components/chat/SidebarThreadItem"
+import { ArchivedChatsDialog } from "@/components/chat/ArchivedChatsDialog"
+import { DeleteChatDialog } from "@/components/chat/DeleteChatDialog"
+import { useSidebarResize } from "@/components/chat/useSidebarResize"
+import { useSidebarThreads } from "@/components/chat/useSidebarThreads"
 
 interface SidebarProps {
   activeThreadId?: string
@@ -77,13 +43,9 @@ export function Sidebar({
   const { user, signOut } = useAuth()
   const deletePreference = `meridian_skip_delete_confirm:${user?.id}`
 
-  const [activeRows, setThreads] = useState<Thread[]>([])
-  const threads = useMemo(() => [...activeRows].sort(byActivity), [activeRows])
-  const [archivedThreads, setArchivedThreads] = useState<Thread[]>([])
-  const [loading, setLoading] = useState(true)
+  const { threads, archivedThreads, loading, loadingArchived, handleRefreshArchived, replaceThread } = useSidebarThreads()
+  const { sidebarWidth, setSidebarWidth, isResizing, handleStartResize, handleResetResize } = useSidebarResize(onToggleCollapse)
   const [searchQuery, setSearchQuery] = useState("")
-
-  const listGeneration = useRef(0)
 
   // Collapsed rail popover states
   const [railSearchOpen, setRailSearchOpen] = useState(false)
@@ -109,14 +71,12 @@ export function Sidebar({
       return
     }
     pending.current.add(id)
-    listGeneration.current++
     try {
       await action()
     } catch {
       window.alert("Could not confirm the change. Refresh before trying again.")
     } finally {
       pending.current.delete(id)
-      listGeneration.current++
     }
   }
   // Delete confirmation states (Big Tech pattern: ask every time vs never ask again)
@@ -131,7 +91,6 @@ export function Sidebar({
 
   // Archived dialog state
   const [showArchivedDialog, setShowArchivedDialog] = useState(false)
-  const [loadingArchived, setLoadingArchived] = useState(false)
 
   // Filtered threads for collapsed rail popovers
   const railSearchResults = useMemo(() => {
@@ -140,159 +99,6 @@ export function Sidebar({
   }, [threads, railSearchQuery])
 
   const recentTenThreads = useMemo(() => threads.slice(0, 10), [threads])
-
-  // Resizable sidebar width with localStorage persistence (clamped 200px - 500px, default 280px)
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("sidebar_width")
-      if (saved) {
-        const parsed = parseInt(saved, 10)
-        if (!isNaN(parsed) && parsed >= 200 && parsed <= 500) {
-          return parsed
-        }
-      }
-    }
-    return 280
-  })
-  const dragOffset = useRef(0)
-  const [isResizing, setIsResizing] = useState(false)
-
-  // Drag-to-resize listener with snap-to-collapse
-  useEffect(() => {
-    if (!isResizing) return
-
-    function handleMouseMove(e: globalThis.MouseEvent) {
-      // If user drags much slimmer (< 150px), snap-close the sidebar
-      if (e.clientX - dragOffset.current < 150) {
-        setIsResizing(false)
-        if (onToggleCollapse) {
-          onToggleCollapse()
-        }
-        return
-      }
-
-      // Otherwise clamp width between 200px and 500px
-      const newWidth = Math.min(Math.max(e.clientX - dragOffset.current, 200), 500)
-      setSidebarWidth(newWidth)
-    }
-
-    function handleMouseUp(e: globalThis.MouseEvent) {
-      setIsResizing(false)
-      if (e.clientX - dragOffset.current < 150) {
-        if (onToggleCollapse) {
-          onToggleCollapse()
-        }
-      } else {
-        const finalWidth = Math.min(Math.max(e.clientX - dragOffset.current, 200), 500)
-        setSidebarWidth(finalWidth)
-        localStorage.setItem("sidebar_width", String(finalWidth))
-      }
-    }
-
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-
-    function stopResize() { setIsResizing(false) }
-    window.addEventListener("blur", stopResize)
-    window.addEventListener("mousemove", handleMouseMove)
-    window.addEventListener("mouseup", handleMouseUp)
-
-    return () => {
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      window.removeEventListener("blur", stopResize)
-      window.removeEventListener("mousemove", handleMouseMove)
-      window.removeEventListener("mouseup", handleMouseUp)
-    }
-  }, [isResizing, onToggleCollapse])
-
-  function handleStartResize(e: MouseEvent) {
-    if (e.button !== 0) return
-    dragOffset.current = e.clientX - sidebarWidth
-    setIsResizing(true)
-  }
-
-  function handleResetResize() {
-    setSidebarWidth(280)
-    localStorage.setItem("sidebar_width", "280")
-  }
-
-  // Listen for real-time auto-generated thread title updates & stream completions
-  useEffect(() => {
-    function handleThreadTitleUpdate(e: Event) {
-      const customEvent = e as CustomEvent<{ threadId: string; title: string }>
-      if (!customEvent.detail) return
-      const { threadId, title } = customEvent.detail
-      setThreads((prev) =>
-        prev.map((t) => (t.id === threadId ? { ...t, title } : t))
-      )
-    }
-
-    function handleStreamFinished(e: Event) {
-      const customEvent = e as CustomEvent<{ threadId?: string }>
-      const targetTid = customEvent.detail?.threadId
-      if (!targetTid) return
-      // Re-fetch active threads so newly generated title in Supabase is immediately visible in the sidebar
-      const generation = ++listGeneration.current
-      listThreads(false).then((activeList) => {
-        if (generation === listGeneration.current) setThreads(activeList)
-      }).catch(() => {})
-    }
-
-    window.addEventListener("thread_title_updated", handleThreadTitleUpdate)
-    window.addEventListener("meridian_stream_finished", handleStreamFinished)
-    return () => {
-      window.removeEventListener("thread_title_updated", handleThreadTitleUpdate)
-      window.removeEventListener("meridian_stream_finished", handleStreamFinished)
-    }
-  }, [])
-
-  // Fetch active and archived threads once on initial mount
-  useEffect(() => {
-    let isMounted = true
-
-    const generation = listGeneration.current
-    async function loadThreads() {
-      try {
-        const [activeList, archivedList] = await Promise.all([
-          listThreads(false),
-          listThreads(true),
-        ])
-        if (isMounted) {
-          setThreads((current) => generation === listGeneration.current ? activeList : [
-            ...current,
-            ...activeList.filter((row) => !current.some((item) => item.id === row.id)),
-          ])
-          setArchivedThreads(archivedList)
-          setLoading(false)
-        }
-      } catch {
-        if (isMounted) setLoading(false)
-      }
-    }
-
-    void loadThreads()
-
-    return () => {
-      isMounted = false
-    }
-  }, [])
-
-  // A new thread supersedes any older list request.
-  useEffect(() => {
-    function handleThreadCreated(e: Event) {
-      const newThread = (e as CustomEvent<Thread>).detail
-      if (newThread && newThread.id) {
-        setThreads((prev) => [newThread, ...prev.filter((t) => t.id !== newThread.id)])
-        listGeneration.current++
-      }
-    }
-
-    window.addEventListener("meridian_thread_created", handleThreadCreated)
-    return () => {
-      window.removeEventListener("meridian_thread_created", handleThreadCreated)
-    }
-  }, [])
 
   const filteredThreads = useMemo(() => filterThreads(threads, searchQuery), [threads, searchQuery])
   const { pinnedThreads, todayThreads, weekThreads, olderThreads } = useMemo(
@@ -332,7 +138,7 @@ export function Sidebar({
     setSavingEdit(true)
     await changeThread(threadId, async () => {
       const updated = await updateThread(threadId, { title: trimmed })
-      setThreads((rows) => rows.map((row) => row.id === threadId ? updated : row))
+      replaceThread(threadId, updated)
       setEditingThreadId(null)
       setEditTitle("")
     })
@@ -344,7 +150,7 @@ export function Sidebar({
     e.stopPropagation()
     await changeThread(thread.id, async () => {
       const updated = await updateThread(thread.id, { is_pinned: !thread.is_pinned })
-      setThreads((rows) => rows.map((row) => row.id === thread.id ? updated : row))
+      replaceThread(thread.id, updated)
     })
   }
 
@@ -353,10 +159,7 @@ export function Sidebar({
     e.stopPropagation()
     await changeThread(thread.id, async () => {
       const updated = await updateThread(thread.id, { is_archived: !thread.is_archived })
-      const remove = updated.is_archived ? setThreads : setArchivedThreads
-      const add = updated.is_archived ? setArchivedThreads : setThreads
-      remove((rows) => rows.filter((row) => row.id !== thread.id))
-      add((rows) => [updated, ...rows.filter((row) => row.id !== thread.id)])
+      replaceThread(thread.id, updated)
       if (updated.is_archived && currentThread.current === thread.id) {
         navigate("/", { replace: true })
       }
@@ -379,8 +182,7 @@ export function Sidebar({
   async function executeDelete(threadId: string, remember = false) {
     await changeThread(threadId, async () => {
       await deleteThread(threadId)
-      setThreads((rows) => rows.filter((row) => row.id !== threadId))
-      setArchivedThreads((rows) => rows.filter((row) => row.id !== threadId))
+      replaceThread(threadId)
       if (currentThread.current === threadId) navigate("/", { replace: true })
       if (remember) {
         localStorage.setItem(deletePreference, "true")
@@ -389,17 +191,25 @@ export function Sidebar({
     })
   }
 
-  async function handleRefreshArchived() {
-    const generation = listGeneration.current
-    setLoadingArchived(true)
-    try {
-      const list = await listThreads(true)
-      if (generation === listGeneration.current) setArchivedThreads(list)
-    } catch {
-      window.alert("Could not refresh archived chats.")
-    } finally {
-      setLoadingArchived(false)
-    }
+  function renderThreadItem(thread: Thread) {
+    return (
+      <SidebarThreadItem
+        key={thread.id}
+        thread={thread}
+        activeThreadId={activeThreadId}
+        editingThreadId={editingThreadId}
+        editTitle={editTitle}
+        setEditTitle={setEditTitle}
+        savingEdit={savingEdit}
+        handleSaveRename={handleSaveRename}
+        handleCancelRename={handleCancelRename}
+        handleStartRename={handleStartRename}
+        handleTogglePin={handleTogglePin}
+        onSelectThread={onSelectThread}
+        handleToggleArchive={handleToggleArchive}
+        handleRequestDelete={handleRequestDelete}
+      />
+    )
   }
 
   const deleteSetting = (
@@ -950,7 +760,7 @@ export function Sidebar({
                     <span>Pinned</span>
                   </div>
                   <div className="space-y-0.5">
-                    {pinnedThreads.map((t) => renderThreadItem(t))}
+                    {pinnedThreads.map(renderThreadItem)}
                   </div>
                 </div>
               )}
@@ -962,7 +772,7 @@ export function Sidebar({
                     Today
                   </p>
                   <div className="space-y-0.5">
-                    {todayThreads.map((t) => renderThreadItem(t))}
+                    {todayThreads.map(renderThreadItem)}
                   </div>
                 </div>
               )}
@@ -974,7 +784,7 @@ export function Sidebar({
                     Previous 7 Days
                   </p>
                   <div className="space-y-0.5">
-                    {weekThreads.map((t) => renderThreadItem(t))}
+                    {weekThreads.map(renderThreadItem)}
                   </div>
                 </div>
               )}
@@ -986,7 +796,7 @@ export function Sidebar({
                     Older Filings
                   </p>
                   <div className="space-y-0.5">
-                    {olderThreads.map((t) => renderThreadItem(t))}
+                    {olderThreads.map(renderThreadItem)}
                   </div>
                 </div>
               )}
@@ -1070,331 +880,21 @@ export function Sidebar({
       </aside>
       )}
 
-      {/* Archived Conversations Modal */}
-      <Dialog open={showArchivedDialog} onOpenChange={setShowArchivedDialog}>
-        <DialogContent className="max-w-md rounded-2xl p-5">
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <FolderArchive className="size-4 text-primary" />
-              <DialogTitle className="text-sm font-semibold">
-                Archived Conversations
-              </DialogTitle>
-            </div>
-            <DialogDescription className="text-xs">
-              Discussions here are removed from your active sidebar. You can
-              restore or permanently delete them at any time.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="max-h-72 overflow-y-auto space-y-1.5 my-2 pr-1">
-            {loadingArchived ? (
-              <div className="py-6 text-center text-xs text-muted-foreground animate-pulse">
-                Loading archives...
-              </div>
-            ) : archivedThreads.length === 0 ? (
-              <div className="py-6 text-center text-xs text-muted-foreground">
-                No archived conversations found.
-              </div>
-            ) : (
-              archivedThreads.map((thread) => (
-                <div
-                  key={thread.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 p-2 text-xs transition-colors hover:bg-card"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-foreground">
-                      {thread.title || "Untitled Analysis"}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">
-                      {new Date(thread.updated_at || thread.created_at).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => void handleToggleArchive(e, thread)}
-                      className="h-7 gap-1 px-2 text-[11px] hover:bg-accent"
-                      title="Restore to active conversations"
-                    >
-                      <ArchiveRestore className="size-3" />
-                      <span>Restore</span>
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => handleRequestDelete(e, thread)}
-                      className="h-7 px-2 text-[11px] text-destructive hover:bg-destructive/10"
-                      title="Delete permanently"
-                    >
-                      <Trash2 className="size-3" />
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowArchivedDialog(false)}
-              className="w-full sm:w-auto text-xs"
-            >
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation Modal (Big Tech Pattern: Ask Every Time vs Never Ask Again) */}
-      <Dialog
-        open={!!threadPendingDelete}
-        onOpenChange={(open) => {
-          if (!open) setThreadPendingDelete(null)
-        }}
-      >
-        <DialogContent className="max-w-sm rounded-2xl p-5 border border-zinc-200 bg-white text-zinc-900 shadow-2xl dark:border-[#333333] dark:bg-[#1f1f1f] dark:text-[#ececec]">
-          <DialogHeader className="gap-1.5">
-            <div className="flex items-center gap-2">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
-                <Trash2 className="size-4" />
-              </div>
-              <DialogTitle className="text-sm font-semibold">
-                Delete conversation?
-              </DialogTitle>
-            </div>
-            <DialogDescription className="text-xs text-muted-foreground pt-1 leading-relaxed">
-              Are you sure you want to delete{" "}
-              <span className="font-semibold text-foreground">
-                "{threadPendingDelete?.title || "Untitled Analysis"}"
-              </span>
-              ? This conversation and its citations will be permanently removed.
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* "Don't ask me again" Checkbox */}
-          <div className="my-2 rounded-xl border border-border/60 bg-muted/30 p-2.5 transition-colors hover:bg-muted/50">
-            <label className="flex items-center gap-2.5 text-xs text-muted-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={dontAskAgainDelete}
-                onChange={(e) => setDontAskAgainDelete(e.target.checked)}
-                className="size-4 rounded border-border accent-primary cursor-pointer"
-              />
-              <span className="font-medium text-foreground text-[11.5px]">
-                Don't ask me again on this device
-              </span>
-            </label>
-          </div>
-
-          <DialogFooter className="flex items-center gap-2 sm:justify-end pt-1">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setThreadPendingDelete(null)}
-              className="text-xs rounded-xl"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                if (!threadPendingDelete) return
-                const targetId = threadPendingDelete.id
-
-                setThreadPendingDelete(null)
-                void executeDelete(targetId, dontAskAgainDelete)
-              }}
-              className="text-xs rounded-xl bg-red-600 hover:bg-red-700 text-white font-medium"
-            >
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ArchivedChatsDialog
+        showArchivedDialog={showArchivedDialog}
+        setShowArchivedDialog={setShowArchivedDialog}
+        loadingArchived={loadingArchived}
+        archivedThreads={archivedThreads}
+        handleToggleArchive={handleToggleArchive}
+        handleRequestDelete={handleRequestDelete}
+      />
+      <DeleteChatDialog
+        threadPendingDelete={threadPendingDelete}
+        setThreadPendingDelete={setThreadPendingDelete}
+        dontAskAgainDelete={dontAskAgainDelete}
+        setDontAskAgainDelete={setDontAskAgainDelete}
+        executeDelete={executeDelete}
+      />
     </>
   )
-
-  // ---------------------------------------------------------------------------
-  // Sub-renderer for individual thread row
-  // ---------------------------------------------------------------------------
-  function renderThreadItem(thread: Thread) {
-    const isActive = thread.id === activeThreadId
-    const isEditing = thread.id === editingThreadId
-
-    if (isEditing) {
-      return (
-        <div
-          key={thread.id}
-          className="flex items-center gap-1.5 rounded-lg border border-primary/40 bg-card p-1.5 shadow-2xs"
-        >
-          <input
-            type="text"
-            aria-label="Conversation title"
-            maxLength={500}
-            value={editTitle}
-            onChange={(e) => setEditTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (!e.nativeEvent.isComposing && e.key === "Enter") void handleSaveRename(e, thread.id)
-              if (e.key === "Escape") handleCancelRename()
-            }}
-            autoFocus
-            disabled={savingEdit}
-            className="min-w-0 flex-1 bg-transparent px-1.5 text-xs text-foreground outline-none"
-          />
-          <button
-            type="button"
-            onClick={(e) => void handleSaveRename(e, thread.id)}
-            disabled={savingEdit || !editTitle.trim()}
-            className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-            title="Save"
-          >
-            <Check className="size-3 text-emerald-500" />
-          </button>
-          <button
-            type="button"
-            onClick={handleCancelRename}
-            disabled={savingEdit}
-            className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-            title="Cancel"
-          >
-            <X className="size-3" />
-          </button>
-        </div>
-      )
-    }
-
-    return (
-      <div
-        key={thread.id}
-        className={cn(
-          "group relative flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors w-full min-w-0 overflow-hidden",
-          isActive
-            ? "bg-accent font-medium text-accent-foreground shadow-2xs"
-            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-        )}
-      >
-        <Link
-          to={`/chat/${thread.id}`}
-          aria-current={isActive ? "page" : undefined}
-          onClick={(event) => {
-            onSelectThread?.()
-            if (isActive && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-              event.preventDefault()
-            }
-          }}
-          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden"
-        >
-          <MessageSquare
-            className={cn(
-              "size-3.5 shrink-0 transition-colors",
-              isActive ? "text-primary" : "opacity-60 group-hover:opacity-100"
-            )}
-          />
-          <span
-            className="truncate min-w-0 flex-1 block"
-            title={thread.title || "Untitled Analysis"}
-          >
-            {thread.title || "Untitled Analysis"}
-          </span>
-        </Link>
-
-        {/* Right-hand Action Area: 3 dots menu and active white dot */}
-        <div className="flex shrink-0 items-center gap-1 ml-auto pl-1">
-          <div className="relative flex size-6 shrink-0 items-center justify-center">
-            {/* Thread Actions Dropdown Menu (Glitch-free popper anchor with solid charcoal styling) */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                  }}
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground cursor-pointer outline-none",
-                    // Visible on group hover, when menu is open, or on focus
-                    "opacity-0 max-md:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 focus:opacity-100"
-                  )}
-                  aria-label={`Options for ${thread.title || "Untitled Analysis"}`}
-                  title="Thread options"
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-
-              <DropdownMenuContent
-                side="bottom"
-                align="end"
-                sideOffset={6}
-                className="w-48 rounded-2xl border border-zinc-200 bg-white p-1.5 text-zinc-900 shadow-xl dark:border-[#333333] dark:bg-[#212121] dark:text-[#ececec] dark:shadow-2xl dark:shadow-black/80"
-              >
-                <DropdownMenuItem
-                  onClick={(e) => handleStartRename(e, thread)}
-                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-[#ececec] dark:hover:bg-[#2c2c2c] dark:hover:text-white"
-                >
-                  <Pencil className="size-3.5 opacity-80" />
-                  <span>Rename</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuItem
-                  onClick={(e) => void handleTogglePin(e, thread)}
-                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-[#ececec] dark:hover:bg-[#2c2c2c] dark:hover:text-white"
-                >
-                  <Pin
-                    className={cn(
-                      "size-3.5 opacity-80",
-                      thread.is_pinned && "fill-current text-primary"
-                    )}
-                  />
-                  <span>{thread.is_pinned ? "Unpin" : "Pin"}</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuSeparator className="my-1 -mx-1 h-px bg-zinc-200 dark:bg-[#333333]" />
-
-                <DropdownMenuItem
-                  onClick={(e) => void handleToggleArchive(e, thread)}
-                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-[#ececec] dark:hover:bg-[#2c2c2c] dark:hover:text-white"
-                >
-                  <Archive className="size-3.5 opacity-80" />
-                  <span>Archive</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuItem
-                  onSelect={async () => {
-                    if (!window.confirm(`Revoke all public links for "${thread.title || "Untitled Analysis"}"? Your private conversation will remain.`)) return
-                    try {
-                      await revokeThreadShares(thread.id)
-                      window.alert("All public links for this conversation have been revoked.")
-                    } catch {
-                      window.alert("Could not verify revocation. Please try again.")
-                    }
-                  }}
-                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium"
-                >
-                  <Link2Off className="size-3.5 opacity-80" />
-                  <span>Revoke all links</span>
-                </DropdownMenuItem>
-
-                <DropdownMenuItem
-                  onClick={(e) => handleRequestDelete(e, thread)}
-                  className="cursor-pointer gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 hover:text-red-700 dark:text-[#ef4444] dark:hover:bg-red-500/15 dark:hover:text-[#f87171]"
-                >
-                  <Trash2 className="size-3.5" />
-                  <span>Delete</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {/* Active indicator white dot: centered in the 24px box, visible when active and not hovering */}
-            {isActive && !isEditing && (
-              <span className="pointer-events-none absolute size-1.5 rounded-full bg-primary transition-opacity group-hover:opacity-0" />
-            )}
-          </div>
-        </div>
-      </div>
-    )
-  }
 }
