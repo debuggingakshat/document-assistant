@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -331,7 +332,8 @@ _POLICY = "Meridian Research policy"
 
 
 MODEL_DEADLINE = 75.0
-PRIMARY_DEADLINE = 50.0
+# Reserve 35 seconds for a replacement within the original turn budget.
+PRIMARY_DEADLINE = 40.0
 TURN_TOKEN_LIMIT = 100_000
 
 
@@ -377,56 +379,94 @@ async def _run_agent_with_failover(
         total_tokens_limit=TURN_TOKEN_LIMIT,
     )
     model = target_primary_model
-    async with asyncio.timeout(MODEL_DEADLINE):
-        for attempt in range(2):
-            alternative = next((m for m in FALLBACK_MODELS if m != model), None)
-            # Leave time for one replacement without resetting the shared deadline.
-            primary = asyncio.timeout(PRIMARY_DEADLINE if not attempt and alternative else None)
-            try:
-                async with primary:
+    deps.verified_partial = None
+    deps.stage = "generation"
+    started = time.monotonic()
+    try:
+        async with asyncio.timeout(MODEL_DEADLINE):
+            return await _attempt_models(agent, user_content, deps, model, usage, limits)
+    except (TimeoutError, TimeoutException):
+        logger.warning("agent_timeout", stage=deps.stage, requests=usage.requests)
+        # A correction must not discard a grounded first draft. Publication
+        # still performs its independent validation before saving any text.
+        if isinstance(deps.verified_partial, GroundedAnswer):
+            logger.warning("recovering_verified_partial", stage=deps.stage)
+            return _LocalAnswer(deps.verified_partial), deps.attempt_model
+        raise
+    finally:
+        elapsed = time.monotonic() - started
+        logger.info(
+            "agent_timing", elapsed_ms=round(elapsed * 1000),
+            remaining_ms=max(0, round((MODEL_DEADLINE - elapsed) * 1000)),
+            stage=deps.stage, requests=usage.requests, tools=usage.tool_calls,
+            input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+        )
+
+
+async def _attempt_models(
+    agent: Agent[DocumentAgentDeps, GroundedAnswer], user_content: str,
+    deps: DocumentAgentDeps, model: str, usage: RunUsage, limits: UsageLimits,
+) -> tuple[Any, str]:
+    for attempt in range(2):
+        deps.attempt_model = model
+        alternative = next((m for m in FALLBACK_MODELS if m != model), None)
+        primary = asyncio.timeout(PRIMARY_DEADLINE if not attempt and alternative else None)
+        started = time.monotonic()
+        try:
+            async with primary:
+                try:
                     result = await agent.run(user_content, deps=deps, usage=usage, usage_limits=limits)
-                reported = getattr(getattr(result, "response", None), "model_name", None)
-                if isinstance(reported, str) and reported.startswith("gemini-"):
-                    model = reported
-                return result, model
-            except (TimeoutError, TimeoutException) as exc:
-                if isinstance(exc, TimeoutError) and not primary.expired():
-                    raise
-                # The SDK counts returned responses. Reserve a slot for an interrupted run.
-                usage.requests += 1
-                if attempt or not alternative or usage.requests >= TURN_REQUEST_LIMIT:
-                    raise
-                logger.warning("model_timeout", model=model, requests=usage.requests)
-            except ModelHTTPError as exc:
-                usage.requests += 1
-                logger.warning(
-                    "model_request_failed", model=model, status=exc.status_code,
-                    attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
-                )
-                if attempt or usage.requests >= TURN_REQUEST_LIMIT:
-                    raise
-                if exc.status_code == 429:
-                    delay = retry_delay(exc.headers, exc.body)
-                    if delay is None:
-                        raise
-                    await asyncio.sleep(delay)
-                    continue
-                if exc.status_code not in {404, 500, 502, 503, 504}:
-                    raise
-                if not alternative:
-                    raise
-                delay = retry_delay(
-                    exc.headers, exc.body, default=0 if exc.status_code == 404 else 1
-                )
+                finally:
+                    logger.info(
+                        "model_attempt_timing", attempt=attempt + 1,
+                        elapsed_ms=round((time.monotonic() - started) * 1000),
+                        stage=deps.stage, requests=usage.requests,
+                    )
+            reported = getattr(getattr(result, "response", None), "model_name", None)
+            if isinstance(reported, str) and reported.startswith("gemini-"):
+                model = reported
+            return result, model
+        except (TimeoutError, TimeoutException) as exc:
+            if isinstance(exc, TimeoutError) and not primary.expired():
+                raise
+            # The SDK counts returned responses. Reserve a slot for an interrupted run.
+            usage.requests += 1
+            if isinstance(deps.verified_partial, GroundedAnswer):
+                raise
+            if attempt or not alternative or usage.requests >= TURN_REQUEST_LIMIT:
+                raise
+            logger.warning("model_timeout", model=model, requests=usage.requests)
+        except ModelHTTPError as exc:
+            usage.requests += 1
+            logger.warning(
+                "model_request_failed", model=model, status=exc.status_code,
+                attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
+            )
+            if attempt or usage.requests >= TURN_REQUEST_LIMIT:
+                raise
+            if exc.status_code == 429:
+                delay = retry_delay(exc.headers, exc.body)
                 if delay is None:
                     raise
-                if delay:
-                    await asyncio.sleep(delay)
-            keys = get_gemini_api_keys()
-            model = alternative
-            agent = create_document_agent(
-                model=get_llm_model(model, api_key=keys[-1] if keys else None)
+                await asyncio.sleep(delay)
+                continue
+            if exc.status_code not in {404, 500, 502, 503, 504}:
+                raise
+            if not alternative:
+                raise
+            delay = retry_delay(
+                exc.headers, exc.body, default=0 if exc.status_code == 404 else 1
             )
+            if delay is None:
+                raise
+            if delay:
+                await asyncio.sleep(delay)
+        keys = get_gemini_api_keys()
+        assert alternative is not None
+        model = alternative
+        agent = create_document_agent(
+            model=get_llm_model(model, api_key=keys[-1] if keys else None)
+        )
     raise AssertionError("Unreachable model attempt")
 
 
@@ -494,7 +534,11 @@ class ChatRetrieval:
         if not self.is_filing:
             return []
         logger.info("retrieving_filings")
-        return await _execute_retrieval(retriever, self.query, self.ticker, self.fiscal_year)
+        started = time.monotonic()
+        try:
+            return await _execute_retrieval(retriever, self.query, self.ticker, self.fiscal_year)
+        finally:
+            logger.info("retrieval_timing", elapsed_ms=round((time.monotonic() - started) * 1000))
 
 
 def plan_retrieval(user_content: str, prior_messages: list[dict[str, Any]]) -> ChatRetrieval:

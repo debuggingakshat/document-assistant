@@ -51,8 +51,11 @@ _DISCLOSURES = {
     },
     "MSFT": {
         "Azure": "Azure",
-        "AI infrastructure": r"(?:AI|artificial intelligence) infrastructure",
-        "cloud capacity": r"(?:cloud|data[ -]?center) capacity|capacity constraints?",
+        "AI infrastructure": r"(?:AI|artificial intelligence) (?:cloud )?infrastructure|"
+        r"(?:cloud )?infrastructure for (?:AI|artificial intelligence)(?: workloads)?",
+        "cloud capacity": r"(?:cloud|data[ -]?center|server) capacity|capacity constraints?|"
+        r"data[ -]?centers? (?:depend|rely) on (?:the )?availability of "
+        r"[^.!?]{0,120}(?:energy|power|servers?|land)",
     },
 }
 _FILING_SPAN = re.compile(

@@ -14,7 +14,9 @@ The [orchestrator](../chat/orchestrator.py) routes each turn before generation. 
 
 The [Gemini factory](model.py) resolves a configured model alias. Both answer attempts share a 75-second deadline, eight request slots and six tool calls. One agent attempt may make several requests. The orchestrator charges a slot for HTTP errors and timeouts because the SDK counts returned responses. A failed final request cannot start a retry.
 
-A first HTTP 429 can retry the same model once when the provider specifies a wait of zero to five seconds. HTTP 404, 500, 502, 503, 504 and transport timeouts can trigger one replacement model using the last configured key. A stalled primary gets 50 seconds when a replacement is available. The replacement gets only the time remaining in the original deadline. Long provider cooldowns stop the turn.
+A first HTTP 429 can retry the same model once when the provider specifies a wait of zero to five seconds. HTTP 404, 500, 502, 503, 504 and transport timeouts can trigger one replacement model using the last configured key. A stalled primary gets 40 seconds when a replacement is available. The replacement gets only the time remaining in the original deadline. Long provider cooldowns stop the turn.
+
+A grounded draft with recognized gaps gets one correction even when already marked partial. A missing source can use one remaining search. On timeout during correction, the saved draft returns through publication validation as partial. Retrieval, follow-up search, attempt and overall agent logs record elapsed time without prompts. Agent totals include reported usage and remaining time.
 
 Each generation requests at most 16,384 output tokens. The answer agent checks a cumulative limit of 100,000 reported input and output tokens across tool calls, corrections and fallback. It checks usage after responses to avoid additional token-count API calls. A response can cross the limit before the agent stops. Failed calls can have unknown token costs. [Offline simulations](../../tests/chat/test_gemini_reliability.py) use synthetic usage metadata.
 

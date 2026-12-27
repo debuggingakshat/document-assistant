@@ -275,11 +275,6 @@ async def test_comparison_needs_relevant_evidence_per_issuer(repair, bad_quotes,
         result.output, GroundingValidator(), deps, True, model, None
     )
     assert validation.is_valid
-    if partial and not bad_quotes:
-        assert len(calls) == 1 and not deps.correction_prompt
-        assert not answer.has_sufficient_evidence
-        assert "Partial coverage" in answer.answer
-        return
     assert len(calls) == 2
     if bad_quotes:
         assert "ID 2: check continuous excerpt" in deps.correction_prompt

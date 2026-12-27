@@ -386,7 +386,9 @@ _FORECAST_LABEL = re.compile(
 )
 
 
+_MONTH_DAY = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, "
 _YEAR_COLUMN = re.compile(
+    rf"(?:{_MONTH_DAY})?"
     r"(?:FY\s*)?(20\d\d)(?:A|\s*(?:actual|reported|\((?:actual|reported)\)))?"
     rf"(?:\s*\((?:in\s+)?(?:"
     rf"(?P<rate>%|{_RATE_PATTERN})|(?P<code>{_CODE})|"
@@ -476,6 +478,13 @@ def _matches_column(
                 )
                 continue
         # Section rows within a table replace the preceding measure.
+        if cells[0] and len(cells) > 1 and not any(cells[2:]) and _TABLE_SCALE.fullmatch(
+            cells[1].strip("() ")
+        ):
+            heading = cells[0]
+            section_currency = _table_currency(heading, table_currency)
+            section_scale = _table_scale(cells[1], table_scale)
+            continue
         if cells[0] and not any(cells[1:]):
             heading = cells[0]
             section_currency = _table_currency(heading, table_currency)
@@ -519,13 +528,13 @@ def _matches_column(
 
 
 _FLAT_CELL = re.compile(
-    r"(?:^|[.\n=])([^.\n=]*), (20\d\d) = "
+    rf"(?:^|[.\n=])([^.\n=]*?), (?:{_MONTH_DAY})?(20\d\d) = "
     + rf"(?:(?:{_QUALIFIER.pattern})[ \t]*)?"
     + _AMOUNT.pattern,
     re.IGNORECASE,
 )
 _FLAT_HEADING = re.compile(
-    r"(?:^|(?<=\n)|(?<=\. ))([^\n.=]+?)(?:, 20\d\d = \.|:[ \t]*\n)"
+    rf"(?:^|(?<=\n)|(?<=\. ))([^\n.=]+?)(?:, (?:{_MONTH_DAY})?20\d\d = \.|:[ \t]*\n)"
 )
 
 
@@ -626,6 +635,13 @@ def _matches_flattened(
             scale = (
                 _table_scale(first_line) if _TABLE_SCALE.fullmatch(first_line) else ""
             )
+            # Flattened SEC sections may put the scale in the first dated cell.
+            for section in re.finditer(
+                rf"([^.=\n]+):, (?:{_MONTH_DAY})?20\d\d = \(In (?:thousands|millions|billions|trillions)\)\.",
+                block, re.IGNORECASE,
+            ):
+                if section[1].strip().rstrip(":") == heading.strip().rstrip(":"):
+                    scale = _table_scale(section[0], scale)
             for caption in headings:
                 scale = _table_scale(caption, scale)
             if _table_scale(label, scale) != unit:
@@ -979,8 +995,9 @@ _ADVICE = re.compile(
 
 
 _CAUSAL_GAP = re.compile(
-    r"^(?:I cannot|(?:the )?(?:retrieved )?(?:excerpts|passages) (?:do not|cannot)) "
-    r"(?:establish|confirm|verify|prove|determine) (?:whether|that|if) [^,;]+$",
+    r"^(?:(?:I cannot|(?:the )?(?:retrieved )?(?:excerpts|passages|filings) (?:do not|cannot)) "
+    r"(?:establish|confirm|verify|prove|determine) (?:whether|that|if)|"
+    r"there is (?:no direct|insufficient) evidence that) [^,;]+$",
     re.IGNORECASE,
 )
 

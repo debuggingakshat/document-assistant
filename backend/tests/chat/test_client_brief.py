@@ -822,7 +822,8 @@ def test_geographic_change_needs_consecutive_years(earlier):
 
 
 @pytest.mark.parametrize("number", range(1, 11))
-async def test_agent_requests_one_correction_for_missing_analysis(number):
+@pytest.mark.parametrize("sufficient", [True, False])
+async def test_agent_requests_one_correction_for_missing_analysis(number, sufficient):
     import re
 
     from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -853,7 +854,8 @@ async def test_agent_requests_one_correction_for_missing_analysis(number):
     def reply(messages, info):
         calls.append(str(messages))
         call = ToolCallPart(
-            info.output_tools[0].name, {"answer": claims, "citations": citations}
+            info.output_tools[0].name, {"answer": claims, "citations": citations,
+                                        "has_sufficient_evidence": sufficient}
         )
         return ModelResponse(parts=[call])
 
@@ -864,6 +866,10 @@ async def test_agent_requests_one_correction_for_missing_analysis(number):
     result = await agent.run(case.query, deps=deps)
     assert len(calls) == 2
     assert all(gap in calls[1] for gap in gaps)
+    if number in {6, 8}:
+        assert deps.correction_search
+    if number in {1, 4, 7, 10}:
+        assert not deps.correction_search
     published, validation, _ = publish(case, rows, result.output)
     assert validation.is_valid
     assert not published.has_sufficient_evidence
@@ -947,3 +953,38 @@ def test_margin_disclaimer_needs_local_financial_support(claim, excerpt):
     assert answer_gaps(smoke.QUESTIONS[-1].query, answer) == [
         "verified financial evidence about generative AI or margins"
     ]
+
+
+@pytest.mark.parametrize("disclaimer,valid", [
+    ("The filings do not prove that generative AI improved margins.", True),
+    ("The filings do not establish that margin gains were driven by generative AI.", True),
+    ("There is no direct evidence that generative AI caused higher margins.", True),
+    ("The filings do not prove that AI helped but generative AI drove margin gains.", False),
+    ("Generative AI improved margins.", False),
+])
+def test_causal_limits_at_publication(disclaimer, valid):
+    row, answer = causal_fixture()
+    answer.answer = "Microsoft reported investment in generative AI [^1]. " + disclaimer
+    answer.has_sufficient_evidence = True
+    published, validation, _ = publish(smoke.QUESTIONS[9], [row], answer)
+    assert validation.is_valid is valid
+    assert published.has_sufficient_evidence is valid
+
+
+def test_capacity_synonyms_require_relevant_filing_language():
+    case = smoke.QUESTIONS[3]
+    _, answer = disclosure_fixture(4)
+    text = ("Our datacenters depend on the availability of permitted and buildable land, "
+            "predictable energy, networking supplies, and servers")
+    answer.answer = f"Azure served enterprise customers [^1]. {text} [^2]."
+    answer.citations[1].snippet = text
+    assert comparison_gaps(case.query, answer) == ["MSFT (AI infrastructure)"]
+    ai = "We introduced purpose-built cloud infrastructure for AI workloads"
+    answer.answer += f" {ai} [^3]."
+    answer.citations.append(answer.citations[1].model_copy(update={
+        "citation_label":"[^3]", "snippet":ai, "fiscal_year":2024,
+    }))
+    gaps = comparison_gaps(case.query, answer)
+    assert all("AI infrastructure" not in gap for gap in gaps)
+    answer.citations[1].snippet = "We operate datacenters."
+    assert "cloud capacity" in str(comparison_gaps(case.query, answer))

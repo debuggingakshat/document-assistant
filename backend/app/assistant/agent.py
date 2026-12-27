@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -24,6 +25,7 @@ from app.assistant.model import get_llm_model
 from app.assistant.schemas import AnswerDraft, CitationItem, Claim, GroundedAnswer
 from app.grounding.dated_rows import dated_rows
 from app.issuers import QUOTE_BREAK, asks_for_full_group
+from app.logging import get_logger
 from app.retrieval.models import RetrievedPassage
 from app.retrieval.retriever import Retriever
 
@@ -41,6 +43,10 @@ class DocumentAgentDeps:
     all_retrieved_passages: list[RetrievedPassage] = field(default_factory=list)
     conversation_history: str = ""
     correction_prompt: str = ""
+    correction_search: bool = False
+    verified_partial: GroundedAnswer | None = None
+    stage: str = "generation"
+    attempt_model: str = ""
     restart_guidance: str = ""
     question: str = ""
     followup_searches: int = 0
@@ -296,15 +302,8 @@ def create_document_agent(
             draft, deps.all_retrieved_passages, requires_evidence=True, phase="draft",
         )
         # The single retry must address coverage even when a quote also failed.
-        if result.is_valid and not draft.has_sufficient_evidence:
-            # A partial trend draft can omit a conclusion even with both years in hand.
-            if not asks_about_urgency(deps.question):
-                return draft
-            years: dict[str, set[int]] = {}
-            for citation in result.verified_citations:
-                years.setdefault(citation.ticker.upper(), set()).add(citation.fiscal_year)
-            if not any(len(periods) >= 2 for periods in years.values()):
-                return draft
+        if result.is_valid and not result.verified_citations:
+            return draft
         comparison = ""
         gaps = answer_gaps(deps.question, draft, verified=result.verified_citations, passages=deps.all_retrieved_passages)
         if gaps:
@@ -322,14 +321,47 @@ def create_document_agent(
                 )
             if asks_for_full_group(deps.question):
                 guidance += "Check all five issuers. Cite the requested filings for each supported claim. "
+            # Missing sources may need one targeted lookup. Pure synthesis
+            # corrections should spend the remaining budget on the answer.
+            if any("largest contributor" in gap for gap in gaps):
+                guidance += (
+                    "Compare category shares of total sales at both endpoints. "
+                    "Name the largest shift only if supported by the cited inputs. "
+                )
+            if any("risk language comparison" in gap or "urgency comparison" in gap for gap in gaps):
+                guidance += (
+                    "Compare the same risk in both years for each issuer. "
+                    "Cite both passages together and explain what wording changed. "
+                )
+            if any("investment scale" in gap or "investment timing" in gap for gap in gaps):
+                guidance += (
+                    "Pair each issuer's investment amount with its cited time period. "
+                    "Distinguish future commitments from spending already incurred. "
+                )
+            deps.correction_search = (
+                result.is_valid
+                and deps.followup_searches < MAX_FOLLOWUP_SEARCHES
+                and ctx.usage.requests < TURN_REQUEST_LIMIT - 2
+                and ctx.usage.tool_calls < TURN_TOOL_LIMIT
+                and any(re.search(
+                    r"filing evidence|purchase commitments|capital expenditures|"
+                    r"risk language comparison|geographic revenue|cloud capacity|"
+                    r"investment scale|investment timing|financial evidence|"
+                    r"customer concentration|supply constraints", gap
+                ) for gap in gaps)
+            )
+            if deps.correction_search:
+                guidance += "If a source is missing, run one focused search before answering. "
             comparison = (
                 "Missing comparison evidence for " + ", ".join(gaps) + ". "
-                f"Use only supplied passages. {guidance}"
+                f"Use only retrieved passages. {guidance}"
                 "If unavailable, omit irrelevant facts, name the gaps and set has_sufficient_evidence=false."
             )
         if result.is_valid:
             if not comparison:
                 return draft
+            deps.verified_partial = draft.model_copy(update={"has_sufficient_evidence": False})
+            deps.stage = "correction"
             deps.correction_prompt = comparison
             raise ModelRetry(comparison)
         # Only include fixed validation messages, never model-supplied ticker or label text.
@@ -380,6 +412,7 @@ def create_document_agent(
             f"Validation feedback: {feedback} {deps.restart_guidance}"
         )
 
+        deps.stage = "correction"
         raise ModelRetry(deps.correction_prompt)
 
     @agent.system_prompt
@@ -412,7 +445,9 @@ def create_document_agent(
         # Reserve synthesis and one correction request even across provider failover.
         if (
             not ctx.deps.can_research
-            or ctx.deps.correction_prompt
+            or (ctx.deps.correction_prompt and (
+                not ctx.deps.correction_search or tool.name != "search_filings"
+            ))
             or ctx.usage.requests >= TURN_REQUEST_LIMIT - 2
             or ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES
             or ctx.usage.tool_calls >= TURN_TOOL_LIMIT
@@ -437,18 +472,32 @@ def create_document_agent(
             top_n: Number of passages to retrieve (default 5).
         """
         # A model can submit several calls in one response, before prepare runs again.
+        if ctx.deps.correction_prompt:
+            if not ctx.deps.correction_search:
+                return "Correction search already used. Finish with available evidence."
+            ctx.deps.correction_search = False
         if ctx.deps.followup_searches >= MAX_FOLLOWUP_SEARCHES:
             return "Search budget reached. Answer from the available excerpts and state any gaps."
         ctx.deps.followup_searches += 1
-        passages = await asyncio.to_thread(
-            ctx.deps.retriever.retrieve,
-            query=query,
-            ticker=ticker,
-            fiscal_year=fiscal_year,
-            top_n=top_n,
-            expand_neighbors=False,
-        )
+        ctx.deps.stage = "followup_search"
+        started = time.monotonic()
+        try:
+            passages = await asyncio.to_thread(
+                ctx.deps.retriever.retrieve,
+                query=query,
+                ticker=ticker,
+                fiscal_year=fiscal_year,
+                top_n=top_n,
+                expand_neighbors=False,
+            )
+        finally:
+            get_logger(__name__).info(
+                "followup_timing",
+                elapsed_ms=round((time.monotonic() - started) * 1000),
+                search=ctx.deps.followup_searches,
+            )
 
+        ctx.deps.stage = "correction" if ctx.deps.correction_prompt else "synthesis"
         ctx.deps.register_passages(passages)
 
         if not passages:

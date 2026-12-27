@@ -61,6 +61,28 @@ def _metric(text: str) -> str | None:
     return None
 
 
+# Geographic disclosures label rows by billing location or sales region.
+_REGION = re.compile(
+    r"\b(?:united states(?: of america)?|U\.S\.?|USA|US|greater china|china|"
+    r"taiwan|singapore|japan|germany|united kingdom|UK|canada|europe|americas|"
+    r"rest of asia pacific|asia pacific|EMEA|APAC|other countries|other international)\b",
+    re.IGNORECASE,
+)
+
+
+def _regions(text: str) -> set[str]:
+    names = set()
+    for match in _REGION.finditer(text):
+        # Lowercase 'us' is usually a pronoun in filing prose.
+        if match[0] == "us":
+            continue
+        name = match[0].lower().replace(".", "")
+        if name in {"united states", "united states of america", "usa"}:
+            name = "us"
+        names.add(name)
+    return names
+
+
 def compatible_subjects(claim: str, source: str) -> bool:
     """Reject conflicting recognized subjects in prose with repeated values."""
 
@@ -77,6 +99,10 @@ def compatible_subjects(claim: str, source: str) -> bool:
 
 
 def matches_row(statement: str, label: str, heading: str = "") -> bool:
+    regions = _regions(statement)
+    row_regions = _regions(label)
+    if (regions or row_regions) and regions != row_regions:
+        return False
     categories = _categories(statement)
     row_categories = _categories(label)
     if categories and categories != row_categories:
@@ -95,6 +121,9 @@ def matches_row(statement: str, label: str, heading: str = "") -> bool:
         return measure == row_measure
     # Only a total or a named segment can inherit a table measure. An
     # unrelated detail line must not borrow a neighboring row's label.
+    if regions and measure == "revenue":
+        # A location alone can inherit revenue only from its own sales section.
+        return _metric(heading) == measure
     if categories or re.fullmatch(
         r"total(?:\s*\(\d+\))?", label.strip(), re.IGNORECASE
     ):
