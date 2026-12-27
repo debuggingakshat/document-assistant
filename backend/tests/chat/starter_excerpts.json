@@ -190,7 +190,7 @@
       ["GOOGL", 2024, "Google Cloud revenues increased $10.1 billion from 2023 to 2024 primarily driven by growth in Google Cloud Platform largely from infrastructure services."]
     ],
     "omitted": "other issuers",
-    "offline_ranks": [2, "pool", 1]
+    "offline_ranks": [2, 3, 1]
   },
   {
     "question": "Compare the capital expenditures (CapEx) of Microsoft, Alphabet, and Amazon in fiscal 2024.",
@@ -201,7 +201,7 @@
       ["AMZN", 2024, "| Purchases of property and equipment | (63,645) | (52,729) | (82,999) |"]
     ],
     "omitted": "other issuers",
-    "offline_ranks": [null, 1, 2]
+    "offline_ranks": [3, 1, 2]
   },
   {
     "question": "Compare Apple's Products gross margin with Nvidia's overall gross margin in fiscal 2024.",
@@ -282,7 +282,7 @@
       ["AMZN", 2024, "Shipping costs were $89.5 billion and $95.8 billion in 2023 and 2024."]
     ],
     "omitted": "shipping costs and growth",
-    "offline_ranks": [null, 1]
+    "offline_ranks": [2, 1]
   },
   {
     "question": "What were Nvidia's outstanding purchase obligations and inventory levels heading into fiscal 2025?",

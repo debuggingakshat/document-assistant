@@ -49,7 +49,7 @@ _LABELS = {
     "capital expenditures": (
         "additions to property and equipment",
         "purchases of property and equipment",
-        "investing activities",
+        "net cash used in investing activities",
     ),
     "additions to property and equipment": ("additions to property and equipment",),
     "compute revenue": ("compute", "revenue by end market"),
@@ -58,6 +58,11 @@ _LABELS = {
     "advertising services": ("advertising services", "consolidated net sales"),
     "headcount": ("employees", "full-time", "employed"),
     "inventory levels": ("inventories", "current assets"),
+    r"fulfillment(?=\b.*\b(?:costs?|expenses?|spending)\b)": (
+        "fulfillment",
+        "operating expenses",
+        "cost of sales",
+    ),
     "aws net sales": ("AWS", "AWS sales"),
     "office 365 commercial": ("Office 365 Commercial", "seat growth"),
     r"(?:direct )?customer [a-z]": ("direct customer", "customer concentration"),

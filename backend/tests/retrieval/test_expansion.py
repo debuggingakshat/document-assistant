@@ -1,6 +1,6 @@
 """Unit tests for financial query expansion."""
 
-from app.retrieval.expansion import expand_financial_query
+from app.retrieval.expansion import expand_financial_query, filing_keywords
 
 
 def test_expand_financial_query_capex() -> None:
@@ -47,3 +47,12 @@ def test_market_labels_only_narrow_the_keyword_branch():
     labels = filing_keywords(question, expanded)
     assert '"compute"' in labels and '"networking"' in labels
     assert labels.count('"revenue by end market"') == 1
+
+
+def test_spending_keywords_target_filing_tables() -> None:
+    keywords = filing_keywords("Compare capital expenditures", "fallback")
+    assert '"net cash used in investing activities"' in keywords
+    assert '"additions to property and equipment"' in keywords
+    assert '"operating expenses"' in filing_keywords("Fulfillment costs", "fallback")
+    assert filing_keywords("Fulfillment center locations", "original") == "original"
+    assert filing_keywords('"fulfillment costs"', "literal") == "literal"

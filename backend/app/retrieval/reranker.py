@@ -78,6 +78,27 @@ def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     labels = _requested_rows(query, text)
     if drivers:
         return bonus + (0.5 if labels and "revenue" in query else 0)
+    # The same issuer can report many unrelated growth figures. Match
+    # the named business next to the measure, not elsewhere in the passage.
+    if "growth" in query:
+        subjects = re.findall(r"\b(?:aws|\w+ cloud)\b", query)
+        if len(set(subjects)) > 1:
+            if any(
+                re.search(
+                    rf"\b{re.escape(subject)} (?:sales|revenues?) (?:grew|increased|decreased) (?:\$|\d)",
+                    text,
+                )
+                for subject in subjects
+            ):
+                return bonus + 0.6
+            return bonus
+    if (
+        labels
+        and "growth rate" in query
+        and len(years) > 1
+        and years.issubset(re.findall(r"\b20\d\d\b", text))
+    ):
+        return bonus + 0.35
     if any(
         re.search(trigger, query) and re.search(pattern, text)
         for trigger, pattern in _DISCLOSURES

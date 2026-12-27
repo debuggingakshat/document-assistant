@@ -95,3 +95,25 @@ def test_requested_row_can_recover_from_one_branch_without_substring_matches():
         )
     pure = FinancialCrossEncoderReranker(cross_weight=0)
     assert pure.rerank(question, [other, owner])[0].chunk == other.chunk
+
+
+def test_cloud_comparison_requires_growth_for_the_named_business() -> None:
+    unrelated = _make_fused_chunk("Acme Cloud expanded. Windows revenue increased 25%.")
+    relevant = _make_fused_chunk("Acme Cloud revenue increased 10%.")
+    query = "Compare revenue growth for Acme Cloud and Delta Cloud"
+    assert (
+        FinancialCrossEncoderReranker().rerank(query, [unrelated, relevant])[0].chunk
+        == relevant.chunk
+    )
+
+
+def test_growth_rate_prefers_requested_row_with_both_periods() -> None:
+    partial = _make_fused_chunk(
+        "| 2022 | 2023 | Delivery | $123 | $345 |", is_table=True
+    )
+    full = _make_fused_chunk("| 2023 | 2024 | Delivery | $345 | $456 |", is_table=True)
+    query = "What was the delivery growth rate from 2023 to 2024?"
+    assert (
+        FinancialCrossEncoderReranker().rerank(query, [partial, full])[0].chunk
+        == full.chunk
+    )
