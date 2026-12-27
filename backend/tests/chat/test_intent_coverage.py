@@ -46,39 +46,8 @@ def test_starter_publication(case):
     assert plan.ticker == (next(iter(owners)) if len(owners) == 1 else None)
     assert plan.fiscal_year == case["year"]
 
-    rows, claims, citations = [], [], []
-    for i, (ticker, year, snippet) in enumerate(case["excerpts"], 1):
-        chunk = uuid4()
-        rows.append(
-            RetrievedPassage(
-                chunk_id=chunk,
-                document_id=uuid4(),
-                ticker=ticker,
-                company_name=ticker,
-                fiscal_year=year,
-                filing_type="10-K",
-                filing_date="",
-                chunk_index=i,
-                text=snippet,
-                full_context_text=snippet,
-                rrf_score=0.1,
-            )
-        )
-        claims.append(Claim(text=snippet, citation_ids=[i]))
-        citations.append(
-            DraftCitation(
-                chunk_id=chunk,
-                ticker=ticker,
-                fiscal_year=year,
-                citation_id=i,
-                snippet=snippet,
-            )
-        )
-    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=rows, question=question)
-    draft = AnswerDraft(
-        answer=claims, citations=citations, has_sufficient_evidence=False
-    )
-    answer = _resolve_draft(draft, deps)
+    answer, deps = _starter_draft(question, case["excerpts"])
+    rows = deps.initial_passages
     published, validation, _ = _prepare_answer(
         answer, GroundingValidator(), deps, True, "test", None
     )
@@ -100,7 +69,9 @@ def test_starter_publication(case):
             confident, GroundingValidator(), deps, True, "test", None
         )
         assert validation.is_valid
-        assert checked.has_sufficient_evidence is case["expect_sufficient"], checked.answer
+        assert checked.has_sufficient_evidence is case["expect_sufficient"], (
+            checked.answer
+        )
 
     answer.citations[-1].chunk_id = uuid4()
     rejected, validation, _ = _prepare_answer(
@@ -142,3 +113,58 @@ def test_starter_excerpts_match_local_filings():
                 assert files, key
                 sources[key] = [" ".join(f.read_text().split()) for f in files]
             assert any(snippet in text for text in sources[key]), case["question"]
+
+
+def _starter_draft(question, excerpts, claim=None):
+    rows, claims, citations = [], [], []
+    for i, (ticker, year, snippet) in enumerate(excerpts, 1):
+        chunk = uuid4()
+        rows.append(
+            RetrievedPassage(
+                chunk_id=chunk,
+                document_id=uuid4(),
+                ticker=ticker,
+                company_name=ticker,
+                fiscal_year=year,
+                filing_type="10-K",
+                filing_date="",
+                chunk_index=i,
+                text=snippet,
+                full_context_text=snippet,
+                rrf_score=0.1,
+            )
+        )
+        claims.append(Claim(text=claim or snippet, citation_ids=[i]))
+        citations.append(
+            DraftCitation(
+                chunk_id=chunk,
+                ticker=ticker,
+                fiscal_year=year,
+                citation_id=i,
+                snippet=snippet,
+            )
+        )
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=rows, question=question)
+    draft = AnswerDraft(
+        answer=claims, citations=citations, has_sufficient_evidence=claim is not None
+    )
+    answer = _resolve_draft(draft, deps)
+    return answer, deps
+
+
+@pytest.mark.parametrize("case", _CASES, ids=range(1, 37))
+def test_incomplete_starter(case):
+    """Simulate a model incorrectly asserting that one cited fragment is sufficient."""
+    excerpt = case["excerpts"][0]
+    answer, deps = _starter_draft(
+        case["question"], [excerpt], case.get("partial_claim", excerpt[2])
+    )
+    published, validation, _ = _prepare_answer(
+        answer, GroundingValidator(), deps, True, "test", None
+    )
+    assert validation.is_valid, validation.errors
+    assert published.citations and answer.has_sufficient_evidence
+    if case.get("known_gap") and published.has_sufficient_evidence:
+        pytest.xfail(f"Accepted without {case['omitted']}")
+    assert not published.has_sufficient_evidence, case["omitted"]
+    assert "Partial coverage" in published.answer
