@@ -27,7 +27,6 @@
       ["NVDA", 2024, "Strong demand was driven by enterprise software and consumer internet applications, and multiple industry verticals including automotive, financial services, and healthcare."]
     ],
     "omitted": "growth drivers",
-    "known_gap": true,
     "offline_ranks": [3, 3]
   },
   {
@@ -38,7 +37,6 @@
       ["MSFT", 2024, "Azure and other cloud services revenue grew 30% driven by growth in our consumption-based services."]
     ],
     "omitted": "Azure growth",
-    "known_gap": true,
     "offline_ranks": [1, "pool"]
   },
   {
@@ -49,7 +47,6 @@
     ],
     "omitted": "amount",
     "partial_claim": "Microsoft reported additions to property and equipment.",
-    "known_gap": true,
     "offline_ranks": [null]
   },
   {
@@ -60,7 +57,6 @@
       ["MSFT", 2024, "We expect to recognize approximately 45 % of our total company remaining performance obligation revenue over the next 12 months and the remainder thereafter."]
     ],
     "omitted": "recognition schedule",
-    "known_gap": true,
     "offline_ranks": [1, 1]
   },
   {
@@ -71,7 +67,6 @@
       ["GOOGL", 2024, "| Google Cloud | 1,716 | 6,112 |"]
     ],
     "omitted": "operating income",
-    "known_gap": true,
     "offline_ranks": ["pool", 1]
   },
   {
@@ -82,7 +77,6 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Alphabet reported YouTube ads revenue.",
-    "known_gap": true,
     "offline_ranks": [1]
   },
   {
@@ -94,7 +88,6 @@
     "expect_sufficient": true,
     "omitted": "2024 percentage",
     "partial_claim": "The TAC rate decreased.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -105,7 +98,6 @@
       ["AMZN", 2024, "| AWS | 24,631 | 39,834 |"]
     ],
     "omitted": "operating income and margins",
-    "known_gap": true,
     "offline_ranks": ["pool", null]
   },
   {
@@ -116,7 +108,6 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Amazon reported advertising services revenue.",
-    "known_gap": true,
     "offline_ranks": [null]
   },
   {
@@ -127,7 +118,6 @@
       ["AMZN", 2024, "Free cash flow is cash flow from operations reduced by \"Purchases of property and equipment, net of proceeds from sales and incentives.\" The following is a reconciliation of free cash flow to the most comparable GAAP cash flow measure, \"Net cash provided by (used in) operating activities,\" for 2023 and 2024 (in millions):"]
     ],
     "omitted": "calculation",
-    "known_gap": true,
     "offline_ranks": ["pool", 3]
   },
   {
@@ -138,7 +128,6 @@
     ],
     "omitted": "threshold and periods",
     "partial_claim": "NVIDIA disclosed Direct Customer A and Direct Customer B.",
-    "known_gap": true,
     "offline_ranks": [null]
   },
   {
@@ -149,7 +138,6 @@
       ["NVDA", 2024, "The year over year increase was primarily due to strong Data Center revenue growth of 217% and lower net inventory provisions as a percentage of revenue."]
     ],
     "omitted": "drivers",
-    "known_gap": true,
     "offline_ranks": [2, 2]
   },
   {
@@ -160,7 +148,6 @@
       ["NVDA", 2025, "| Networking | 12,990 | 8,575 | 3,688 |"]
     ],
     "omitted": "Networking revenue",
-    "known_gap": true,
     "offline_ranks": [null, null]
   },
   {
@@ -171,7 +158,6 @@
       ["AAPL", 2024, "| Payments for dividends and dividend equivalents | (15,234) | (15,025) | (14,841) |"]
     ],
     "omitted": "dividends",
-    "known_gap": true,
     "offline_ranks": ["pool", "pool"]
   },
   {
@@ -182,7 +168,6 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Apple reported Greater China sales.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -194,7 +179,6 @@
     ],
     "expect_sufficient": true,
     "omitted": "Services drivers",
-    "known_gap": true,
     "offline_ranks": [5, 4]
   },
   {
@@ -238,7 +222,6 @@
       ["AAPL", 2024, "| Net income | $93,736 | $96,995 | $99,803 |"]
     ],
     "omitted": "margin and net income",
-    "known_gap": true,
     "offline_ranks": [1, 1, 1]
   },
   {
@@ -249,7 +232,6 @@
     ],
     "omitted": "segment impact",
     "partial_claim": "Microsoft reported an Activision Blizzard acquisition.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -260,7 +242,6 @@
     ],
     "omitted": "annual charges",
     "partial_claim": "Employee severance and related charges decreased.",
-    "known_gap": true,
     "offline_ranks": [1]
   },
   {
@@ -271,7 +252,6 @@
       ["GOOGL", 2024, "| Research and development expenses as a percentage of revenues | 15% | 14% |"]
     ],
     "omitted": "percentage",
-    "known_gap": true,
     "offline_ranks": [1, 1]
   },
   {
@@ -282,7 +262,6 @@
     ],
     "omitted": "sales trend",
     "partial_claim": "Apple reported Wearables, Home and Accessories sales.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -293,7 +272,6 @@
     ],
     "omitted": "drivers",
     "partial_claim": "Office 365 Commercial revenue grew.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -304,7 +282,6 @@
       ["AMZN", 2024, "Shipping costs were $89.5 billion and $95.8 billion in 2023 and 2024."]
     ],
     "omitted": "shipping costs and growth",
-    "known_gap": true,
     "offline_ranks": [null, 1]
   },
   {
@@ -315,7 +292,6 @@
       ["NVDA", 2025, "| Inventories | 10,080 | 5,282 |"]
     ],
     "omitted": "inventory levels",
-    "known_gap": true,
     "offline_ranks": [3, null]
   },
   {
@@ -326,7 +302,6 @@
       ["GOOGL", 2024, "| Google Services total | 272,543 | 304,930 |"]
     ],
     "omitted": "margin",
-    "known_gap": true,
     "offline_ranks": [2, 1]
   },
   {
@@ -338,7 +313,6 @@
     "expect_sufficient": true,
     "omitted": "direction of impact",
     "partial_claim": "Apple discussed foreign currencies.",
-    "known_gap": true,
     "offline_ranks": ["pool"]
   },
   {
@@ -349,7 +323,6 @@
     ],
     "omitted": "annual amounts",
     "partial_claim": "Amazon reported International operating income or loss.",
-    "known_gap": true,
     "offline_ranks": [1]
   },
   {
@@ -359,7 +332,6 @@
       ["MSFT", 2024, "| Cash dividends declared per common share | $3.00 | $2.72 | $2.48 |"]
     ],
     "omitted": "payments",
-    "known_gap": true,
     "offline_ranks": [2]
   },
   {
@@ -370,7 +342,6 @@
       ["NVDA", 2025, "Automotive revenue for fiscal year 2025 was up 55% from a year ago, driven by sales of our self-driving platforms."]
     ],
     "omitted": "growth drivers",
-    "known_gap": true,
     "offline_ranks": [null, "pool"]
   },
   {
@@ -392,7 +363,6 @@
     ],
     "omitted": "amount",
     "partial_claim": "Alphabet reported Google subscriptions, platforms, and devices revenues.",
-    "known_gap": true,
     "offline_ranks": [1]
   }
 ]

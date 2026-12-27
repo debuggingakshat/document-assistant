@@ -12,6 +12,7 @@ from app.assistant.analysis_coverage import (
     requested_measures,
     supported_measures,
 )
+from app.assistant.measure_coverage import PERIOD, measure_gaps
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import BREAKDOWNS
 from app.issuers import (
@@ -56,9 +57,6 @@ _FILING_SPAN = re.compile(
     r"(?:FY\s*|fiscal\s+)?(20\d{2})\b",
     re.IGNORECASE,
 )
-
-
-_PERIOD = re.compile(r"(?<![\w$.,^])(?:FY\s*)?(20\d{2})\b(?!,\d{3})", re.IGNORECASE)
 
 
 def _period_gaps(periods: dict[str, set[str]], endpoints: set[str]) -> set[str]:
@@ -246,7 +244,7 @@ def _is_trend(part: str) -> bool:
 
 
 def _covers_years(part: str, years: set[int]) -> bool:
-    return len(years) >= 2 and {int(y) for y in _PERIOD.findall(part)} <= years
+    return len(years) >= 2 and {int(y) for y in PERIOD.findall(part)} <= years
 
 
 def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
@@ -384,10 +382,10 @@ def comparison_gaps(
             seen.update(matches)
             if periods and matches:
                 # A later filing may contain several historical comparison columns.
-                source_years = set(_PERIOD.findall(excerpt))
+                source_years = set(PERIOD.findall(excerpt))
                 if not source_years:
                     source_years.add(str(citation.fiscal_year))
-                claimed = _PERIOD.findall(part)
+                claimed = PERIOD.findall(part)
                 supported = source_years.intersection(claimed)
                 for name in matches:
                     periods[name].update(supported)
@@ -432,6 +430,18 @@ def answer_gaps(
     """Check comparison scope and causal limits at every answer boundary."""
     gaps = comparison_gaps(question, answer, verified=verified)
     citations = answer.citations if verified is None else verified
+    issuers = covered_tickers(question)
+    if citations and len(issuers) == 1 and not asks_for_full_group(question):
+        from app.grounding.evidence import inline_markers
+
+        by_label = {c.citation_label: c for c in citations if c.ticker.upper() in issuers}
+        pairs = (
+            (_comparison_text(part), by_label[label])
+            for part, unanswered, named in _comparison_parts(answer.answer, set(by_label))
+            if not unanswered and (not named or named == issuers)
+            for label in inline_markers(part) & by_label.keys()
+        )
+        gaps.extend(measure_gaps(question, pairs))
     if citations and asks_for_margin_proof(question):
         gaps.extend(margin_gaps(answer.answer, citations))
     return gaps
