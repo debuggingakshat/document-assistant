@@ -62,7 +62,11 @@ def dated_rows(table: str) -> dict[str, str]:
             continue
         if not _LABEL.fullmatch(label) or (section and not _LABEL.fullmatch(section)):
             continue
-        if not all(_NUMBER.fullmatch(v) for v in values):
+        # Keep a missing percentage literal. It cannot stand in for a dated amount.
+        if not all(
+            _NUMBER.fullmatch(value) or (column in _CHANGE and value == "-%")
+            for column, value in zip(columns, values, strict=True)
+        ):
             continue
         raw = "|" + "|".join(cells) + "|"
         if raw in seen:

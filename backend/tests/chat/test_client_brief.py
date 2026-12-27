@@ -713,7 +713,7 @@ def incomplete_brief(number):
     return case, rows, answer
 
 
-@pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9, 10])
+@pytest.mark.parametrize("number", range(1, 11))
 async def test_publication_requires_requested_analysis(providers, number):
     case, rows, answer = incomplete_brief(number)
     published, validation, _ = publish(case, rows, answer)
@@ -733,11 +733,15 @@ async def test_publication_requires_requested_analysis(providers, number):
 
 def brief_fixture(case):
     rows, answer = structural_fixture(case)
-    if case.number not in {2, 3, 4, 8, 9}:
+    if case.number not in {1, 2, 3, 4, 6, 8, 9}:
         return rows, answer
     claims = []
     for row, citation in zip(rows, answer.citations, strict=True):
         text = row.text
+        if case.number == 1 and "Services" in text:
+            text = text[:-1] + " and contributed most to the revenue mix shift."
+        if case.number == 6 and row.fiscal_year == 2025:
+            text = "The warning language changed to say export controls could severely limit supply."
         if case.number == 2 and "International" in text:
             text = text[:-1] + " but International reported operating losses in FY2021."
         if case.number == 3 and row.fiscal_year == 2025:
@@ -817,7 +821,7 @@ def test_geographic_change_needs_consecutive_years(earlier):
     assert bool(comparison_gaps(case.query, answer)) == (earlier != 2024)
 
 
-@pytest.mark.parametrize("number", [2, 3, 4, 5, 7, 8, 9, 10])
+@pytest.mark.parametrize("number", range(1, 11))
 async def test_agent_requests_one_correction_for_missing_analysis(number):
     import re
 
@@ -927,3 +931,19 @@ def test_unchanged_warning_requires_comparable_quoted_wording():
     assert [c.ticker for c in filtered.citations] == ["AAPL", "AAPL"]
     answer.citations[3].snippet = answer.citations[2].snippet.replace(" ", "\n")
     assert supported_trends(answer) is answer
+
+
+@pytest.mark.parametrize("claim,excerpt", [
+    ("Generative AI training expanded.", "Generative AI training expanded. Operating margins rose."),
+    ("Generative AI spending increased.", "Generative AI training expanded. Spending increased."),
+    ("Operating margins rose.", "Generative AI spending increased."),
+])
+def test_margin_disclaimer_needs_local_financial_support(claim, excerpt):
+    from app.assistant.coverage import answer_gaps
+
+    _, answer = causal_fixture()
+    answer.answer = claim[:-1] + " [^1]. The filings do not prove that generative AI improved margins."
+    answer.citations[0].snippet = excerpt
+    assert answer_gaps(smoke.QUESTIONS[-1].query, answer) == [
+        "verified financial evidence about generative AI or margins"
+    ]

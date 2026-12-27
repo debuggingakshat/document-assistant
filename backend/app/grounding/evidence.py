@@ -15,6 +15,7 @@ from app.issuers import (
     claim_text,
     covered_tickers,
     join_suffix_wraps,
+    licensing_counterparty,
     terminal_partner_reporter,
 )
 from app.retrieval.models import RetrievedPassage
@@ -1084,6 +1085,17 @@ def evidence_errors(
             errors.append(CAUSE_ERROR)
             causal_markers.update(labels)
         issuers = covered_tickers(plain)
+        # A first-person licensing disclosure names the partner, not the filer.
+        # Only the complete quoted statement can identify its source by citation.
+        licensing = len(issuers) == 1 and licensing_counterparty(plain)
+        if licensing and len(labels) == 1:
+            owner = sources[next(iter(labels))]
+            if owner not in issuers and any(
+                _quotes_statement(plain, c, passages)
+                for c in verified
+                if c.citation_label in labels
+            ):
+                issuers = {owner}
         if len(issuers) > 1:
             reporter = terminal_partner_reporter(plain)
             # A partner's filing is unnecessary only for a complete statement
@@ -1126,7 +1138,7 @@ def evidence_errors(
         ):
             errors.append("Unverified revenue calculation.")
             break
-        if not _needs_marker(
+        if not licensing and not _needs_marker(
             plain, issuers, filing=requires_evidence, refusal=refusal
         ):
             continue

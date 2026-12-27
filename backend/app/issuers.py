@@ -107,3 +107,20 @@ def reporting_issuers(text: str) -> set[str]:
         start = _partner_list_end(text, partner.end())
     parts.append(text[start:])
     return covered_tickers(" ".join(parts))
+
+
+_LICENSING = re.compile(
+    r"^(?:for example, )?(?:the company earns|we earn) revenue from licensing "
+    r"arrangements with " + _PARTNER_NAME
+    + r'(?:\s*\("\1"\))?(?P<tail>(?: and other companies)?'
+    r"(?: to [^,.;]+)?(?:, and (?:certain of )?these arrangements are [^.;]+)?)[.]?$",
+    re.IGNORECASE,
+)
+
+
+def licensing_counterparty(text: str) -> bool:
+    """Only the licensee is named in this first-person disclosure."""
+    match = _LICENSING.fullmatch(text.strip())
+    if not match or not covered_tickers(match[1]):
+        return False
+    return not covered_tickers(match["tail"])

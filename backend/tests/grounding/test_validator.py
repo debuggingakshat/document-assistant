@@ -2257,3 +2257,18 @@ def test_verbatim_paired_years_require_whole_sentence(prefix, claim, valid):
         message = {"role": "assistant", "content": answer.answer,
                    "citations": [{"citation_index": 1, "snippet": quote}]}
         assert not visible_message(message)["citations"][0].get("incomplete_excerpt")
+
+
+@pytest.mark.parametrize(("ending", "prefix", "valid"), [
+    (" to offer search services", "", True),
+    (" to offer search services", "It is false that ", False),
+    (", which reported higher sales", "", False),
+    (" to offer services and Google reported higher sales", "", False),
+])
+def test_licensing_disclosure_requires_complete_reporter_quote(ending, prefix, valid):
+    claim = f"We earn revenue from licensing arrangements with Google{ending}."
+    passage = _make_passage(text=prefix + claim)
+    answer = _quote(passage, claim)
+    answer.answer = f"{claim[:-1]} [^1]."
+    result = GroundingValidator().validate(answer, [passage], phase="publication")
+    assert result.is_valid is valid

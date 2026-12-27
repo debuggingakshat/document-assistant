@@ -191,3 +191,13 @@ def test_malformed_amounts_do_not_gain_period_labels(amount):
     assert not dated_rows(
         f"| Sales | 2023 | 2024 | |---|---|---| | Books | {amount} | 50 |"
     )
+
+
+@pytest.mark.parametrize("position", [0, 2])
+def test_dash_percentage_cannot_replace_dated_value(position):
+    from app.grounding.dated_rows import dated_rows
+
+    cells = ["42", "5%", "40"]
+    cells[position] = "-%"
+    table = "| Sales | 2024 | Change | 2023 | |---|---|---|---| | Books | " + " | ".join(cells) + " |"
+    assert not dated_rows(table)

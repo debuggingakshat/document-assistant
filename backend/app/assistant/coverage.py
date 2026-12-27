@@ -22,6 +22,7 @@ from app.issuers import (
     claim_text,
     covered_tickers,
     join_suffix_wraps,
+    licensing_counterparty,
     reporting_issuers,
 )
 from app.periods import asks_for_latest_filing, fiscal_filter
@@ -351,7 +352,9 @@ def comparison_gaps(
             issuer = citation.ticker.upper()
             # An extra marker cannot supply a comparison the sentence never makes.
             if named and issuer not in named:
-                continue
+                statement = re.sub(_LABEL, "", part).strip()
+                if not (len(markers) == 1 and licensing_counterparty(statement)):
+                    continue
             if urgency:
                 years[issuer].add(citation.fiscal_year)
             # The cited years remain observable even without a trend conclusion.
@@ -362,8 +365,6 @@ def comparison_gaps(
                 local_sources.setdefault(issuer, []).append(citation)
             seen = covered[issuer]
             seen.add("filing evidence")
-            if analysis and (not filings or citation.fiscal_year in filings):
-                seen.update(analysis_tags(part, excerpt))
             matches = {
                 name
                 for name, pattern in topics.items()
@@ -373,6 +374,11 @@ def comparison_gaps(
                 # Other divisions can disclose the same risks in the same filing.
                 matches.clear()
             seen.update(matches)
+            if analysis and (not filings or citation.fiscal_year in filings):
+                tags = analysis_tags(part, excerpt)
+                if not matches:
+                    tags.discard("largest contributor to the mix shift")
+                seen.update(tags)
             if periods and matches:
                 # A later filing may contain several historical comparison columns.
                 source_years = set(PERIOD.findall(excerpt))
@@ -482,12 +488,12 @@ def answer_gaps(
     passages: list[RetrievedPassage] | None = None,
 ) -> list[str]:
     """Check comparison scope and causal limits at every answer boundary."""
+    from app.grounding.evidence import inline_markers
+
     gaps = comparison_gaps(question, answer, verified=verified)
     citations = answer.citations if verified is None else verified
     issuers = covered_tickers(question)
     if citations and len(issuers) == 1 and not asks_for_full_group(question):
-        from app.grounding.evidence import inline_markers
-
         by_label = {c.citation_label: c for c in citations if c.ticker.upper() in issuers}
         pairs = (
             (_comparison_text(part), by_label[label])
@@ -503,5 +509,12 @@ def answer_gaps(
     if citations:
         gaps.extend(_cloud_gaps(question, answer, citations))
     if citations and asks_for_margin_proof(question):
-        gaps.extend(margin_gaps(answer.answer, citations))
+        by_label = {c.citation_label: c for c in citations}
+        evidence = (
+            (part, by_label[label])
+            for part, unanswered, _ in _comparison_parts(answer.answer, set(by_label))
+            if not unanswered
+            for label in inline_markers(part) & by_label.keys()
+        )
+        gaps.extend(margin_gaps(answer.answer, evidence))
     return gaps

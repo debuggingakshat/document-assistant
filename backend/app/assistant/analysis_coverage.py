@@ -1,6 +1,7 @@
 """Check requested analysis against the claim and its own verified excerpt."""
 
 import re
+from collections.abc import Iterable
 
 from app.assistant.schemas import CitationItem
 
@@ -51,12 +52,26 @@ def asks_for_margin_proof(question: str) -> bool:
     )
 
 
-def margin_gaps(text: str, citations: list[CitationItem]) -> list[str]:
+def _financial_ai(text: str) -> bool:
+    return any(
+        _GEN_AI.search(sentence) and re.search(
+            r"\b(?:investments?|investing|invested|spending|expenditures?|costs?|"
+            r"expenses?|revenues?|sales|profitability|earnings|capex)\b",
+            sentence, re.IGNORECASE,
+        )
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)
+    )
+
+
+def margin_gaps(text: str, pairs: Iterable[tuple[str, CitationItem]]) -> list[str]:
     gaps = []
     if not any(
-        _GEN_AI.search(c.snippet) or _MARGIN.search(c.snippet) for c in citations
+        (_financial_ai(claim) and _financial_ai(citation.snippet))
+        or (_MARGIN.search(claim) and _MARGIN.search(citation.snippet))
+        for claim, citation in pairs
+        if not limits_margin_inference(claim)
     ):
-        gaps.append("verified generative AI or margin evidence")
+        gaps.append("verified financial evidence about generative AI or margins")
     if not limits_margin_inference(text):
         gaps.append("explicit limits on inferring that generative AI improved margins")
     return gaps
@@ -95,6 +110,21 @@ def analysis_tags(claim: str, excerpt: str) -> set[str]:
 
     tags = set()
     years = _years(claim) & _years(excerpt)
+    if (
+        _has(r"mix|share", claim)
+        and _has(r"most|largest|biggest|primary|greatest|leading", claim)
+        and _has(r"contribut\w*|shift\w*|gain\w*|driver|increase\w*|change\w*", claim)
+        and (_has(r"revenues?|sales|mix|share", excerpt) or len(years) >= 2)
+    ):
+        tags.add("largest contributor to the mix shift")
+    if (
+        _has(r"language|wording|disclosures?|warnings?|risk[- ]factors?", claim)
+        and _has(_CHANGE + r"|removed|broadened|intensified|strengthened", claim)
+        and any(both(topic) for topic in (
+            r"export controls?", r"supply chains?", r"regulat\w*", r"cloud", r"AI|artificial intelligence",
+        ))
+    ):
+        tags.add("risk language comparison")
     if both(_CLOUD) and both(
         r"invest\w*|spending|capex|expenditures?|commitments?|obligations?"
     ):
@@ -122,6 +152,10 @@ def analysis_tags(claim: str, excerpt: str) -> set[str]:
 
 
 def requested_analysis(question: str) -> set[str]:
+    if _has("mix", question) and _has(r"contributed most|largest contributor", question):
+        return {"largest contributor to the mix shift"}
+    if _has(r"risk[- ]factor language", question) and _has(r"changed|removed|added", question):
+        return {"risk language comparison"}
     if (
         _has(r"geographic\w*", question)
         and _has(_REVENUE, question)

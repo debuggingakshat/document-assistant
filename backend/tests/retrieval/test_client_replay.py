@@ -104,10 +104,7 @@ async def test_two_iphone_rows_still_need_mix_analysis(monkeypatch, corpus):
     assert outcome == "partial"
     missing = result.answer.answer.partition("Missing cited support for ")[2]
     assert "Mac FY2025" in missing
-    if "iPhone FY2025" in missing and "| iPhone | $209,586" in result.answer.answer:
-        pytest.xfail(
-            "Q1 leaves the 2025 row undated and reports the cited period missing"
-        )
+    assert "2025: $209,586 · Change: 4% · 2024: $201,183 · Change: -%" in result.answer.answer
     assert "iPhone FY2025" not in missing
 
 
@@ -121,8 +118,7 @@ async def test_apple_disclosing_a_counterparty(monkeypatch, corpus):
         )
     ]
     result, outcome = await _publish(monkeypatch, corpus, 6, targets)
-    if result.validation.failure_reason == "inline":
-        pytest.xfail("Q6 treats Apple's mention of Google as a separate issuer claim")
+    assert result.validation.is_valid
     assert outcome == "partial"
 
 
@@ -133,8 +129,5 @@ async def test_skills_quote_cannot_establish_margin_evidence(monkeypatch, corpus
         monkeypatch, corpus, 10, [_EXTRACTS[9]], limitation
     )
     assert limitation in result.answer.answer
-    if outcome == "accepted":
-        pytest.xfail(
-            "Q10 accepts a skills quote and disclaimer without margin evidence"
-        )
+    assert "verified financial evidence" in result.answer.answer
     assert outcome == "partial"
