@@ -30,8 +30,10 @@ _AFTER_SUFFIX = r"(?i:(?<=\binc\.)|(?<=\bcorp\.))"
 _EMPHASIS = r"(?:\*{1,2}|_{1,2})"
 _CONTINUATION = rf"{_EMPHASIS}?(?:[a-z]|(?i:and)\b)"
 _SUFFIX_CONTINUATION = rf"(?!{_AFTER_SUFFIX}[ \t]+{_CONTINUATION})"
-CLAIM_BREAK = r"(?<=[.!?;])" + _SUFFIX_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
-QUOTE_BREAK = r"(?<=[.!?])" + _SUFFIX_CONTINUATION + r"\s+|\n+"
+# Filing prose contains both HTML entities and currency abbreviations.
+_PROSE_CONTINUATION = _SUFFIX_CONTINUATION + r"(?!(?<=\bU\.S\.)[ \t]+(?:dollars?|and)\b)"
+CLAIM_BREAK = r"(?<=[.!?;])(?<!&amp;)" + _PROSE_CONTINUATION + r"(?![ \t]+\[\^)[ \t]+"
+QUOTE_BREAK = r"(?<=[.!?])" + _PROSE_CONTINUATION + r"\s+|\n+"
 
 _SUFFIX_WRAP = re.compile(
     rf"{_AFTER_SUFFIX}({_EMPHASIS})?[ \t]*\r?\n[ \t]*(?={_CONTINUATION})"

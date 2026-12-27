@@ -863,3 +863,51 @@ async def test_agent_requests_one_correction_for_missing_analysis(number):
     published, validation, _ = publish(case, rows, result.output)
     assert validation.is_valid
     assert not published.has_sufficient_evidence
+
+
+def test_foundry_partner_warning_counts_as_supplier_language():
+    # NVIDIA FY2023 and FY2024 10-K risk factors repeat this warning.
+    warning = (
+        "If we underestimate our customers' future demand for our products, our foundry "
+        "partners may not have adequate lead-time or capacity to increase production and "
+        "we may not be able to obtain sufficient inventory to fill orders on a timely basis."
+    )
+    rows, answer = wording_fixture()
+    for row, citation in zip(rows[2:], answer.citations[2:], strict=True):
+        row.text = row.full_context_text = citation.snippet = warning
+    case = smoke.QUESTIONS[6]
+    published, validation, _ = publish(case, rows, answer)
+    assert validation.is_valid
+    assert published.has_sufficient_evidence, published.answer
+
+    answer.citations[-1].snippet = rows[-1].text = rows[-1].full_context_text = (
+        "The foundry business sells manufacturing services."
+    )
+    published, validation, _ = publish(case, rows, answer)
+    assert validation.is_valid and not published.has_sufficient_evidence
+
+
+@pytest.mark.parametrize(("claim", "excerpt", "expected"), [
+    (
+        "Japan sales grew in FY2024 compared to FY2023.",
+        "Japan net sales increased during 2024 compared to 2023 due primarily to higher net sales of iPhone.",
+        {"geographic revenue", "year-over-year change"},
+    ),
+    (
+        "Azure revenue grew 30%.",
+        "Azure and other cloud services revenue grew 30% driven by growth in our consumption-based services.",
+        {"change or continuity in disclosures"},
+    ),
+    (
+        "International reported an operating loss in FY2023.",
+        ("The decrease in International operating loss in absolute dollars in 2023, compared to the prior year, "
+        "is primarily due to increased unit sales and increased advertising sales, partially offset by increased "
+        "fulfillment and shipping costs and increased technology and infrastructure costs."),
+        {"years of losses or weaker profitability"},
+    ),
+])
+def test_filing_language_supports_analysis(claim, excerpt, expected):
+    from app.assistant.analysis_coverage import analysis_tags
+
+    assert analysis_tags(claim, excerpt) == expected
+    assert not analysis_tags(claim, "Operating expenses increased.")

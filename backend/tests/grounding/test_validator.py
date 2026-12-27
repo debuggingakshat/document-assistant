@@ -2230,3 +2230,30 @@ def test_claim_emphasis_preserves_embedded_underscores():
     assert claim_text("__Microsoft Corp.__ _reported_ net_sales_fy24") == (
         "Microsoft Corp. reported net_sales_fy24"
     )
+
+
+@pytest.mark.parametrize(("prefix", "claim", "valid"), [
+    ("", "Shipping costs were $89.5 billion and $95.8 billion in 2023 and 2024.", True),
+    ("", "Shipping costs were $95.8 billion and $89.5 billion in 2023 and 2024.", False),
+    ("", "Shipping costs were $89.5 billion and $95.8 billion in 2022 and 2024.", False),
+    ("It is incorrect that ", "Shipping costs were $89.5 billion and $95.8 billion in 2023 and 2024.", False),
+])
+def test_verbatim_paired_years_require_whole_sentence(prefix, claim, valid):
+    from app.assistant.schemas import Claim
+    from app.database.chats import visible_message
+
+    quote = "Shipping costs were $89.5 billion and $95.8 billion in 2023 and 2024."
+    row = _make_passage(ticker="AMZN", text=f"Other costs declined. {prefix}{quote}")
+    answer = GroundedAnswer(
+        answer=Claim(text=claim, citation_ids=[1]).render(),
+        citations=[CitationItem(
+            chunk_id=row.chunk_id, citation_label="[^1]", ticker="AMZN",
+            fiscal_year=2024, snippet=quote,
+        )],
+    )
+    result = GroundingValidator().validate(answer, [row], requires_evidence=True)
+    assert result.is_valid == valid
+    if valid:
+        message = {"role": "assistant", "content": answer.answer,
+                   "citations": [{"citation_index": 1, "snippet": quote}]}
+        assert not visible_message(message)["citations"][0].get("incomplete_excerpt")

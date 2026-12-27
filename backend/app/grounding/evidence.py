@@ -830,12 +830,28 @@ def scaled_quote(section: str | None, quote: str) -> str:
     return f"{scale[1]}\n{quote}" if scale else quote
 
 
-def unsupported_markers(text: str, snippets: dict[str, str]) -> set[str]:
+def unsupported_markers(
+    text: str, snippets: dict[str, str], *, originals: dict[str, str] | None = None,
+) -> set[str]:
     unsupported = set()
     for part in re.split(r"\n+|" + CLAIM_BREAK, join_suffix_wraps(text)):
         labels = inline_markers(part)
         quotes = [snippets[label] for label in labels if label in snippets]
-        if quotes and not supports_figures(_MARKER.sub("", part), quotes):
+        statement = _MARKER.sub("", part)
+        if quotes and not supports_figures(statement, quotes):
+            # A filing can state two amounts followed by two years. No inference
+            # about their pairing is needed to reproduce the entire sentence.
+            sentence = re.sub(r" +([.!?])$", r"\1", statement.strip())
+            if (
+                len(labels) == 1
+                and len(set(_YEAR.findall(sentence))) > 1
+                and sentence.endswith(".")
+                and "|" not in sentence
+            ):
+                label = next(iter(labels))
+                source = originals.get(label, "") if originals is not None else quotes[0]
+                if sentence == quotes[0] and sentence in re.split(QUOTE_BREAK, source):
+                    continue
             unsupported.update(labels)
     return unsupported
 
@@ -986,6 +1002,7 @@ def evidence_errors(
     unsupported = unsupported_markers(
         answer.answer,
         {c.citation_label: scaled_quote(c.section, c.snippet) for c in verified},
+        originals={c.citation_label: passages[c.chunk_id].text for c in verified},
     )
     if unsupported:
         # The claim can also contain undefined markers. Name only verified sources.

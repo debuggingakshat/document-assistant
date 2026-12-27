@@ -42,7 +42,9 @@ def asks_for_margin_proof(question: str) -> bool:
         _GEN_AI.search(question)
         and _MARGIN.search(question)
         and re.search(
-            r"\b(?:prove[ds]?|proving|proof|caus\w*|infer\w*|attribut\w*|establish)\b",
+            r"\b(?:prove[ds]?|proving|proof|caus\w*|infer\w*|attribut\w*|establish)\b|"
+            r"\b(?:gen(?:erative)?[ -]?AI|generative artificial intelligence) "
+            r"(?:improve|increase|raise|boost) (?:operating )?margins?\b",
             question,
             re.IGNORECASE,
         )
@@ -76,7 +78,7 @@ _GEO = (
     r"Americas|Europe|EMEA|Asia|China|Japan|Taiwan|Singapore|APAC|countries"
 )
 _TIME = r"(?:FY\s*)?20\d\d|next year|next quarter|thereafter|(?:within|over) (?:the next )?(?:\d+|one|two|three|five) years?"
-_SUPPLIER = r"suppliers?|third[ -]party manufactur\w*|contract manufactur\w*|foundries|outsourc\w*"
+_SUPPLIER = r"suppliers?|third[ -]party manufactur\w*|contract manufactur\w*|foundries|foundry partners?|outsourc\w*"
 
 
 def _years(text: str) -> set[int]:
