@@ -9,6 +9,7 @@ from itertools import pairwise
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
 from app.grounding.dated_rows import dated_rows, verified_product_sales
+from app.grounding.financial import calculations
 from app.issuers import (
     CLAIM_BREAK,
     QUOTE_BREAK,
@@ -986,6 +987,8 @@ def _checked_calculation(text: str, sources: dict[str, str]) -> str:
 
 _CAUSE = re.compile(
     r"\b(?:caused|led to|resulted (?:in|from)|due to|driven by|attributable to|"
+    r"thanks to|responsible for|brought about|translated into|directly caused|"
+    r"(?:raised|lifted|boosted|improved|increased) (?:operating |gross |net )?(?:profitability|profits?|earnings|margins?)|"
     r"drove|because of|contributed to|(?:improved|boosted|expanded|increased) "
     r"(?:\w+ ){0,2}margins?)\b",
     re.IGNORECASE,
@@ -1065,8 +1068,28 @@ def evidence_errors(
     if requires_evidence and not refusal and not sources:
         errors.append(NO_SOURCE_ERROR)
 
+    # Only exact recomputations bound to all whole input tables qualify.
+    figure_text = answer.answer
+    if any(line.startswith("Calculated ") for line in figure_text.splitlines()):
+        tables = {c.citation_label: c.chunk_id for c in verified
+                  if c.snippet == passages[c.chunk_id].text and passages[c.chunk_id].is_table}
+        approved = {(c.text, frozenset(c.sources)) for c in calculations(list(passages.values()))}
+        remaining = []
+        for line in figure_text.splitlines():
+            if not re.match(r"Calculated [A-Z]{2,6} ", line):
+                remaining.append(line)
+                continue
+            refs = inline_markers(line)
+            text = _MARKER.sub("", line).strip()
+            if not refs or not refs <= tables.keys() or (
+                text, frozenset(tables[label] for label in refs)
+            ) not in approved:
+                errors.append(FIGURE_ERROR)
+                correction_hints.append("Copy the calculated line exactly with its listed table sources.")
+        figure_text = "\n".join(remaining)
+
     unsupported = unsupported_markers(
-        answer.answer,
+        figure_text,
         {c.citation_label: scaled_quote(c.section, c.snippet) for c in verified},
         originals={c.citation_label: passages[c.chunk_id].text for c in verified},
     )
