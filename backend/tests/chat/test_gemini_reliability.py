@@ -214,3 +214,36 @@ async def test_over_budget_first_response_does_not_trigger_correction(wire):
     with pytest.raises(UsageLimitExceeded):
         await run()
     assert len(requests) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure", [httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError]
+)
+async def test_transient_connection_error_switches_once(wire, failure, monkeypatch):
+    run, requests, replies = wire
+    log = Mock()
+    monkeypatch.setattr(chat, "logger", log)
+    replies.extend([failure("private failure"), response(True, 900, 100)])
+    result, name = await run()
+    assert len(requests) == result.usage.requests == 2
+    assert requests[0] != requests[1] and name == "gemini-3.5-flash-lite"
+    event = next(
+        c.kwargs
+        for c in log.warning.call_args_list
+        if c.args[0] == "model_recovery_decision"
+    )
+    assert event["action"] == "switch_model" and event["attempt"] == 1
+    assert "private failure" not in str(log.mock_calls)
+
+
+@pytest.mark.anyio
+async def test_retry_after_exceeds_remaining_deadline(wire, monkeypatch):
+    run, requests, replies = wire
+    monkeypatch.setattr(chat, "MODEL_DEADLINE", 1)
+    replies.append(
+        httpx.Response(503, headers={"Retry-After": "4"}, json={"error": {"code": 503}})
+    )
+    with pytest.raises(ModelHTTPError):
+        await run()
+    assert len(requests) == 1

@@ -9,9 +9,15 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
-from httpx import TimeoutException, TransportError
+from httpx import NetworkError, RemoteProtocolError, TimeoutException, TransportError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import AgentRunError, ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    AgentRunError,
+    ContentFilterError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
@@ -385,7 +391,13 @@ async def _run_agent_with_failover(
     try:
         async with asyncio.timeout(MODEL_DEADLINE):
             return await _attempt_models(agent, user_content, deps, model, usage, limits)
-    except (TimeoutError, TransportError, UsageLimitExceeded, ModelHTTPError) as exc:
+    except ContentFilterError:
+        raise
+    except (TimeoutError, TransportError, UsageLimitExceeded, ModelHTTPError, UnexpectedModelBehavior) as exc:
+        logger.warning(
+            "agent_interrupted", stage=deps.stage, reason=type(exc).__name__,
+            requests=usage.requests, verified_partial=isinstance(deps.verified_partial, GroundedAnswer),
+        )
         if isinstance(exc, ModelHTTPError) and not (
             exc.status_code == 429 or 500 <= exc.status_code < 600
         ):
@@ -412,8 +424,11 @@ async def _attempt_models(
     agent: Agent[DocumentAgentDeps, GroundedAnswer], user_content: str,
     deps: DocumentAgentDeps, model: str, usage: RunUsage, limits: UsageLimits,
 ) -> tuple[Any, str]:
+    deadline = asyncio.get_running_loop().time() + MODEL_DEADLINE
     for attempt in range(2):
         deps.attempt_model = model
+        if attempt:
+            deps.stage = "correction" if deps.correction_prompt else "generation"
         alternative = next((m for m in FALLBACK_MODELS if m != model), None)
         primary = asyncio.timeout(PRIMARY_DEADLINE if not attempt and alternative else None)
         started = time.monotonic()
@@ -423,7 +438,8 @@ async def _attempt_models(
                     result = await agent.run(user_content, deps=deps, usage=usage, usage_limits=limits)
                 finally:
                     logger.info(
-                        "model_attempt_timing", attempt=attempt + 1,
+                        "model_attempt_timing", attempt=attempt + 1, model=model,
+                        remaining_ms=max(0, round((deadline - asyncio.get_running_loop().time()) * 1000)),
                         elapsed_ms=round((time.monotonic() - started) * 1000),
                         stage=deps.stage, requests=usage.requests,
                     )
@@ -431,43 +447,49 @@ async def _attempt_models(
             if isinstance(reported, str) and reported.startswith("gemini-"):
                 model = reported
             return result, model
-        except (TimeoutError, TimeoutException) as exc:
+        except (TimeoutError, TimeoutException, NetworkError, RemoteProtocolError, ModelHTTPError) as exc:
             if isinstance(exc, TimeoutError) and not primary.expired():
                 raise
-            # The SDK counts returned responses. Reserve a slot for an interrupted run.
+            # A failed retrieval tool is not evidence of a failed generation endpoint.
+            if deps.stage == "followup_search":
+                raise
             usage.requests += 1
+            status = exc.status_code if isinstance(exc, ModelHTTPError) else None
+            decision = "switch_model"
+            delay = 0.0
             if isinstance(deps.verified_partial, GroundedAnswer):
-                raise
-            if attempt or not alternative or usage.requests >= TURN_REQUEST_LIMIT:
-                raise
-            logger.warning("model_timeout", model=model, requests=usage.requests)
-        except ModelHTTPError as exc:
-            usage.requests += 1
+                decision = "stop_with_draft"
+            elif attempt or usage.requests >= TURN_REQUEST_LIMIT:
+                decision = "attempt_or_request_limit"
+            elif isinstance(exc, ModelHTTPError):
+                if status not in {404, 429, 500, 502, 503, 504}:
+                    decision = "non_retryable"
+                else:
+                    default = None if status == 429 else (0 if status == 404 else 1)
+                    wait = retry_delay(exc.headers, exc.body, default=default)
+                    if wait is None:
+                        decision = "cooldown_unavailable"
+                    else:
+                        delay = wait
+                        if status == 429:
+                            decision = "retry_same"
+            if decision == "switch_model" and not alternative:
+                decision = "no_alternative"
+            remaining = deadline - asyncio.get_running_loop().time()
+            if decision in {"retry_same", "switch_model"} and delay >= remaining:
+                decision = "deadline"
             logger.warning(
-                "model_request_failed", model=model, status=exc.status_code,
-                attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
+                "model_recovery_decision", attempt=attempt + 1, stage=deps.stage,
+                model=model, status=status, reason=type(exc).__name__, action=decision,
+                delay_s=delay, remaining_ms=max(0, round(remaining * 1000)),
+                requests=usage.requests, limit=TURN_REQUEST_LIMIT,
             )
-            if isinstance(deps.verified_partial, GroundedAnswer):
-                raise
-            if attempt or usage.requests >= TURN_REQUEST_LIMIT:
-                raise
-            if exc.status_code == 429:
-                delay = retry_delay(exc.headers, exc.body)
-                if delay is None:
-                    raise
-                await asyncio.sleep(delay)
-                continue
-            if exc.status_code not in {404, 500, 502, 503, 504}:
-                raise
-            if not alternative:
-                raise
-            delay = retry_delay(
-                exc.headers, exc.body, default=0 if exc.status_code == 404 else 1
-            )
-            if delay is None:
+            if decision not in {"switch_model", "retry_same"}:
                 raise
             if delay:
                 await asyncio.sleep(delay)
+            if decision == "retry_same":
+                continue
         keys = get_gemini_api_keys()
         assert alternative is not None
         model = alternative
@@ -627,11 +649,26 @@ def _prepare_answer(
         requires_evidence=is_filing_query, phase="publication",
     )
 
+    # A failed correction must not erase an earlier independently grounded subset.
+    partial = deps.verified_partial
+    if (
+        is_filing_query and not val_result.is_valid
+        and isinstance(partial, GroundedAnswer) and partial is not grounded_answer
+    ):
+        checked = validator.validate(
+            answer=partial, retrieved_passages=deps.all_retrieved_passages,
+            requires_evidence=True, phase="publication",
+        )
+        if checked.is_valid and checked.verified_citations:
+            logger.warning("correction_rejected_using_partial", reason=val_result.failure_reason)
+            grounded_answer = partial.model_copy(update={"has_sufficient_evidence": False})
+            val_result = checked
+
     grounded_answer = _publishable_answer(grounded_answer, val_result)
 
     if is_filing_query and val_result.is_valid:
         if asks_about_urgency(deps.question):
-            filtered = supported_trends(grounded_answer)
+            filtered = supported_trends(grounded_answer, deps.question)
             if filtered is not grounded_answer:
                 val_result = validator.validate(
                     filtered, deps.all_retrieved_passages, requires_evidence=True, phase="publication"
