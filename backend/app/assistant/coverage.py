@@ -7,6 +7,7 @@ from app.assistant.analysis_coverage import (
     analysis_tags,
     asks_for_margin_proof,
     margin_gaps,
+    mentions_supplier,
     relevant_supplier_pair,
     requested_analysis,
     requested_measures,
@@ -244,7 +245,7 @@ def _supports_trend(part: str, citations: list[CitationItem]) -> bool:
     return len(years) >= 2 and {int(y) for y in PERIOD.findall(part)} <= years
 
 
-def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
+def supported_trends(answer: GroundedAnswer, question: str = "") -> GroundedAnswer:
     """Drop unsupported urgency conclusions without borrowing nearby references."""
     from app.grounding.evidence import inline_markers
 
@@ -254,10 +255,13 @@ def supported_trends(answer: GroundedAnswer) -> GroundedAnswer:
         for part, unanswered, named in _comparison_parts(line, set(sources)):
             if unanswered or not _is_trend(_comparison_text(part)):
                 continue
+            # Other supported topics can remain visible but cannot satisfy supplier coverage.
+            supplier_claim = mentions_supplier(question) and mentions_supplier(_comparison_text(part))
             evidence: dict[str, list[CitationItem]] = {}
             for label in inline_markers(part) & sources.keys():
                 source = sources[label]
-                evidence.setdefault(source.ticker.upper(), []).append(source)
+                if not supplier_claim or mentions_supplier(_comparison_text(source.snippet)):
+                    evidence.setdefault(source.ticker.upper(), []).append(source)
             if not evidence or any(
                 not _supports_trend(part, evidence.get(issuer, []))
                 for issuer in named or evidence.keys()

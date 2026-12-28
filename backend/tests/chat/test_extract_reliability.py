@@ -225,6 +225,9 @@ def test_reconciled_sales_column(claim, valid):
 | Total net sales | $1,000 | 0% | $1,000 |"""
     _, result = _replay([("AAPL", table, claim, table)])
     assert result.is_valid is valid
+    footnotes = table.replace("Accessories |", "Accessories (1)(2) |")
+    _, annotated = _replay([("AAPL", footnotes, claim, footnotes)])
+    assert annotated.is_valid is valid
     broken = table.replace("96 |", "95 |")
     _, result = _replay([("AAPL", broken, claim, broken)])
     assert not result.is_valid

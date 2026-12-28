@@ -341,6 +341,11 @@ def create_document_agent(
                 if asks_about_urgency(deps.question)
                 else "Cite each requested category or measure separately. Exclude unrelated facts. "
             )
+            if any("customer concentration" in gap or "supply constraints" in gap for gap in gaps):
+                guidance += (
+                    "For each missing risk, cite an excerpt explicitly linking it to Data Center. "
+                    "Company-wide disclosures alone cannot establish division exposure. "
+                )
             if any(gap.endswith(" drivers") for gap in gaps):
                 guidance += (
                     "Check the other supplied excerpts for the named segment's own explanation. "
@@ -422,6 +427,12 @@ def create_document_agent(
             "Only if the user explicitly requested a calculation, use the specified format. Keep requested comparisons, but omit unrequested arithmetic. "
             "If unsupported, say what the retrieved passages cannot confirm. Do not claim the entire filing is silent."
         )
+        if result.failure_reason == "figure" and "mix" in deps.question.lower():
+            deps.restart_guidance += (
+                "For a product share, use one complete product net sales table per year. "
+                "Divide the product amount by that year's total net sales and round to one "
+                "decimal place. Keep each product and year in its own cited claim. "
+            )
         if result.citation_failures.keys() & {"empty_excerpt", "excerpt_not_found"}:
             deps.restart_guidance = (
                 "Use only @N keys listed in that exact chunk. For consecutive excerpts use @1..@3. If a key is missing, "
@@ -454,6 +465,8 @@ def create_document_agent(
 
         if asks_about_urgency(ctx.deps.question):
             sections.append(
+                "Compare the same supplier risk in both excerpts. Do not describe a risk as new "
+                "just because one excerpt omits it. Leave unsupported changes unresolved. "
                 "Reuse the two source IDs from each issuer's dated claims on its conclusion. "
                 "For example, if the earlier claim uses [2] and the later uses [5], "
                 "the comparison uses citation_ids [2, 5]. Do not redefine those sources."

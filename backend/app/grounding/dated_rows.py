@@ -107,7 +107,8 @@ def verified_product_sales(statement: str, table: str) -> bool | None:
     amounts = {}
     for rendered in rows.values():
         label, _, cells = rendered.partition(" — ")
-        label = re.sub(r" \(\d+\)$", "", label).lower()
+        # SEC rows can carry consecutive footnotes such as "(1)(2)".
+        label = re.sub(r"(?: *\(\d+\))+$", "", label).lower()
         if label == "wearables, home and accessories":
             label = "wearables"
         value = re.search(

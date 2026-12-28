@@ -1014,3 +1014,22 @@ def test_datacenter_operations_require_cited_dependencies():
     assert "FY2025" not in str(comparison_gaps(question, answer))
     answer.citations[1].snippet = "Our datacenters serve businesses."
     assert "FY2025" in str(comparison_gaps(question, answer))
+
+
+def test_supplier_trend_needs_topic_specific_sources_in_both_years():
+    rows, answer = wording_fixture()
+    warning = "We obtain certain components from single or limited sources."
+    for row, citation in zip(rows[:2], answer.citations[:2], strict=True):
+        row.text = row.full_context_text = citation.snippet = warning
+    answer.answer = (
+        "Apple's warning about single-source dependencies remained unchanged [^1][^2]. "
+        "NVIDIA's supplier warning became more urgent [^3][^4]."
+    )
+    unrelated = "Supply lead times exceeded typical delivery estimates."
+    rows[3].text = rows[3].full_context_text = answer.citations[3].snippet = unrelated
+    published, check, _ = publish(smoke.QUESTIONS[6], rows, answer)
+    assert check.is_valid and "Apple" in published.answer
+    assert "NVIDIA's supplier warning" not in published.answer
+    assert "AAPL (urgency comparison)" not in published.answer
+    assert "NVDA" in published.answer and not published.has_sufficient_evidence
+    assert [c.ticker for c in published.citations] == ["AAPL", "AAPL"]

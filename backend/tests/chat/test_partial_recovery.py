@@ -208,3 +208,60 @@ async def test_high_usage_reserves_the_final_request_for_synthesis():
     assert offered[0] == {"search_filings"}
     assert not any(offered[1:])
     retrieval.retrieve.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_unexpected_correction_preserves_grounded_subset():
+    from pydantic_ai.exceptions import UnexpectedModelBehavior
+
+    apple = source("Apple reported capital expenditures and purchase commitments.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[apple])
+
+    def reply(messages, info):
+        if deps.correction_prompt:
+            raise UnexpectedModelBehavior("malformed correction")
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, draft([apple]))]
+        )
+
+    result, model = await chat._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), QUESTION, deps
+    )
+    answer, check, _ = chat._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert check.is_valid and "Partial coverage" in answer.answer
+    assert not answer.has_sufficient_evidence and len(answer.citations) == 1
+
+
+@pytest.mark.anyio
+async def test_invalid_corrected_figure_does_not_replace_valid_subset():
+    apple = source("Apple reported capital expenditures and purchase commitments.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[apple])
+
+    def reply(messages, info):
+        data = draft([apple])
+        if deps.correction_prompt:
+            data["answer"][0]["text"] = (
+                "Apple reported capital expenditures of $999 billion."
+            )
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, data)])
+
+    result, model = await chat._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), QUESTION, deps
+    )
+    assert "999" in result.output.answer
+    answer, check, _ = chat._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert (
+        check.is_valid
+        and "999" not in answer.answer
+        and "Partial coverage" in answer.answer
+    )
+    assert len(answer.citations) == 1 and not answer.has_sufficient_evidence
+    deps.all_retrieved_passages.clear()
+    rejected, check, _ = chat._prepare_answer(
+        result.output, GroundingValidator(), deps, True, model, None
+    )
+    assert not check.is_valid and not rejected.citations

@@ -328,7 +328,10 @@ class GroundingValidator:
             reason = _failure_reason(errors, invalid)
             sanitized_text = WITHHOLDING_MESSAGES[reason] if reason else WITHHELD_ANSWER
             if not failures:
-                logger.error("grounding_failed", phase=phase, error_count=len(errors))
+                logger.error(
+                    "grounding_failed", phase=phase, error_count=len(errors),
+                    reason=reason, verified=len(verified),
+                )
 
         return ValidationResult(
             is_valid=is_valid,

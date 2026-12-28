@@ -93,7 +93,11 @@ _GEO = (
     r"Americas|Europe|EMEA|Asia|China|Japan|Taiwan|Singapore|APAC|countries"
 )
 _TIME = r"(?:FY\s*)?20\d\d|next year|next quarter|thereafter|(?:within|over) (?:the next )?(?:\d+|one|two|three|five) years?"
-_SUPPLIER = r"suppliers?|third[ -]party manufactur\w*|contract manufactur\w*|foundries|foundry partners?|outsourc\w*"
+_SUPPLIER = (
+    r"suppliers?|third[ -]party manufactur\w*|contract manufactur\w*|foundries|"
+    r"foundry partners?|outsourc\w*|single[ -]source dependenc(?:y|ies)|"
+    r"components? from (?:a )?(?:single or limited|single|limited) sources?"
+)
 
 
 def _years(text: str) -> set[int]:
@@ -179,9 +183,13 @@ def requested_analysis(question: str) -> set[str]:
     return set()
 
 
+def mentions_supplier(text: str) -> bool:
+    return _has(_SUPPLIER, text)
+
+
 def relevant_supplier_pair(question: str, claim: str, excerpt: str) -> bool:
-    return not _has(_SUPPLIER, question) or (
-        _has(_SUPPLIER, claim) and _has(_SUPPLIER, excerpt)
+    return not mentions_supplier(question) or (
+        mentions_supplier(claim) and mentions_supplier(excerpt)
     )
 
 
