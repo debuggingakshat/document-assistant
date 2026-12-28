@@ -95,7 +95,7 @@ _GEO = (
 _TIME = r"(?:FY\s*)?20\d\d|next year|next quarter|thereafter|(?:within|over) (?:the next )?(?:\d+|one|two|three|five) years?"
 _SUPPLIER = (
     r"suppliers?|third[ -]party manufactur\w*|contract manufactur\w*|foundries|"
-    r"foundry partners?|outsourc\w*|single[ -]source dependenc(?:y|ies)|"
+    r"foundry partners?|outsourc\w*|single[ -]source (?:dependenc(?:y|ies)|components?)|"
     r"components? from (?:a )?(?:single or limited|single|limited) sources?"
 )
 

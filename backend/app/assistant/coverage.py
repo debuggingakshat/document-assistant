@@ -15,6 +15,7 @@ from app.assistant.analysis_coverage import (
 )
 from app.assistant.measure_coverage import PERIOD, measure_gaps
 from app.assistant.schemas import CitationItem, GroundedAnswer
+from app.assistant.temporal import paired_warning, wording_change
 from app.financial_rows import BREAKDOWNS
 from app.issuers import (
     CLAIM_BREAK,
@@ -229,9 +230,18 @@ def _comparison_parts(text: str, labels: set[str]) -> Iterator[tuple[str, bool, 
 
 def _is_trend(part: str) -> bool:
     return bool(
-        _LANGUAGE.search(part)
-        and _CHANGE.search(part)
-        and not re.search(r"\b(?:whether|unclear|cannot|inconclusive)\b", part, re.IGNORECASE)
+        (_LANGUAGE.search(part) or re.search(r"\bdisclosures?\b", part, re.IGNORECASE))
+        and (
+            _CHANGE.search(part)
+            or re.search(
+                r"\b(?:similarly urgent|comparable in urgency|similar in urgency|equally urgent|newly introduced|first introduced|was removed)\b",
+                part,
+                re.IGNORECASE,
+            )
+        )
+        and not re.search(
+            r"\b(?:whether|unclear|cannot|inconclusive)\b", part, re.IGNORECASE
+        )
     )
 
 
@@ -245,6 +255,44 @@ def _supports_trend(part: str, citations: list[CitationItem]) -> bool:
     return len(years) >= 2 and {int(y) for y in PERIOD.findall(part)} <= years
 
 
+def _disclosure_supported(
+    plain: str, named: set[str], local: list[CitationItem]
+) -> bool:
+    if re.search(
+        r"\b(?:risk[- ]factors?|warnings?|disclosures?|language|wording)\b",
+        plain,
+        re.IGNORECASE,
+    ) and re.search(
+        r"\b(?:added|removed|newly|introduced|eliminated|changed|expanded|narrowed|broadened)\b",
+        plain,
+        re.IGNORECASE,
+    ):
+        # A direct filing statement may itself describe a change.
+        plain = re.sub(_LABEL, "", plain)
+        if any(plain.strip(" .") == c.snippet.strip(" .") for c in local):
+            return True
+        if not local or re.search(
+            r"\b(?:removed|eliminated|first|newly|introduced)\b", plain, re.IGNORECASE
+        ):
+            return False
+        for issuer in named or {c.ticker for c in local}:
+            pair = [c for c in local if c.ticker == issuer]
+            if not _supports_trend(plain, pair):
+                return False
+            pair.sort(key=lambda c: c.fiscal_year)
+            kind = wording_change(pair[0].snippet, pair[-1].snippet)
+            if kind in {"insufficient", "identical"}:
+                return False
+            if (
+                re.search(r"\b(?:expanded|broadened|added)\b", plain, re.IGNORECASE)
+                and kind != "expanded"
+            ):
+                return False
+            if "narrowed" in plain.lower() and kind != "narrowed":
+                return False
+    return True
+
+
 def supported_trends(answer: GroundedAnswer, question: str = "") -> GroundedAnswer:
     """Drop unsupported urgency conclusions without borrowing nearby references."""
     from app.grounding.evidence import inline_markers
@@ -253,17 +301,28 @@ def supported_trends(answer: GroundedAnswer, question: str = "") -> GroundedAnsw
 
     def supported(line: str) -> bool:
         for part, unanswered, named in _comparison_parts(line, set(sources)):
-            if unanswered or not _is_trend(_comparison_text(part)):
+            plain = _comparison_text(part)
+            if unanswered:
+                continue
+            if not _is_trend(plain):
+                local = [sources[k] for k in inline_markers(part) & sources.keys()]
+                if not _disclosure_supported(plain, named, local):
+                    return False
                 continue
             # Other supported topics can remain visible but cannot satisfy supplier coverage.
-            supplier_claim = mentions_supplier(question) and mentions_supplier(_comparison_text(part))
+            supplier_claim = mentions_supplier(question) and mentions_supplier(
+                _comparison_text(part)
+            )
             evidence: dict[str, list[CitationItem]] = {}
             for label in inline_markers(part) & sources.keys():
                 source = sources[label]
-                if not supplier_claim or mentions_supplier(_comparison_text(source.snippet)):
+                if not supplier_claim or mentions_supplier(
+                    _comparison_text(source.snippet)
+                ):
                     evidence.setdefault(source.ticker.upper(), []).append(source)
             if not evidence or any(
                 not _supports_trend(part, evidence.get(issuer, []))
+                or not paired_warning(_comparison_text(part), evidence.get(issuer, []))
                 for issuer in named or evidence.keys()
             ):
                 return False
@@ -283,13 +342,19 @@ def supported_trends(answer: GroundedAnswer, question: str = "") -> GroundedAnsw
                 kept.append(" ".join(valid))
     if not changed:
         return answer
-    text = "\n".join(kept).strip() or "I cannot verify the change in urgency from the retrieved passages."
+    text = "\n".join(kept).strip() or (
+        "I cannot verify the change in urgency from the retrieved passages."
+        if asks_about_urgency(question) or not question
+        else "I cannot verify the change in disclosure from the retrieved passages."
+    )
     used = inline_markers(text)
-    return answer.model_copy(update={
-        "answer": text,
-        "citations": [c for label, c in sources.items() if label in used],
-        "has_sufficient_evidence": False,
-    })
+    return answer.model_copy(
+        update={
+            "answer": text,
+            "citations": [c for label, c in sources.items() if label in used],
+            "has_sufficient_evidence": False,
+        }
+    )
 
 
 def comparison_gaps(

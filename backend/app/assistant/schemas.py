@@ -55,7 +55,7 @@ class Claim(BaseModel):
         description="One sentence or Markdown row without citation markers.",
     )
     citation_ids: list[CitationId] = Field(
-        description="Supporting citation_id values in display order. Use [] for uncited text.",
+        description="Supporting integer excerpt keys or table_id values in display order. Use [] for uncited text.",
     )
 
     @field_validator("text")
@@ -104,7 +104,7 @@ class AnswerDraft(_AnswerMetadata):
     )
     citations: list[DraftCitation] = Field(
         default_factory=list,
-        description="Define each ID used in answer[].citation_ids exactly once. Omit all other sources.",
+        description="Leave empty when using the supplied integer excerpt or table IDs.",
     )
 
 

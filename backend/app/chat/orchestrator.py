@@ -651,6 +651,10 @@ def _prepare_answer(
 
     # A failed correction must not erase an earlier independently grounded subset.
     partial = deps.verified_partial
+    if is_filing_query and val_result.failure_reason in {"figure","cause"} and partial is None:
+        from app.grounding.recovery import recover_claims
+
+        partial = recover_claims(grounded_answer, deps.all_retrieved_passages, validator, deps.question)
     if (
         is_filing_query and not val_result.is_valid
         and isinstance(partial, GroundedAnswer) and partial is not grounded_answer
@@ -667,7 +671,9 @@ def _prepare_answer(
     grounded_answer = _publishable_answer(grounded_answer, val_result)
 
     if is_filing_query and val_result.is_valid:
-        if asks_about_urgency(deps.question):
+        if asks_about_urgency(deps.question) or re.search(
+            r"\b(?:risk[- ]factor|warnings?|disclosures?|wording)\b", deps.question, re.IGNORECASE
+        ):
             filtered = supported_trends(grounded_answer, deps.question)
             if filtered is not grounded_answer:
                 val_result = validator.validate(

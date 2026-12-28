@@ -22,6 +22,7 @@ from app.assistant.coverage import (
 from app.assistant.instructions import get_system_instructions
 from app.assistant.model import get_llm_model
 from app.assistant.schemas import AnswerDraft, CitationItem, Claim, GroundedAnswer
+from app.assistant.source_ids import STRIDE, bind_sources, calculation_menu
 from app.grounding.dated_rows import dated_rows
 from app.issuers import QUOTE_BREAK, asks_for_full_group
 from app.logging import get_logger
@@ -64,19 +65,23 @@ class DocumentAgentDeps:
 
     def search_result(self, passages: Sequence[RetrievedPassage]) -> str:
         """Return and register only whole records new to this turn."""
+        start = len(self.all_retrieved_passages)
         known = {p.chunk_id for p in self.all_retrieved_passages}
         records = []
         remaining = MAX_SEARCH_CHARS
         for passage in passages:
             if passage.chunk_id in known:
                 continue
-            record = _source_record(passage)
+            record = _source_record(passage, len(self.all_retrieved_passages)+1)
             if len(record) > remaining:
                 continue
             records.append(record)
             remaining -= len(record) + 1
             known.add(passage.chunk_id)
             self.all_retrieved_passages.append(passage)
+        menu = calculation_menu(self.all_retrieved_passages, self.question, start, min(3500, remaining))
+        if menu:
+            records.append(menu)
         return "\n".join(records) or "No new excerpts available. Use the existing evidence."
 
 
@@ -190,6 +195,7 @@ def _complete_extract(
 
 def _resolve_draft(draft: AnswerDraft, deps: DocumentAgentDeps) -> GroundedAnswer:
     """Convert the model's integer references before any grounding checks."""
+    draft = bind_sources(draft, deps.all_retrieved_passages, _excerpts)
     passages = {p.chunk_id: p for p in deps.all_retrieved_passages}
     used = {i for claim in draft.answer for i in claim.citation_ids}
     defined = {item.citation_id for item in draft.citations}
@@ -242,8 +248,14 @@ def submit_answer(
     return _resolve_draft(draft, ctx.deps)
 
 
-def _source_record(passage: RetrievedPassage) -> str:
+def _source_record(passage: RetrievedPassage, position: int = 1) -> str:
     """Keep filing text and source metadata inside a single quoted record."""
+    excerpts = _excerpts(passage.text)
+    if passage.is_table:
+        # Strip column padding only in the prompt. Source resolution uses the original bytes.
+        excerpts = {
+            key: re.sub(r" {2,}", " ", value) for key, value in excerpts.items()
+        }
     return json.dumps(
         {
             "chunk_id": str(passage.chunk_id),
@@ -251,9 +263,16 @@ def _source_record(passage: RetrievedPassage) -> str:
             "ticker": passage.ticker,
             "fiscal_year": passage.fiscal_year,
             "is_table": passage.is_table,
-            "excerpts": _excerpts(passage.text),
+            "excerpts": excerpts,
+            "source_ids": {
+                key: position * STRIDE + i
+                for i, key in enumerate(excerpts, 1)
+                if i < STRIDE
+            },
+            **({"table_id": position * STRIDE} if passage.is_table else {}),
         },
         ensure_ascii=False,
+        separators=(",", ":"),
     )
 
 
@@ -268,7 +287,14 @@ async def _attach_data(
             + json.dumps(ctx.deps.conversation_history, ensure_ascii=False)
         )
     if ctx.deps.can_research:
-        data.extend(_source_record(p) for p in ctx.deps.all_retrieved_passages)
+        seen = set()
+        for i, passage in enumerate(ctx.deps.all_retrieved_passages, 1):
+            if passage.chunk_id not in seen:
+                data.append(_source_record(passage, i))
+                seen.add(passage.chunk_id)
+        menu = calculation_menu(ctx.deps.all_retrieved_passages, ctx.deps.question)
+        if menu:
+            data.append(menu)
     if not data:
         return messages
 
@@ -329,6 +355,15 @@ def create_document_agent(
         result = GroundingValidator().validate(
             draft, deps.all_retrieved_passages, requires_evidence=True, phase="draft",
         )
+        if not result.is_valid:
+            get_logger(__name__).info(
+                "draft_review", reason=result.failure_reason,
+                claims=len(draft.answer.splitlines()), sources=len(draft.citations),
+                years=sorted({c.fiscal_year for c in result.verified_citations}),
+                markers=[c.citation_label for c in result.verified_citations[:12]],
+                measures=[name for name in ("revenue","margin","sales","income","expenditures","commitments")
+                          if name in draft.answer.lower()],
+            )
         # The single retry must address coverage even when a quote also failed.
         if result.is_valid and not result.verified_citations:
             return draft
@@ -398,6 +433,12 @@ def create_document_agent(
             deps.stage = "correction"
             deps.correction_prompt = comparison
             raise ModelRetry(comparison)
+        from app.grounding.recovery import recover_claims
+
+        if result.failure_reason in {"figure", "cause"}:
+            subset = recover_claims(draft, deps.all_retrieved_passages, GroundingValidator(), deps.question)
+            if subset:
+                deps.verified_partial = subset
         # Only include fixed validation messages, never model-supplied ticker or label text.
         reasons = dict.fromkeys(
             error
@@ -417,8 +458,23 @@ def create_document_agent(
         feedback = " ".join([*result.correction_hints, *reasons]) or "Match each ID to a verified citation item."
         # Grounding diagnostics use the published format. Keep it out of model examples.
         feedback = re.sub(r"\[\^([0-9]+)\]", r"ID \1", feedback)
+        # Validation references display labels. Return source keys alongside them for correction.
+        refs = []
+        for c in draft.citations[:16]:
+            for i, p in enumerate(deps.all_retrieved_passages, 1):
+                if c.chunk_id != p.chunk_id:
+                    continue
+                if p.is_table and c.snippet == p.text:
+                    refs.append(f"ID {c.citation_label[2:-1]} = {i * STRIDE}")
+                else:
+                    for j, excerpt in enumerate(_excerpts(p.text).values(), 1):
+                        if c.snippet == excerpt:
+                            refs.append(f"ID {c.citation_label[2:-1]} = {i * STRIDE + j}")
+                            break
+        if refs:
+            feedback += " Source keys for these display IDs are " + ", ".join(refs) + "."
         deps.restart_guidance = (
-            "Choose an @N excerpt key from the cited chunk or copy one continuous verbatim excerpt. "
+            "Choose a continuous verbatim excerpt using its @N source_ids integer or table_id for a whole table. Leave citations empty. "
             "Keep one issuer per sentence with its matching citation IDs. Omit unsupported introductions. "
             "If evidence is incomplete, set has_sufficient_evidence=false. Do not present correlation as proof of causation. "
             "Return just the requested facts, with integer citation_ids on each claim. "
@@ -430,8 +486,8 @@ def create_document_agent(
         if result.failure_reason == "figure" and "mix" in deps.question.lower():
             deps.restart_guidance += (
                 "For a product share, use one complete product net sales table per year. "
-                "Divide the product amount by that year's total net sales and round to one "
-                "decimal place. Keep each product and year in its own cited claim. "
+                "Copy the verified Calculated share if supplied. Otherwise omit the "
+                "unsupported share. Keep each product and year in its own cited claim. "
             )
         if result.citation_failures.keys() & {"empty_excerpt", "excerpt_not_found"}:
             deps.restart_guidance = (
@@ -463,13 +519,24 @@ def create_document_agent(
             # A fresh run sees the passages but cannot resolve draft-local markers.
             sections.append(ctx.deps.restart_guidance or ctx.deps.correction_prompt)
 
+        if ctx.deps.can_research:
+            sections.append(
+                "Use only the integers listed in source_ids (matching @N) or table_id as citation_ids. "
+                "Leave citations empty. Use short, independent sentences. For numerical comparisons "
+                "copy applicable Calculated objects verbatim with all listed IDs. Never invent a calculation. "
+                "For other tables use the complete table_id and copy one dated row with its pipes. "
+                "Retain signs and scales. Do not treat commitments as expenditure. "
+                "Quote a complete source sentence for any causal attribution. If causation is unproven, "
+                "cite the relevant facts then state separately what the retrieved passages do not establish. "
+                "For risk changes, pair years for the same issuer and same risk. Silence in excerpts cannot prove removal."
+            )
         if asks_about_urgency(ctx.deps.question):
             sections.append(
                 "Compare the same supplier risk in both excerpts. Do not describe a risk as new "
                 "just because one excerpt omits it. Leave unsupported changes unresolved. "
                 "Reuse the two source IDs from each issuer's dated claims on its conclusion. "
-                "For example, if the earlier claim uses [2] and the later uses [5], "
-                "the comparison uses citation_ids [2, 5]. Do not redefine those sources."
+                "For example, if the earlier claim uses [10002] and the later uses [20005], "
+                "the comparison uses citation_ids [10002, 20005]. Do not redefine those sources."
             )
         if not ctx.deps.can_research:
             sections.append(
