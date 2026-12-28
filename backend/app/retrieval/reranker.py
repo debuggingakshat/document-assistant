@@ -10,6 +10,8 @@ from app.retrieval.expansion import (
     research_staffing,
     sales_contributor,
 )
+from app.retrieval.financial_rows import eligible_row
+from app.retrieval.joint_measures import joint_measures
 from app.retrieval.models import FusedChunk, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -60,7 +62,7 @@ def _requested_rows(query: str, text: str) -> list[str]:
     ]
 
 
-def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
+def _base_evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     text = chunk.chunk_text.lower()
     staffing = research_staffing(query)
     query = query.lower()
@@ -159,6 +161,21 @@ def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
     ):
         bonus += 0.12
     return bonus + (0.18 if labels else 0)
+
+
+_ROW_FLOOR = 0.50
+_JOINT_BONUS = 0.12
+
+
+def _evidence_bonus(query: str, chunk: RetrievedChunk) -> float:
+    bonus = _base_evidence_bonus(query, chunk)
+    # The row and base signals can refer to the same evidence. Only the
+    # presence of a second requested measure earns an additive bonus.
+    if bonus < _ROW_FLOOR and eligible_row(query, chunk):
+        bonus = _ROW_FLOOR
+    if joint_measures(query, chunk):
+        bonus += _JOINT_BONUS
+    return bonus
 
 
 class FinancialCrossEncoderReranker:
