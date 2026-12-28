@@ -10,7 +10,7 @@
 
 An analyst checking a revenue figure needs the right company, fiscal year and table column. Ask a question in plain English, then open a citation to see the filing excerpt and its surrounding context.
 
-**[Open the demo](https://document-assistant-black.vercel.app)** · [Run locally](#run-locally) · [Evaluation](#evaluation) · [Sharing](#sharing-and-privacy) · [License](#license)
+**[Open the demo](https://document-assistant-black.vercel.app)** · [Known limitations](#known-limitations) · [Run locally](#run-locally) · [Evaluation](#evaluation) · [Sharing](#sharing-and-privacy) · [License](#license)
 
 [![CI on main](https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml)
 
@@ -25,6 +25,14 @@ Sign in with email to start a research thread. The Render backend may take time 
 Open the citation and compare it with **Products and Services Performance** in [Apple’s FY2024 Form 10-K](https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm). In the iPhone row, the 2024 column shows **201,183 million USD** (201.183 billion USD). The adjacent 200,583 million USD belongs to 2023. The table heading supplies the units.
 
 This is a source check you can repeat. Generated wording and citation order can vary.
+
+## Known limitations
+
+**Development is frozen.** The demo did not meet the [client brief](docs/client-brief.md) acceptance criteria. Use it to locate filing excerpts and verify important claims against the original 10-K.
+
+- **Comparisons can be incomplete.** A company-wide risk disclosure may say little about a specific business segment. The coverage check can also flag a comparison as missing even when the answer discusses it.
+- **Figures can be withheld.** The assistant may reject a calculation if it cannot verify the inputs against the cited table. Check the fiscal year, units and column headings before using a figure.
+- **Live answers depend on Gemini.** Provider errors, unexpected model responses and timeouts can interrupt a question. For a narrower check, ask about one company, metric and fiscal year at a time.
 
 ## Sharing and privacy
 
@@ -111,6 +119,14 @@ pnpm dev
 
 ## Evaluation
 
+### Final production check
+
+On 28 December 2026, each of the ten client questions ran once in a separate thread on [revision 99a2839](https://github.com/debuggingakshat/document-assistant/commit/99a2839). **0 of 10 met the full acceptance criteria.** Two answers were partial, one was withheld during figure validation, and seven requests failed. Those failures included five provider errors, one timeout and one unexpected model response.
+
+All 15 cited excerpts matched their source text. That check alone cannot establish whether the excerpts support every conclusion. This single run describes the ten client questions and cannot predict the success rate for other queries.
+
+### Historical retrieval benchmarks
+
 The historical runs below used the same index of 2,793 embedded chunks. Each question started a new conversation without supplied company or year filters. A hit requires the labeled evidence in a single ranked passage from the correct filing. MRR@5 averages the reciprocal of the first matching rank, counting misses as zero.
 
 | Question set | Revision | First result | Top three | Top five | MRR@5 |
@@ -118,7 +134,7 @@ The historical runs below used the same index of 2,793 embedded chunks. Each que
 | [Development](backend/scripts/benchmark_labels.py) | [96034ba](https://github.com/debuggingakshat/document-assistant/commit/96034ba) | 8/15 | 13/15 | 14/15 | 0.713 |
 | [Held out](backend/scripts/benchmark_holdout.py) | [17bdc0f](https://github.com/debuggingakshat/document-assistant/commit/17bdc0f) | 4/6 | 5/6 | 5/6 | 0.750 |
 
-The development set missed Amazon property purchases in the top five. The held-out retrieval completed, but a provider error stopped answer collection after one response. **Answer accuracy remains unscored.** These small samples describe earlier revisions. Check important figures, units and dates against the filing.
+The development set missed Amazon property purchases in the top five. The held-out retrieval completed, but a provider error stopped answer collection after one response. **Answer accuracy for that held-out run remains unscored.** These small samples describe earlier revisions. Check important figures, units and dates against the filing.
 
 <details>
 <summary>Reproduce the benchmark and review answers</summary>
