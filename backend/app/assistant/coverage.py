@@ -54,7 +54,7 @@ _DISCLOSURES = {
         "AI infrastructure": r"(?:AI|artificial intelligence) (?:cloud )?infrastructure|"
         r"(?:cloud )?infrastructure for (?:AI|artificial intelligence)(?: workloads)?",
         "cloud capacity": r"(?:cloud|data[ -]?center|server) capacity|capacity constraints?|"
-        r"data[ -]?centers? (?:depend|rely) on (?:the )?availability of "
+        r"data[ -]?centers?(?: operations)? (?:depend|rely) on (?:(?:the )?availability of )?"
         r"[^.!?]{0,120}(?:energy|power|servers?|land)",
     },
 }
@@ -98,7 +98,7 @@ def _breakdown_topics(question: str, issuer: str) -> dict[str, re.Pattern[str]]:
     return _requested_topics(question, BREAKDOWNS.get(issuer, {}))
 
 
-_LANGUAGE = re.compile(r"\b(?:wording|language|tone|warnings?)\b", re.IGNORECASE)
+_LANGUAGE = re.compile(r"\b(?:wording|language|tone|warnings?|risk[ -]factor disclosures?)\b", re.IGNORECASE)
 _CHANGE = re.compile(
     r"\b(?:more urgent|less urgent|stronger|weaker|strengthened|softened|"
     r"intensified|heightened|escalated|unchanged|remained (?:similar|consistent|stable)|"
@@ -236,7 +236,7 @@ def _is_trend(part: str) -> bool:
 
 def _supports_trend(part: str, citations: list[CitationItem]) -> bool:
     # Two filing dates alone cannot establish that a warning was repeated.
-    if re.search(r"\b(?:unchanged|no change)\b", part, re.IGNORECASE):
+    if re.search(r"\b(?:unchanged|no change)\b(?! in urgency\b)", part, re.IGNORECASE):
         quotes = {" ".join(c.snippet.split()) for c in citations}
         if len(quotes) != 1 or "" in quotes:
             return False

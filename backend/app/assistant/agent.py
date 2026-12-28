@@ -4,7 +4,6 @@ import asyncio
 import json
 import re
 import time
-import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Annotated
@@ -32,6 +31,8 @@ from app.retrieval.retriever import Retriever
 TURN_REQUEST_LIMIT = 8
 TURN_TOOL_LIMIT = 6
 MAX_FOLLOWUP_SEARCHES = 2
+MAX_SEARCH_CHARS = 12_000
+MAX_OUTPUT_TOKENS = 16_384
 
 
 @dataclass
@@ -50,6 +51,7 @@ class DocumentAgentDeps:
     restart_guidance: str = ""
     question: str = ""
     followup_searches: int = 0
+    search_closed: bool = False
     intent: str = "sec_filing_rag"
 
     @property
@@ -60,13 +62,33 @@ class DocumentAgentDeps:
         if self.initial_passages and not self.all_retrieved_passages:
             self.all_retrieved_passages = list(self.initial_passages)
 
-    def register_passages(self, passages: Sequence[RetrievedPassage]) -> None:
-        """Register newly retrieved passages into the dependency tracking store."""
-        existing_ids = {p.chunk_id for p in self.all_retrieved_passages}
-        for p in passages:
-            if p.chunk_id not in existing_ids:
-                self.all_retrieved_passages.append(p)
-                existing_ids.add(p.chunk_id)
+    def search_result(self, passages: Sequence[RetrievedPassage]) -> str:
+        """Return and register only whole records new to this turn."""
+        known = {p.chunk_id for p in self.all_retrieved_passages}
+        records = []
+        remaining = MAX_SEARCH_CHARS
+        for passage in passages:
+            if passage.chunk_id in known:
+                continue
+            record = _source_record(passage)
+            if len(record) > remaining:
+                continue
+            records.append(record)
+            remaining -= len(record) + 1
+            known.add(passage.chunk_id)
+            self.all_retrieved_passages.append(passage)
+        return "\n".join(records) or "No new excerpts available. Use the existing evidence."
+
+
+def _room_for_search(ctx: RunContext[DocumentAgentDeps]) -> bool:
+    # Estimate one more prompt from reported usage. Keep room for generation
+    # and the next search result without making a token-count request.
+    limit = ctx.usage_limits.total_tokens_limit if ctx.usage_limits else None
+    average = ctx.usage.input_tokens // max(1, ctx.usage.requests)
+    reserve = average + MAX_OUTPUT_TOKENS + MAX_SEARCH_CHARS // 3
+    if limit is not None and ctx.usage.total_tokens + reserve > limit:
+        ctx.deps.search_closed = True
+    return not ctx.deps.search_closed
 
 
 def _excerpt_offsets(text: str) -> dict[str, tuple[int, int]]:
@@ -100,6 +122,12 @@ def _complete_extract(
     """Restore only verbatim, uniquely located extracts, before normal validation."""
     text = claim.text.strip()
     source = passage.text
+    # Restore the filing's exact causal sentence only when the connector
+    # is the sole difference. Publication still verifies the full sentence.
+    if not passage.is_table and text.count(" due to ") == 1:
+        original = text.replace(" due to ", " driven by the impact of ")
+        if original in citation.snippet and source.count(original) == 1:
+            return claim.model_copy(update={"text": original})
     if text not in citation.snippet or source.count(text) != 1:
         return claim
     if (
@@ -275,7 +303,7 @@ def create_document_agent(
 
     agent: Agent[DocumentAgentDeps, GroundedAnswer] = Agent(
         model=active_model,
-        model_settings={"max_tokens": 16_384},
+        model_settings={"max_tokens": MAX_OUTPUT_TOKENS},
         deps_type=DocumentAgentDeps,
         capabilities=[ProcessHistory(_attach_data)],
         output_type=submit_answer,
@@ -340,6 +368,7 @@ def create_document_agent(
                 )
             deps.correction_search = (
                 result.is_valid
+                and _room_for_search(ctx)
                 and deps.followup_searches < MAX_FOLLOWUP_SEARCHES
                 and ctx.usage.requests < TURN_REQUEST_LIMIT - 2
                 and ctx.usage.tool_calls < TURN_TOOL_LIMIT
@@ -445,6 +474,7 @@ def create_document_agent(
         # Reserve synthesis and one correction request even across provider failover.
         if (
             not ctx.deps.can_research
+            or not _room_for_search(ctx)
             or (ctx.deps.correction_prompt and (
                 not ctx.deps.correction_search or tool.name != "search_filings"
             ))
@@ -498,28 +528,6 @@ def create_document_agent(
             )
 
         ctx.deps.stage = "correction" if ctx.deps.correction_prompt else "synthesis"
-        ctx.deps.register_passages(passages)
-
-        if not passages:
-            return "No matching passages found."
-
-        return "\n".join(_source_record(p) for p in passages)
-
-    @agent.tool(prepare=prepare_research)
-    async def read_chunk(
-        ctx: RunContext[DocumentAgentDeps],
-        chunk_id: Annotated[str, Field(max_length=36)],
-    ) -> str:
-        """Retrieve full text and details for a specific chunk ID."""
-        try:
-            target_uuid = uuid.UUID(chunk_id)
-        except ValueError:
-            return f"Invalid chunk ID format: {chunk_id}"
-
-        for p in ctx.deps.all_retrieved_passages:
-            if p.chunk_id == target_uuid:
-                return _source_record(p)
-
-        return f"Chunk ID {chunk_id} not found in retrieved session context."
+        return ctx.deps.search_result(passages)
 
     return agent

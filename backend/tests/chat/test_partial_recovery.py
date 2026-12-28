@@ -128,3 +128,83 @@ async def test_recovery_never_uses_invalid_or_uncited_draft(invalid):
 
     await create_document_agent(model=FunctionModel(reply)).run(QUESTION, deps=deps)
     assert deps.verified_partial is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [503, 429, 403, 400, None])
+async def test_correction_failure_preserves_only_safe_results(status, monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+    from pydantic_ai.usage import RequestUsage
+
+    apple = source("Apple reported capital expenditures and purchase commitments.")
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[apple])
+    build = Mock()
+    monkeypatch.setattr(chat, "create_document_agent", build)
+    calls = []
+
+    def reply(messages, info):
+        calls.append(1)
+        if deps.correction_prompt and status:
+            raise ModelHTTPError(status, "mock", {})
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, draft([apple]))],
+            usage=RequestUsage(input_tokens=40_000 if len(calls) == 1 else 60_001),
+        )
+
+    run = chat._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), QUESTION, deps
+    )
+    if status in (403, 400):
+        with pytest.raises(ModelHTTPError):
+            await run
+    else:
+        result, model = await run
+        answer, check, _ = chat._prepare_answer(
+            result.output, GroundingValidator(), deps, True, model, None
+        )
+        assert check.is_valid and not answer.has_sufficient_evidence
+        assert "Partial coverage" in answer.answer
+        assert answer.citations[0].chunk_id == apple.chunk_id
+    assert len(calls) == 2
+    build.assert_not_called()
+
+
+def test_followup_keeps_whole_new_records_only():
+    apple = source("Original passage")
+    other = source("New filing evidence")
+    oversized = source("risk " * 5000)
+    deps = DocumentAgentDeps(retriever=Mock(), initial_passages=[apple])
+    text = deps.search_result([apple, oversized, other, other])
+    assert "Original passage" not in text and "risk " not in text
+    assert text.count("New filing evidence") == 1
+    assert deps.all_retrieved_passages == [apple, other]
+    assert "New filing evidence" not in deps.search_result([other])
+
+
+@pytest.mark.anyio
+async def test_high_usage_reserves_the_final_request_for_synthesis():
+    from pydantic_ai.usage import RequestUsage
+
+    apple = source("Apple reported capital expenditures and purchase commitments.")
+    retrieval = Mock()
+    retrieval.retrieve.return_value = [apple]
+    deps = DocumentAgentDeps(retriever=retrieval, initial_passages=[apple])
+    offered = []
+
+    def reply(messages, info):
+        offered.append({t.name for t in info.function_tools})
+        if len(offered) == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("search_filings", {"query": "commitments"})],
+                usage=RequestUsage(input_tokens=45_000),
+            )
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, draft([apple]))]
+        )
+
+    await chat._run_agent_with_failover(
+        create_document_agent(model=FunctionModel(reply)), QUESTION, deps
+    )
+    assert offered[0] == {"search_filings"}
+    assert not any(offered[1:])
+    retrieval.retrieve.assert_called_once()

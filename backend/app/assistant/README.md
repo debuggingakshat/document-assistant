@@ -7,7 +7,7 @@ The [orchestrator](../chat/orchestrator.py) routes each turn before generation. 
 [DocumentAgentDeps](agent.py) tracks the initial results, additional passages, conversation context and correction instructions for one turn. Only direct and inherited filing routes enable research. The agent receives each selected chunk's text and identity. Viewer context remains separate.
 
 - `search_filings` invokes the [retriever](../retrieval/README.md) and registers additional results. At most two follow-up searches are available, subject to the remaining request and tool budgets.
-- `read_chunk` accepts an ID from the passages already registered for this turn.
+  Each search adds up to 12,000 characters of whole records, skipping IDs already in context. The tool is withheld when reported usage plus an average prompt, 4,000 estimated search tokens and a 16,384-token output allowance would exceed the turn budget. This estimate cannot guarantee the final token count.
 - The model returns an [AnswerDraft](schemas.py) with ordered claims and integer citation IDs. The backend builds a GroundedAnswer with inline markers and matching citation labels. An output check can request corrections before the [final publication check](../grounding/README.md).
 
 ## Limits and retries
@@ -16,7 +16,7 @@ The [Gemini factory](model.py) resolves a configured model alias. Both answer at
 
 A first HTTP 429 can retry the same model once when the provider specifies a wait of zero to five seconds. HTTP 404, 500, 502, 503, 504 and transport timeouts can trigger one replacement model using the last configured key. A stalled primary gets 40 seconds when a replacement is available. The replacement gets only the time remaining in the original deadline. Long provider cooldowns stop the turn.
 
-A grounded draft with recognized gaps gets one correction even when already marked partial. A missing source can use one remaining search. On timeout during correction, the saved draft returns through publication validation as partial. Retrieval, follow-up search, attempt and overall agent logs record elapsed time without prompts. Agent totals include reported usage and remaining time.
+A grounded draft with recognized gaps gets one correction even when already marked partial. A missing source can use one remaining search. On timeout, transport failure, HTTP 429 or 5xx, or usage exhaustion during correction, the saved draft returns through publication validation as partial. Retrieval, follow-up search, attempt and overall agent logs record elapsed time without prompts. Agent totals include reported usage and remaining time.
 
 Each generation requests at most 16,384 output tokens. The answer agent checks a cumulative limit of 100,000 reported input and output tokens across tool calls, corrections and fallback. It checks usage after responses to avoid additional token-count API calls. A response can cross the limit before the agent stops. Failed calls can have unknown token costs. [Offline simulations](../../tests/chat/test_gemini_reliability.py) use synthetic usage metadata.
 
@@ -41,7 +41,7 @@ The API sends UTF-8 `text/plain` with `x-vercel-ai-data-stream: v1`. Each record
 
 | File | Purpose |
 | :--- | :--- |
-| **[`agent.py`](agent.py)** | PydanticAI agent definition, dynamic prompt injection, and tool functions (`search_filings`, `read_chunk`). |
+| **[`agent.py`](agent.py)** | PydanticAI agent definition, dynamic prompt injection, and the `search_filings` tool. |
 | **[`instructions.md`](instructions.md)** | Core compliance prompt enforcing strict grounding, refusal directives, and citation guidelines. |
 | **[`instructions.py`](instructions.py)** | Cached system instructions loader with LRU caching. |
 | **[`model.py`](model.py)** | Gemini model factory and legacy selection aliases. |

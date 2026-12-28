@@ -988,3 +988,29 @@ def test_capacity_synonyms_require_relevant_filing_language():
     assert all("AI infrastructure" not in gap for gap in gaps)
     answer.citations[1].snippet = "We operate datacenters."
     assert "cloud capacity" in str(comparison_gaps(case.query, answer))
+
+
+def test_urgency_is_distinct_from_identical_wording():
+    _, answer = wording_fixture()
+    answer.citations[-1].snippet = "Reliance on suppliers could affect production."
+    answer.answer = (
+        "NVIDIA risk factor disclosures on suppliers remained unchanged in urgency [^3][^4]."
+    )
+    question = smoke.QUESTIONS[6].query
+    gaps = str(comparison_gaps(question, answer))
+    assert "NVDA" not in gaps and "AAPL" in gaps
+    answer.answer = answer.answer.replace(" in urgency", "")
+    assert "NVDA" in str(comparison_gaps(question, answer))
+
+
+def test_datacenter_operations_require_cited_dependencies():
+    _, answer = disclosure_fixture(4)
+    answer.answer = (
+        "Azure served enterprise customers [^1]. "
+        "Datacenter operations depend on predictable energy and servers [^2]."
+    )
+    answer.citations[1].snippet = "Our datacenters depend on the availability of energy and servers."
+    question = smoke.QUESTIONS[3].query
+    assert "FY2025" not in str(comparison_gaps(question, answer))
+    answer.citations[1].snippet = "Our datacenters serve businesses."
+    assert "FY2025" in str(comparison_gaps(question, answer))

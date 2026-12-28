@@ -11,7 +11,7 @@ from typing import Any
 
 from httpx import TimeoutException, TransportError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import AgentRunError, ModelHTTPError
+from pydantic_ai.exceptions import AgentRunError, ModelHTTPError, UsageLimitExceeded
 from pydantic_ai.usage import RunUsage, UsageLimits
 from supabase import Client
 
@@ -385,12 +385,17 @@ async def _run_agent_with_failover(
     try:
         async with asyncio.timeout(MODEL_DEADLINE):
             return await _attempt_models(agent, user_content, deps, model, usage, limits)
-    except (TimeoutError, TimeoutException):
-        logger.warning("agent_timeout", stage=deps.stage, requests=usage.requests)
+    except (TimeoutError, TransportError, UsageLimitExceeded, ModelHTTPError) as exc:
+        if isinstance(exc, ModelHTTPError) and not (
+            exc.status_code == 429 or 500 <= exc.status_code < 600
+        ):
+            raise
+        if isinstance(exc, (TimeoutError, TimeoutException)):
+            logger.warning("agent_timeout", stage=deps.stage, requests=usage.requests)
         # A correction must not discard a grounded first draft. Publication
         # still performs its independent validation before saving any text.
         if isinstance(deps.verified_partial, GroundedAnswer):
-            logger.warning("recovering_verified_partial", stage=deps.stage)
+            logger.warning("recovering_verified_partial", stage=deps.stage, reason=type(exc).__name__)
             return _LocalAnswer(deps.verified_partial), deps.attempt_model
         raise
     finally:
@@ -442,6 +447,8 @@ async def _attempt_models(
                 "model_request_failed", model=model, status=exc.status_code,
                 attempt=attempt + 1, requests=usage.requests, limit=TURN_REQUEST_LIMIT,
             )
+            if isinstance(deps.verified_partial, GroundedAnswer):
+                raise
             if attempt or usage.requests >= TURN_REQUEST_LIMIT:
                 raise
             if exc.status_code == 429:

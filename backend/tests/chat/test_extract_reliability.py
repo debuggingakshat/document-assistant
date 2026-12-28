@@ -201,3 +201,47 @@ def test_dash_percentage_cannot_replace_dated_value(position):
     cells[position] = "-%"
     table = "| Sales | 2024 | Change | 2023 | |---|---|---|---| | Books | " + " | ".join(cells) + " |"
     assert not dated_rows(table)
+
+
+@pytest.mark.parametrize(
+    "claim,valid",
+    [
+        ("iPhone accounted for 50.4% of total net sales in 2024.", True),
+        ("iPhone accounted for 50.3% of total net sales in 2024.", False),
+        ("iPhone accounted for 50.4% of total net sales in 2023.", False),
+        ("Services accounted for 50.4% of total net sales in 2024.", False),
+        ("iPhone net sales were $504 in 2024.", True),
+        ("iPhone net sales were $505 in 2024.", False),
+    ],
+)
+def test_reconciled_sales_column(claim, valid):
+    table = """| Description | 2024 | Change | 2023 |
+|---|---|---|---|
+| iPhone | $504 | 1% | $500 |
+| Mac | 100 | 0% | 100 |
+| iPad | 100 | 0% | 100 |
+| Wearables, Home and Accessories | 96 | -% | 100 |
+| Services (1) | 200 | 0% | 200 |
+| Total net sales | $1,000 | 0% | $1,000 |"""
+    _, result = _replay([("AAPL", table, claim, table)])
+    assert result.is_valid is valid
+    broken = table.replace("96 |", "95 |")
+    _, result = _replay([("AAPL", broken, claim, broken)])
+    assert not result.is_valid
+    duplicate = table + "\n| iPhone | $504 | 1% | $500 |"
+    _, result = _replay([("AAPL", duplicate, claim, duplicate)])
+    assert not result.is_valid
+
+
+def test_causal_connector_restores_only_exact_complete_quote():
+    text = "Microsoft Cloud margin fell to 69% driven by the impact of scaling infrastructure, offset by savings."
+    claim = text.replace("driven by the impact of", "due to")
+    answer, result = _replay([("MSFT", text, claim, text)], "Microsoft Cloud margins")
+    assert result.is_valid and text[:-1] in answer.answer
+    for unsafe in (
+        claim.split(",")[0] + ".",
+        claim.replace("fell", "rose"),
+        claim.replace("scaling infrastructure", "AI"),
+    ):
+        _, result = _replay([("MSFT", text, unsafe, text)], "Microsoft Cloud margins")
+        assert not result.is_valid

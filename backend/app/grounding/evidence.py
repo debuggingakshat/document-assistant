@@ -8,7 +8,7 @@ from itertools import pairwise
 
 from app.assistant.schemas import CitationItem, GroundedAnswer
 from app.financial_rows import compatible_subjects, matches_row
-from app.grounding.dated_rows import dated_rows
+from app.grounding.dated_rows import dated_rows, verified_product_sales
 from app.issuers import (
     CLAIM_BREAK,
     QUOTE_BREAK,
@@ -763,6 +763,10 @@ def _contexts(text: str) -> list[str]:
 
 
 def supports_figures(statement: str, quotes: list[str]) -> bool:
+    if len(quotes) == 1 and "|" in quotes[0]:
+        checked = verified_product_sales(statement, quotes[0])
+        if checked is not None:
+            return checked
     figures = _amounts(statement, claim=True)
     if not figures:
         return True

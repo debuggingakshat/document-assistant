@@ -81,3 +81,49 @@ def dated_rows(table: str) -> dict[str, str]:
         )
         rows[raw] = f"{prefix} — {amounts}"
     return rows
+
+
+_PRODUCT_SALES = re.compile(
+    r"(?:Apple(?:'s)? |AAPL )?(iPhone|Services|Mac|iPad|Wearables) "
+    r"(?:(?:accounted for|represented|was) (\d{1,3}(?:\.\d{1,2})?)% of (?:total )?net sales"
+    r"|net sales (?:were|was) \$([\d,]+)) in (?:FY)?(20\d\d)\s*\.?",
+    re.IGNORECASE,
+)
+
+
+def verified_product_sales(statement: str, table: str) -> bool | None:
+    """Check a product share against one complete, reconciled net sales column."""
+    claim = _PRODUCT_SALES.fullmatch(statement.strip())
+    if not claim:
+        return None
+    product, percent, reported, year = claim.groups()
+    # Reject extra sections, repeated headings and skipped or duplicate rows.
+    # The complete table contains a header, divider, five products and a total.
+    if len(re.split(r"(?<=\|)\s+(?=\|)", table)) != 8:
+        return False
+    rows = dated_rows(table)
+    if len(rows) != 6:
+        return False
+    amounts = {}
+    for rendered in rows.values():
+        label, _, cells = rendered.partition(" — ")
+        label = re.sub(r" \(\d+\)$", "", label).lower()
+        if label == "wearables, home and accessories":
+            label = "wearables"
+        value = re.search(
+            rf"(?:^| · ){year}: \$?(\d{{1,3}}(?:,\d{{3}})+|\d{{1,16}})(?: · |$)", cells
+        )
+        if not value or label in amounts or len(value[1]) > 21:
+            return False
+        amounts[label] = int(value[1].replace(",", ""))
+    total = amounts.pop("total net sales", 0)
+    if set(amounts) != {"iphone", "mac", "ipad", "wearables", "services"}:
+        return False
+    if not total or total != sum(amounts.values()):
+        return False
+    amount = amounts[product.lower()]
+    if reported:
+        return reported in {str(amount), f"{amount:,}"}
+    # Round half up at the precision displayed by the answer.
+    scale = 10 ** len(percent.partition(".")[2])
+    return (200 * amount * scale + total) // (2 * total) == int(percent.replace(".", ""))
