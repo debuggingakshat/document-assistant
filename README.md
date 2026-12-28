@@ -10,9 +10,12 @@
 
 Ask a question about an annual report, compare disclosures across years and open each citation to inspect the underlying SEC filing.
 
-**[Open the demo](https://document-assistant-black.vercel.app)** · [Benchmarks](#evaluation) · [Walkthrough](#product-demonstration) · [Architecture](#system-architecture) · [Run locally](#run-locally) · [Documentation](#further-reading)
-
-[![CI on main](https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/debuggingakshat/document-assistant/actions/workflows/ci.yml)
+[![Open the demo](https://img.shields.io/badge/Open%20the%20demo-238636?style=flat)](https://document-assistant-black.vercel.app)
+[![Benchmarks](https://img.shields.io/badge/Benchmarks-0969DA?style=flat)](#evaluation)
+[![Walkthrough](https://img.shields.io/badge/Walkthrough-6E40C9?style=flat)](#product-demonstration)
+[![Architecture](https://img.shields.io/badge/Architecture-0E7490?style=flat)](#system-architecture)
+[![Run locally](https://img.shields.io/badge/Run%20locally-40566D?style=flat)](#run-locally)
+[![Documentation](https://img.shields.io/badge/Documentation-545D68?style=flat)](#further-reading)
 
 The [collection](data/filings.json) covers **25 Form 10-K filings** from Apple, Amazon, Alphabet, Microsoft and NVIDIA for fiscal years **2021–2025**. The repository includes a chat application and a separate offline search engine. They share a filing corpus and use different ranking pipelines.
 
@@ -20,7 +23,7 @@ The [collection](data/filings.json) covers **25 Form 10-K filings** from Apple, 
 
 ### Retrieval quality
 
-**Meridian found the required evidence in the first five results for 48 of 50 questions.** It ranked the evidence first 34 times, compared with 22 for BM25. These results measure [offline search](backend/scripts/filing_search.py). The hosted demo uses hybrid retrieval. Its answer quality is [evaluated separately](#end-to-end-answer-quality).
+**Meridian found the required evidence in the first five results for 48 of 50 questions.** It ranked the evidence first 34 times, compared with 22 for BM25. These results measure [offline search](backend/scripts/filing_search.py). The hosted demo uses hybrid retrieval. See [known limitations](#known-limitations) for answer quality.
 
 | Search method | Hit@1 | Hit@3 | Hit@5 | MRR@5 |
 | :--- | ---: | ---: | ---: | ---: |
@@ -56,19 +59,6 @@ Meridian missed Amazon’s International operating result and Microsoft’s chan
 | MiniLM-L6 cross-encoder | 21.173 s | 23.723 s | 781.75 MiB |
 
 BM25 was fastest. Meridian added about 7 ms per median search and used 26.55 MiB more peak memory. Each method ran one warm, serial pass on an Apple silicon Mac. Timings exclude startup, networking and generation. Memory includes the runtime and corpus. MiniLM-L6 scored every eligible passage on CPU. GPU inference or reranking a short candidate list would be a different experiment.
-
-### End-to-end answer quality
-
-Finding a passage is only the first step. A complete answer must address the question, identify the right company and period, and support material claims with citations.
-
-| Application check | Questions | Complete after review | Responses with citations |
-| :--- | ---: | ---: | ---: |
-| Hosted demo at [99a2839](https://github.com/debuggingakshat/document-assistant/commit/99a2839) | 10 | 0/10 | 2/10 |
-| Local reference · Phase 9.5 | 10 | 1/10 | 2/10 |
-| Experimental candidate · same questions | 10 | 0/10 | 6/10 |
-| Experimental candidate · held-out questions | 20 | 1/20 | 5/20 |
-
-The local runs used live Gemini and Supabase. All 55 published excerpts in the experimental run matched stored source text. Manual review rejected four of five automatic passes on the holdout, including a comparison that cited the wrong fiscal years. **The candidate was withheld from deployment.** The [answer evaluation report](docs/guides/answer-acceptance.md) explains the failures and scoring.
 
 ## Product demonstration
 
@@ -163,7 +153,7 @@ The experimental backend also tests deterministic calculations, application-assi
 ## Experimentation and evaluation
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["Freeze inputs"] --> B["Compare methods"]
     B --> C["Replay tests"]
     C --> D["Lock candidate"]
@@ -172,7 +162,7 @@ flowchart LR
     F -->|Fail| H["Reject"]
 ```
 
-A cached replay verified identical E6 rankings across 91 prompts and 2,759 candidate pairs. Two further heuristic variants failed to improve first hits. The Phase 10 candidate passed 2,509 offline backend tests but fell short in live answer review. These experiments use distinct question sets and measure different stages of the system.
+A cached replay verified identical E6 rankings across 91 prompts and 2,759 candidate pairs. Two further heuristic variants failed to improve first hits.
 
 ## Technology stack
 
@@ -187,6 +177,7 @@ A cached replay verified identical E6 rankings across 91 prompts and 2,759 candi
 
 ## Known limitations
 
+- **Answer quality.** Most answers in [manual review](docs/guides/answer-acceptance.md) fell short of a complete, supported response. Even accurate quotes can refer to the wrong fiscal year.
 - **Scope.** The application covers a fixed annual filing collection. Quarterly reports, uploaded documents and live prices are outside its scope.
 - **Financial tables.** Headers, scales and subtotals can be lost or incorrectly associated during extraction. Verify material figures against the original filing.
 - **Comparisons.** A company-wide statement may be insufficient for a segment-specific claim. A missing excerpt cannot establish that a risk disappeared.
