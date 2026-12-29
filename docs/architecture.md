@@ -16,7 +16,7 @@ flowchart LR
     Import -->|Filing versions and chunks| DB
 ```
 
-The browser uses public Supabase settings. Private API calls carry a bearer token. [Authentication](../backend/app/auth/dependencies.py) identifies the caller and the [chat API](../backend/app/api/chat.py) scopes access to their data. The demo accepts email sign-in across domains. The public snapshot route is a separate read path. See [sharing and revocation](../README.md#sharing-and-privacy).
+The browser uses public Supabase settings. Private API calls carry a bearer token. [Authentication](../backend/app/auth/dependencies.py) identifies the caller and the [chat API](../backend/app/api/chat.py) scopes access to their data. The demo accepts email sign-in across domains. The public snapshot route is a separate read path. See [sharing and revocation](#sharing-and-privacy).
 
 ## From filing to index
 
@@ -41,3 +41,9 @@ The browser uses public Supabase settings. Private API calls carry a bearer toke
 PostgreSQL stores profiles, threads, messages, citation references and public snapshots alongside the indexed corpus. See the [models](../backend/app/database/models/__init__.py) and [migration guide](../backend/README.md#database-migrations). A confirmed prompt edit can replace later turns. A failed transaction leaves the prior conversation intact. A dropped connection after commit can hide a successful save, so reload history before resubmitting.
 
 For local checks use the [reproducibility guide](guides/reproducibility.md). For service settings and readiness use the [deployment guide](guides/deployment.md). The [evaluation](../README.md#evaluation) separates retrieval hits from answer review.
+
+## Sharing and privacy
+
+**Create public link** makes a fixed snapshot. Anyone with the link can read it without signing in. Sharing one turn includes that question, the selected answer and its citations. Sharing the conversation includes every question with its displayed answer and citations.
+
+Review the text for sensitive information first. Later edits leave the snapshot unchanged. Choose **Revoke all links** in the conversation menu to disable every link for that thread while keeping the private conversation. Readers can still keep copies they already saved.

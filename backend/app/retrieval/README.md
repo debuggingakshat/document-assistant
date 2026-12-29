@@ -14,7 +14,7 @@ For nonzero vectors, cosine distance is one minus cosine similarity. The scale o
 ## Selection
 
 1. The default search asks each branch for up to 20 candidates. [Reciprocal rank fusion](fusion.py) groups by chunk ID. Each list contributes `1 / (40 + rank)` using one-based ranks. A missing hit contributes zero. A chunk ranked first and third scores `1/41 + 1/43` before boosts.
-2. Table metadata multiplies the sum by 1.10. Matching section headings such as Item 7, Item 8, financial statements or results of operations multiply it by 1.08. Both can apply. The [evaluation baseline](../../../README.md#evaluation) uses a separate unboosted k of 60.
+2. Table metadata multiplies the sum by 1.10. Matching section headings such as Item 7, Item 8, financial statements or results of operations multiply it by 1.08. Both can apply. The [public benchmark runner’s baseline](../../../docs/guides/retrieval-benchmark.md#public-evaluation-tools) uses a separate unboosted k of 60.
 3. The ordinary reranking pool has up to `max(3 × top_n, 15)` entries. For an unfiltered multi-issuer comparison the retriever keeps the full fused pool and prioritizes issuer representation when choosing final hits.
 4. [FinancialCrossEncoderReranker](reranker.py) is a deterministic heuristic. Historical BGE cross-encoder descriptions do not apply to this code. It divides each boosted score by the largest in the pool and combines 85% of that value with 15% of a feature score. Features add 0.35 for a matching filing year, 0.20 for the requested year in text, 0.25 for a table and 0.20 for at least three financial number matches. The resulting score is relative to the pool.
 
