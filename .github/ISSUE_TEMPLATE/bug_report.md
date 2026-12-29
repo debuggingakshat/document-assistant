@@ -4,7 +4,7 @@ about: Report a reproducible problem with the app or a filing citation
 title: ""
 ---
 
-<!-- Issues are public. For security or privacy problems, follow SECURITY.md instead.
+<!-- Issues are public. For security or privacy problems, follow docs/guides/security-reporting.md instead.
 Use synthetic examples. Remove credentials, private prompts, share links and account details. -->
 
 ## What happened?

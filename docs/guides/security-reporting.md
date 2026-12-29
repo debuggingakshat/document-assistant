@@ -12,4 +12,4 @@ Sign in to GitHub and [report a vulnerability privately](https://github.com/debu
 - Expected and observed behavior, with minimal steps using synthetic data.
 - The impact and any relevant redacted error message.
 
-Omit passwords, API keys, session tokens, database URLs, private prompts, account identifiers and working share links. For ordinary bugs involving public data, use the [contribution guide](CONTRIBUTING.md).
+Omit passwords, API keys, session tokens, database URLs, private prompts, account identifiers and working share links. For ordinary bugs involving public data, use the [contribution guide](development.md).
