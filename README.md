@@ -93,40 +93,46 @@ flowchart TD
     Auth -->|No| Deny["Reject request"]
     Auth -->|Yes| Route{"Question type?"}
     Route -->|Filing research| Plan["Find company<br/>and period"]
-    Route -->|General finance| Agent
-    Route -->|Policy or clarification| Reply["Direct response"]
+    Route -->|Other requests| Agent
+    Route -->|Local reply| Reply["Clarification<br/>or trading<br/>advice refusal"]
 
-    subgraph Search["Hybrid retrieval · Supabase Postgres"]
-        Plan --> Embed["Gemini query<br/>embedding"]
+    subgraph Search[" "]
+        Plan --> Query["Hybrid search<br/>with optional<br/>filters"]
+        Query --> Embed["Gemini query<br/>embedding"]
         Embed --> Dense["pgvector<br/>similarity"]
-        Plan --> Sparse["Full-text search"]
+        Query --> Sparse["Full-text search"]
         Dense --> Fusion["Reciprocal<br/>rank fusion"]
         Sparse --> Fusion
         Fusion --> Rank["Rerank results<br/>and select<br/>context"]
     end
 
     Rank --> Agent["PydanticAI<br/>Gemini"]
-    Agent -->|Follow-up search| Plan
-    Agent -->|Structured draft| Check{"Evidence checks"}
-    Agent -->|Transient failure| Retry{"Recover?"}
-    Retry -->|Retry or switch model| Agent
+    Agent -->|Follow-up search| Query
+    Agent --> Draft{"Revise filing<br/>draft?"}
+    Draft -->|Once| Agent
+    Draft -->|No| Check{"Response valid?"}
+    Agent -->|Non-filing draft| Check
+    Reply --> Check
+    Agent -->|Failure| Retry{"Recover?"}
+    Retry --> Switch["Retry or<br/>switch model"]
+    Switch --> Agent
     Retry -->|Verified subset| Check
     Retry -->|Exhausted| Error["End stream<br/>with error"]
-    Check -->|One correction| Agent
-    Check -->|Supported| Answer["Complete or<br/>partial answer"]
-    Check -->|Unverified| Notice["Withholding<br/>notice"]
-    Answer --> Save["Save turn and<br/>verified<br/>citations"]
+    Check -->|Yes| Answer["Complete or<br/>partial reply"]
+    Check -->|No| Notice["Withholding<br/>notice"]
+    Answer --> Save["Save turn and<br/>any verified<br/>citations"]
     Notice --> Save
-    Reply --> Save
-    Save --> Stream["Stream text<br/>and citations"]
-    Stream --> Inspect["Inspect filing<br/>context<br/>in React"]
+    Save --> Stream["Stream text<br/>and any<br/>citations"]
+    Stream -->|With citations| Inspect["Inspect filing<br/>context<br/>in React"]
 ```
 
-This diagram describes the local backend. See the [chat route](backend/app/api/chat.py) and [orchestrator](backend/app/chat/orchestrator.py). The agent allows up to two follow-up searches and two model attempts within 75 seconds. Each attempt may involve several model requests. Retrieval and persistence add time outside that budget.
+The local [orchestrator](backend/app/chat/orchestrator.py) can ask for clarification or decline trading advice requests directly. Gemini handles general finance questions, analyst tasks, greetings and other refusals without filing search. Every reply passes through validation before the [chat route](backend/app/api/chat.py) streams it.
+
+For filing questions, the [agent](backend/app/assistant/agent.py) can call the retriever directly with a new query and optional company and year filters. The **75-second budget** covers up to two model attempts and up to two follow-up searches in total. Each attempt can make several model requests. Initial retrieval and saving the turn happen outside that budget.
 
 ## Retrieval engine
 
-The **chat retriever** uses exact terms and semantic similarity to find candidates. [Reciprocal rank fusion](backend/app/retrieval/fusion.py) combines their rankings with `k = 40`. The [reranker](backend/app/retrieval/reranker.py) examines financial rows, dates and units. On a separate 26-question evaluation using live candidates, the revised reranker moved first hits from 10 to 12. Top-five hits stayed at 20. See the [matched retrieval study](docs/guides/retrieval-benchmark.md).
+The **chat retriever** runs full-text and vector searches in parallel on Supabase Postgres. [Reciprocal rank fusion](backend/app/retrieval/fusion.py) combines their rankings with `k = 40`. The [reranker](backend/app/retrieval/reranker.py) examines financial rows, dates and units. On a separate 26-question evaluation using live candidates, the revised reranker moved first hits from 10 to 12. Top-five hits stayed at 20. See the [matched retrieval study](docs/guides/retrieval-benchmark.md).
 
 The **offline engine** produced the five-method comparison above. It scores every eligible passage in a routed filing. A question about operating income benefits from matching the row label and year, while a risk disclosure benefits from nearby terms in prose.
 
@@ -140,10 +146,10 @@ flowchart TD
     Type -->|Financial| Rows["Match row<br/>labels, period<br/>and % units"]
     Type -->|Narrative| Prose["Downweight<br/>dense tables"]
     Type -->|Growth| Growth["Boost matching<br/>growth terms"]
-    Rows --> Rank["Rank passages<br/>and return<br/>the top five"]
+    Rows --> Rank["Rank passages<br/>and return<br/>up to five"]
     Prose --> Rank
     Growth --> Rank
-    Rank -.-> Eval["Evaluation only<br/>Compare ranks<br/>with frozen<br/>labels"]
+    Rank -.-> Eval["Evaluation only<br/>Match ranked<br/>passages with<br/>frozen labels"]
 ```
 
 ## Grounding and answer verification
