@@ -88,38 +88,38 @@ When you press Enter, React sends the question and Supabase session token to Fas
 
 ```mermaid
 flowchart TD
-    UI["React · Submit question"] --> API["FastAPI · POST /chat/stream"]
+    UI["React<br/>Ask a question"] --> API["FastAPI<br/>POST<br/>/chat/stream"]
     API --> Auth{"Access allowed?"}
     Auth -->|No| Deny["Reject request"]
     Auth -->|Yes| Route{"Question type?"}
-    Route -->|Filing research| Plan["Identify company and period"]
+    Route -->|Filing research| Plan["Find company<br/>and period"]
     Route -->|General finance| Agent
     Route -->|Policy or clarification| Reply["Direct response"]
 
     subgraph Search["Hybrid retrieval · Supabase Postgres"]
-        Plan --> Embed["Gemini query embedding"]
-        Embed --> Dense["pgvector similarity"]
+        Plan --> Embed["Gemini query<br/>embedding"]
+        Embed --> Dense["pgvector<br/>similarity"]
         Plan --> Sparse["Full-text search"]
-        Dense --> Fusion["Reciprocal rank fusion"]
+        Dense --> Fusion["Reciprocal<br/>rank fusion"]
         Sparse --> Fusion
-        Fusion --> Rank["Rerank passages and select context"]
+        Fusion --> Rank["Rerank results<br/>and select<br/>context"]
     end
 
-    Rank --> Agent["PydanticAI · Gemini"]
+    Rank --> Agent["PydanticAI<br/>Gemini"]
     Agent -->|Follow-up search| Plan
     Agent -->|Structured draft| Check{"Evidence checks"}
     Agent -->|Transient failure| Retry{"Recover?"}
     Retry -->|Retry or switch model| Agent
     Retry -->|Verified subset| Check
-    Retry -->|Exhausted| Error["End stream with error"]
+    Retry -->|Exhausted| Error["End stream<br/>with error"]
     Check -->|One correction| Agent
-    Check -->|Supported| Answer["Complete or partial answer"]
-    Check -->|Unverified| Notice["Withholding notice"]
-    Answer --> Save["Save turn and verified citations"]
+    Check -->|Supported| Answer["Complete or<br/>partial answer"]
+    Check -->|Unverified| Notice["Withholding<br/>notice"]
+    Answer --> Save["Save turn and<br/>verified<br/>citations"]
     Notice --> Save
     Reply --> Save
-    Save --> Stream["Stream text and citations"]
-    Stream --> Inspect["Inspect filing context in React"]
+    Save --> Stream["Stream text<br/>and citations"]
+    Stream --> Inspect["Inspect filing<br/>context<br/>in React"]
 ```
 
 This diagram describes the local backend. See the [chat route](backend/app/api/chat.py) and [orchestrator](backend/app/chat/orchestrator.py). The agent allows up to two follow-up searches and two model attempts within 75 seconds. Each attempt may involve several model requests. Retrieval and persistence add time outside that budget.
@@ -132,18 +132,18 @@ The **offline engine** produced the five-method comparison above. It scores ever
 
 ```mermaid
 flowchart TD
-    Q["Question"] --> Route["Infer company, fiscal year and intent"]
-    Corpus[("25 filings · 2,807 passages")] --> Pool["Select eligible passages"]
+    Q["Question"] --> Route["Infer company,<br/>fiscal year<br/>and intent"]
+    Corpus[("25 filings<br/>2,807 passages")] --> Pool["Select eligible<br/>passages"]
     Route --> Pool
-    Pool --> Base["Score terms, headings, phrases and proximity"]
+    Pool --> Base["Score terms,<br/>headings,<br/>phrases and<br/>proximity"]
     Base --> Type{"Question type"}
-    Type -->|Financial| Rows["Match row labels, period and percentage units"]
-    Type -->|Narrative| Prose["Reduce the weight of dense tables"]
-    Type -->|Growth| Growth["Reward matching change language"]
-    Rows --> Rank["Rank passages and return the top five"]
+    Type -->|Financial| Rows["Match row<br/>labels, period<br/>and % units"]
+    Type -->|Narrative| Prose["Downweight<br/>dense tables"]
+    Type -->|Growth| Growth["Boost matching<br/>growth terms"]
+    Rows --> Rank["Rank passages<br/>and return<br/>the top five"]
     Prose --> Rank
     Growth --> Rank
-    Rank -.-> Eval["Evaluation only · Compare ranks with frozen labels"]
+    Rank -.-> Eval["Evaluation only<br/>Compare ranks<br/>with frozen<br/>labels"]
 ```
 
 ## Grounding and answer verification
